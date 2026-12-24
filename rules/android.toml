@@ -1,0 +1,55 @@
+# Android dan Gradle
+jenis = "Android"   # kelompoknya di halaman Developer
+
+[[artefak]]
+nama = "build"
+penanda = ["build.gradle", "build.gradle.kts"]
+ragu_tanpa_git = true
+telusuri = true
+aktif = true
+alasan_aktif = "debug APKs, library dSYMs, libflutter.so; the next build starts from scratch"
+proses = ["GradleWrapperMain", "gradle-wrapper.jar", "xcodebuild", "flutter_tools.snapshot run", "flutter_tools.snapshot build", "flutter_tools.snapshot test", "flutter_tools.snapshot attach", "flutter_tools.snapshot assemble", "flutter_tools.snapshot drive", "flutter_tools.snapshot install"]
+
+[[artefak]]
+nama = ".gradle"
+penanda = ["settings.gradle", "settings.gradle.kts", "gradlew"]
+aktif = true
+alasan_aktif = "Gradle and native build cache of this project; the next build is slower"
+proses = ["GradleDaemon", "GradleWrapperMain", "gradle-wrapper.jar"]
+
+[[artefak]]
+nama = ".cxx"
+penanda = ["build.gradle", "build.gradle.kts"]
+aktif = true
+alasan_aktif = "Gradle and native build cache of this project; the next build is slower"
+proses = ["GradleDaemon", "GradleWrapperMain", "gradle-wrapper.jar"]
+
+[[lokasi]]
+path = "~/Library/Android/sdk/system-images/*/*"
+kategori = "android"
+level = "tinjau"
+alasan = "system image, not used by any AVD"
+cek = "avd"   # lewati yang masih dipakai emulator
+proses = ["qemu-system"]
+
+[[lokasi]]
+path = "~/Library/Android/sdk/ndk/*"
+kategori = "android"
+level = "tinjau"
+alasan = "NDK, not referenced by Flutter or active projects; Gradle downloads it again if a plugin needs it"
+cek = "ndk"   # lewati versi yang disebut Flutter atau proyek aktif
+proses = ["GradleDaemon", "GradleWrapperMain"]
+
+[[lokasi]]
+path = "~/.gradle/caches"
+kategori = "android"
+level = "aman"
+alasan = "Gradle cache; the next Android build is slower and needs internet"
+proses = ["GradleDaemon", "GradleWrapperMain", "Android Studio.app/Contents/MacOS"]
+
+[[lokasi]]
+path = "~/.gradle/.tmp"
+kategori = "android"
+level = "aman"
+alasan = "Gradle temporary files"
+proses = ["GradleDaemon", "GradleWrapperMain"]

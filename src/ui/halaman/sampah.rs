@@ -1,0 +1,67 @@
+//! Trash: isi Trash macOS dan tombol untuk mengosongkannya.
+use super::*;
+
+const IZIN_AUTOMATION: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation";
+
+/// "12 items, 3 GB". Ukuran yang tidak diketahui Finder tidak dihitung, dan itu disebut.
+fn ringkas(benda: &[Benda]) -> Teks {
+    let total: u64 = benda.iter().filter_map(|b| b.ukuran).sum();
+    let lengkap = benda.iter().all(|b| b.ukuran.is_some());
+    match (lengkap, total) {
+        (true, _) => t!("{0}, {1}", item(benda.len()), ukuran_ui(total)),
+        (false, 0) => item(benda.len()),
+        (false, _) => t!("{0}, more than {1}", item(benda.len()), ukuran_ui(total)),
+    }
+}
+
+impl Jendela {
+    pub(in crate::ui) fn sampah(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
+        let k = self.pusat.lihat();
+        let isi = match &k.sampah {
+            None => return komponen::kosong(p, t!("Looking in the Trash...")),
+            Some(Err(Galat::Dilarang)) => return Self::sampah_tertutup(p),
+            Some(Err(Galat::Lain(s))) => return komponen::kosong(p, t!("The Trash could not be opened: {0}", s.clone())),
+            Some(Ok(isi)) if isi.is_empty() => return komponen::kosong(p, t!("The Trash is empty.")),
+            Some(Ok(isi)) => isi,
+        };
+        div().flex().flex_col().text_sm()
+            .child(
+                div().flex().items_center().gap_3().px_3().pb_1().text_size(px(11.)).text_color(p.redup)
+                    .child(div().flex_1().child(t!("Everything you moved to the Trash in Finder.").to_string()))
+                    .child(komponen::tautan(p, "segarkan-trash", t!("Refresh")).on_click(cx.listener(|s, _, _, _| s.pusat.muat_sampah()))),
+            )
+            .children(isi.iter().map(|b| {
+                div().flex_none().flex().items_center().gap_3().h(px(26.)).px_3()
+                    .child(div().flex_1().min_w_0().truncate().child(b.nama.clone()))
+                    .child(match b.ukuran {
+                        Some(u) => komponen::ukuran(u),
+                        None => div().flex_none().text_size(px(11.)).text_color(p.redup).child(t!("size unknown").to_string()),
+                    })
+            }))
+    }
+
+    /// macOS belum mengizinkan; hanya pengguna yang bisa mengubahnya.
+    fn sampah_tertutup(p: &Palet) -> Div {
+        komponen::kosong(p, t!("macOS does not let Togok see the Trash yet.")).flex().flex_col().items_center().gap_2()
+            .child(div().max_w(px(380.)).text_size(px(11.)).child(t!("Turn on Finder under Togok in System Settings > Privacy & Security > Automation, then open this page again.").to_string()))
+            .child(komponen::tombol(p, "izin-trash", t!("Open Settings"), true).on_click(|_, _, cx| cx.open_url(IZIN_AUTOMATION)))
+    }
+
+    pub(in crate::ui) fn bilah_sampah(&self, p: &Palet, cx: &mut Context<Self>) -> Option<Div> {
+        let isi = self.pusat.lihat().sampah.clone()?.ok().filter(|b| !b.is_empty())?;
+        let bisa = !self.sibuk();
+        Some(komponen::bilah(p, ringkas(&isi)).child(komponen::tombol_isi(p, "kosongkan", t!("Empty"), p.merah, bisa).when(bisa, |d| {
+            d.on_click(cx.listener(move |s, _, _, cx| s.buka_dialog(Dialog::KosongkanTrash(isi.clone()), cx)))
+        })))
+    }
+
+    pub(in crate::ui) fn dialog_sampah(&self, isi: &[Benda]) -> IsiDialog {
+        IsiDialog {
+            judul: t!("Empty the Trash? {0}", ringkas(isi)),
+            ket: t!("This removes the files from disk. They cannot be restored."),
+            badan: vec![],
+            tombol: t!("Empty"),
+            bahaya: true,
+        }
+    }
+}

@@ -1,0 +1,66 @@
+//! Dialog: persetujuan untuk tindakan yang tidak bisa dibatalkan, dan pemberitahuan.
+use super::*;
+
+pub(super) enum Dialog {
+    HapusStash(Vec<PathBuf>),
+    KosongkanTrash(Vec<Benda>),
+    HapusRiwayat,
+    /// Hanya memberi tahu.
+    PerintahTersalin(String),
+}
+
+/// Isi dialog, disusun oleh halaman yang memintanya.
+pub(super) struct IsiDialog {
+    pub(super) judul: Teks,
+    pub(super) ket: Teks,
+    pub(super) badan: Vec<AnyElement>,
+    pub(super) tombol: Teks,
+    /// Ada yang akan terhapus, jadi bisa dibatalkan.
+    pub(super) bahaya: bool,
+}
+
+impl Jendela {
+    pub(super) fn buka_dialog(&mut self, d: Dialog, cx: &mut Context<Self>) {
+        self.dialog = Some(d);
+        cx.notify();
+    }
+
+    /// Pengguna menekan tombol utama dialog.
+    fn setujui(&mut self, d: Dialog, cx: &mut Context<Self>) {
+        match d {
+            Dialog::HapusStash(x) => self.mulai(|p| p.hapus(x), cx),
+            Dialog::KosongkanTrash(x) => self.mulai(|p| p.kosongkan_sampah(x), cx),
+            Dialog::HapusRiwayat => self.mulai(|p| p.hapus_riwayat(), cx),
+            Dialog::PerintahTersalin(_) => cx.notify(),
+        }
+    }
+
+    pub(super) fn gambar_dialog(&self, p: &Palet, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let isi = match self.dialog.as_ref()? {
+            Dialog::HapusStash(x) => self.dialog_karantina(p, x),
+            Dialog::KosongkanTrash(x) => self.dialog_sampah(x),
+            Dialog::HapusRiwayat => self.dialog_riwayat(),
+            Dialog::PerintahTersalin(x) => self.dialog_perintah(p, x),
+        };
+        let kartu = div().occlude().w(px(380.)).flex().flex_col().gap_3().p_4().rounded_xl().bg(p.kartu).border_1().border_color(p.garis).shadow_lg()
+            .child(div().font_weight(FontWeight::BOLD).child(isi.judul.to_string()))
+            .child(div().text_sm().text_color(p.redup).child(isi.ket.to_string()))
+            .children(isi.badan)
+            .child(
+                div().flex().items_center().justify_end().gap_3()
+                    .when(isi.bahaya, |d| {
+                        d.child(komponen::tombol(p, "batal", t!("Cancel"), true).on_click(cx.listener(|s, _, _, cx| {
+                            s.dialog = None;
+                            cx.notify();
+                        })))
+                    })
+                    .child(komponen::tombol_isi(p, "lanjut", isi.tombol, if isi.bahaya { p.merah } else { p.biru }, true).on_click(cx.listener(|s, _, _, cx| {
+                        if let Some(d) = s.dialog.take() {
+                            s.setujui(d, cx);
+                        }
+                    }))),
+            );
+        let tirai = div().absolute().inset_0().occlude().flex().items_center().justify_center().bg(hsla(0., 0., 0., 0.5)).child(kartu);
+        Some(self.masuk("dialog", tirai))
+    }
+}

@@ -1,0 +1,72 @@
+# PHP, Rust, Java, Go, Elixir
+[[artefak]]
+nama = "vendor"
+jenis = "PHP"
+penanda = ["composer.json"]
+butuh = ["composer.lock"]
+jika_tanpa = "no composer.lock"
+ragu_tanpa_git = true
+telusuri = true
+
+[[artefak]]
+nama = "target"
+jenis = "Rust"
+penanda = ["Cargo.toml"]
+ragu_tanpa_git = true
+telusuri = true
+aktif = true
+alasan_aktif = "Rust build output; the next build starts from scratch"
+proses = ["=cargo", "=rustc"]
+
+[[artefak]]
+nama = "target"
+jenis = "Java"
+penanda = ["pom.xml"]
+ragu_tanpa_git = true
+telusuri = true
+
+[[artefak]]
+nama = "_build"
+jenis = "Elixir"
+penanda = ["mix.exs"]
+
+[[lokasi]]
+path = "~/.cargo/registry/src"
+jenis = "Rust"
+level = "aman"
+alasan = "unpacked Rust packages, rebuilt from the cache"
+proses = ["=cargo", "=rustc"]
+
+[[lokasi]]
+path = "~/.cargo/registry/cache"
+jenis = "Rust"
+level = "tinjau"
+alasan = "Rust package downloads; downloaded again on the next build"
+proses = ["=cargo", "=rustc"]
+
+[[lokasi]]
+path = "~/Library/Caches/go-build"
+jenis = "Go"
+level = "aman"
+alasan = "Go build cache"
+proses = ["=go"]
+
+[[lokasi]]
+path = "~/go/pkg/mod"
+jenis = "Go"
+level = "tinjau"
+alasan = "Go modules; downloaded again on the next build"
+proses = ["=go", "=gopls"]
+
+[[lokasi]]
+path = "~/Library/Caches/composer"
+jenis = "PHP"
+level = "aman"
+alasan = "Composer cache"
+
+[[lokasi]]
+path = "~/.m2/repository"
+jenis = "Java"
+level = "tinjau"
+alasan = "Maven packages; ones you installed locally (mvn install) are removed too"
+proses = ["org.codehaus.plexus", "GradleDaemon"]

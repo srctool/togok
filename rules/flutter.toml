@@ -1,0 +1,38 @@
+# Dart dan Flutter
+jenis = "Flutter"   # kelompoknya di halaman Developer
+
+[[artefak]]
+nama = ".dart_tool"
+penanda = ["pubspec.yaml"]
+aktif = true
+alasan_aktif = "Flutter build cache; run flutter pub get, then the next build starts from scratch"
+proses = ["flutter_tools.snapshot run", "flutter_tools.snapshot build", "flutter_tools.snapshot test", "flutter_tools.snapshot attach", "flutter_tools.snapshot assemble", "flutter_tools.snapshot drive", "flutter_tools.snapshot install"]
+
+[[artefak]]
+nama = "build"
+penanda = ["pubspec.yaml"]
+ragu_tanpa_git = true
+telusuri = true
+aktif = true   # juga ditawarkan di proyek aktif, tetapi hanya dengan --include-active
+alasan_aktif = "debug APKs, library dSYMs, libflutter.so; the next build starts from scratch"
+# 'flutter_tools.snapshot daemon' milik IDE selalu hidup dan bukan tanda sedang build
+proses = ["GradleWrapperMain", "gradle-wrapper.jar", "xcodebuild", "flutter_tools.snapshot run", "flutter_tools.snapshot build", "flutter_tools.snapshot test", "flutter_tools.snapshot attach", "flutter_tools.snapshot assemble", "flutter_tools.snapshot drive", "flutter_tools.snapshot install"]
+
+[[lokasi]]
+path = "~/.dartServer"
+level = "aman"
+alasan = "Dart analyzer cache, rebuilt by the IDE"
+proses = ["analysis_server", "language-server"]
+
+[[lokasi]]
+path = "~/.pub-cache"
+level = "tinjau"
+alasan = "Dart/Flutter packages; every project needs flutter pub get again, and global tools are removed too"
+proses = ["flutter_tools", "dartvm"]
+
+[[lokasi]]
+path = "~/fvm/versions/*"
+level = "tinjau"
+alasan = "Flutter SDK, not used by active projects; fvm install downloads it again"
+cek = "fvm"   # lewati versi yang masih dipakai proyek
+proses = ["flutter_tools", "dartvm"]

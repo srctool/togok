@@ -1,0 +1,88 @@
+//! Yang tetap ada di semua halaman: sidebar, judul, bilah bawah.
+use super::*;
+
+impl Jendela {
+    pub(super) fn sidebar(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
+        let k = self.pusat.lihat();
+        let (total, kosong) = k.disk;
+        let (di_stash, di_trash) = (k.karantina.len(), k.sampah.as_ref().and_then(|s| s.as_ref().ok()).map_or(0, Vec::len));
+        let jumlah = |l: Layar| match l {
+            Layar::Karantina => di_stash,
+            Layar::Sampah => di_trash,
+            _ => 0,
+        };
+        drop(k);
+        let kini = self.layar.induk();
+        let menu = MENU.iter().enumerate().map(|(i, (tujuan, ikon, judul))| {
+            let aktif = *tujuan == kini;
+            let (sorot, terang, tulisan) = (p.jalur, p.teks, if aktif { p.teks } else { p.redup });
+            div().id(("menu", i)).flex_none().flex().items_center().gap_2().h(px(26.)).px_2().rounded_md().text_size(px(12.5)).text_color(tulisan)
+                .cursor_pointer().tab_index(0).when(aktif, |d| d.bg(sorot).font_weight(FontWeight::MEDIUM))
+                .when(*tujuan == Layar::Karantina, |d| d.mt_3())
+                .hover(move |s| s.bg(sorot)).focus(move |s| s.text_color(terang).bg(sorot))
+                .on_click(cx.listener(move |s, _, _, cx| s.buka(*tujuan, cx)))
+                .child(svg().path(*ikon).flex_none().size(px(14.)).text_color(if aktif { p.biru } else { p.redup }))
+                .child(div().flex_1().child(Teks::kunci(*judul, vec![]).to_string()))
+                .when(jumlah(*tujuan) > 0, |d| d.child(div().flex_none().text_size(px(11.)).text_color(p.redup).child(jumlah(*tujuan).to_string())))
+        });
+        let terpakai = if total > 0 { 1. - kosong as f32 / total as f32 } else { 0. };
+        let garis = |lebar: f32, warna: u32| div().w(px(lebar)).h(px(2.5)).rounded_full().bg(rgb(warna));
+        let logo = div().flex_none().size(px(24.)).rounded(px(6.)).bg(rgb(0x3f6fe0)).flex().flex_col().justify_center().gap(px(2.5)).pl(px(4.5))
+            .child(garis(15., 0xffffff)).child(garis(10., 0xd9e2fa)).child(garis(5.5, 0xaec1f3));
+        let merek = div().flex_none().flex().items_center().gap_2().px_2().pb_3().child(logo).child(
+            div().child(div().text_size(px(13.5)).line_height(px(16.)).font_weight(FontWeight::BOLD).child("Togok"))
+                .child(div().text_size(px(10.)).line_height(px(13.)).text_color(p.redup).child(t!("Keep your Mac light").to_string())),
+        );
+        div().flex_none().w(px(158.)).h_full().flex().flex_col().gap(px(2.)).pt(px(38.)).pb_4().px_2().bg(p.sisi).border_r_1().border_color(p.garis)
+            .child(merek)
+            .children(menu)
+            .child(div().flex_1())
+            .child(
+                div().flex_none().px_2().flex().flex_col().gap_1().text_size(px(11.)).text_color(p.redup)
+                    .child(t!("{0} free", ukuran_ui(kosong)).to_string())
+                    .child(komponen::batang(p, terpakai, if terpakai > 0.9 { p.kuning } else { p.biru })),
+            )
+    }
+
+    pub(super) fn kepala(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
+        let judul = match self.layar {
+            Layar::Rincian(g) => GRUP[g].judul(),
+            Layar::Jenis(j) => self.jenis[j].clone().into(),
+            Layar::Info => t!("For your information"),
+            Layar::Tindakan(n) => self.pusat.lihat().riwayat.get(n).map_or(t!("History"), |t| t.id.clone().into()),
+            l => MENU.iter().find(|m| m.0 == l).map_or(t!("Overview"), |m| Teks::kunci(m.2, vec![])),
+        };
+        let (induk, terang) = (self.layar.induk(), p.teks);
+        div().flex_none().flex().items_center().gap_3().pt(px(26.)).pb_2().px_6()
+            .when(induk != self.layar, |d| {
+                d.child(
+                    div().id("kembali").text_size(px(12.)).text_color(p.redup).cursor_pointer().tab_index(0)
+                        .hover(move |s| s.text_color(terang)).focus(move |s| s.text_color(terang))
+                        .on_click(cx.listener(move |s, _, _, cx| s.buka(induk, cx)))
+                        .child(format!("‹  {}", t!("Back"))),
+                )
+            })
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(judul.to_string()))
+    }
+
+    pub(super) fn masuk(&self, id: impl Into<ElementId>, d: Div) -> AnyElement {
+        if !self.gerak {
+            return d.into_any_element();
+        }
+        d.with_animation(id, Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()), |d, t| d.opacity(t)).into_any_element()
+    }
+}
+
+impl Jendela {
+    /// Bilah bawah milik halaman yang sedang terbuka, jika ada yang bisa dilakukan di sana.
+    pub(super) fn bilah(&self, p: &Palet, cx: &mut Context<Self>) -> Option<Div> {
+        match self.layar {
+            Layar::Developer | Layar::Jenis(_) | Layar::Rincian(_) | Layar::Besar => self.bilah_item(p, cx),
+            Layar::Aplikasi => self.bilah_aplikasi(p, cx),
+            Layar::Karantina => self.bilah_karantina(p, cx),
+            Layar::Sampah => self.bilah_sampah(p, cx),
+            Layar::Riwayat => self.bilah_riwayat(p, cx),
+            _ => None,
+        }
+    }
+}

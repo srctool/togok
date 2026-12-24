@@ -1,0 +1,62 @@
+# Log dan cache web di folder data aplikasi. Aplikasi yang sedang terbuka tidak pernah disentuh.
+# Editor yang sudah dikenal ditulis lebih dulu; pola umum di bawahnya hanya untuk aplikasi lain.
+[[lokasi]]
+path = "~/Library/Application Support/Cursor/logs"
+kategori = "junk"
+level = "aman"
+alasan = "Cursor logs"
+proses = ["Cursor.app/Contents/MacOS"]
+
+[[lokasi]]
+path = "~/Library/Application Support/Cursor/CachedData"
+kategori = "junk"
+level = "aman"
+alasan = "Cursor code cache"
+proses = ["Cursor.app/Contents/MacOS"]
+
+[[lokasi]]
+path = "~/Library/Application Support/Code/logs"
+kategori = "junk"
+level = "aman"
+alasan = "VS Code logs"
+proses = ["Visual Studio Code.app/Contents/MacOS"]
+
+[[lokasi]]
+path = "~/Library/Application Support/Code/CachedData"
+kategori = "junk"
+level = "aman"
+alasan = "VS Code code cache"
+proses = ["Visual Studio Code.app/Contents/MacOS"]
+
+[[lokasi]]
+path = "~/Library/Application Support/*/Cache"
+kategori = "junk"
+level = "aman"
+alasan = "web cache, the app downloads it again"
+cek = "chromium"   # hanya jika di sebelahnya ada "Code Cache"
+
+[[lokasi]]
+path = "~/Library/Application Support/*/Partitions/*/Cache"
+kategori = "junk"
+level = "aman"
+alasan = "web cache, the app downloads it again"
+cek = "chromium"
+
+[[lokasi]]
+path = "~/Library/Application Support/*/Code Cache"
+kategori = "junk"
+level = "aman"
+alasan = "compiled web code, rebuilt by the app"
+
+# sebagian aplikasi menyimpan log percakapan, jadi pola umum untuk log perlu dilihat dulu
+[[lokasi]]
+path = "~/Library/Application Support/*/logs"
+kategori = "junk"
+level = "tinjau"
+alasan = "app logs, only needed to look into a problem"
+
+[[lokasi]]
+path = "~/Library/Application Support/*/*/logs"
+kategori = "junk"
+level = "tinjau"
+alasan = "app logs, only needed to look into a problem"

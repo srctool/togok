@@ -1,0 +1,46 @@
+# Xcode, Swift, dan CocoaPods
+jenis = "Xcode and Swift"   # kelompoknya di halaman Developer
+
+[[artefak]]
+nama = "Pods"
+penanda = ["Podfile"]
+
+[[artefak]]
+nama = ".build"
+penanda = ["Package.swift"]
+aktif = true
+alasan_aktif = "Swift build output; the next build starts from scratch"
+proses = ["xcodebuild", "=swift-build"]
+
+[[lokasi]]
+path = "~/Library/Developer/Xcode/DerivedData/*"
+kategori = "xcode"
+level = "aman"
+alasan = "Xcode index and build output"
+cek = "derived-data"   # sebutkan jika proyek asalnya sudah tidak ada
+proses = ["Xcode.app/Contents/MacOS/Xcode", "xcodebuild"]
+
+[[lokasi]]
+path = "~/Library/Developer/Xcode/Archives/*/*.xcarchive"
+kategori = "xcode"
+level = "tinjau"
+alasan = "release archive with dSYMs; remove only if the dSYMs are already uploaded"
+proses = ["Xcode.app/Contents/MacOS/Xcode", "xcodebuild"]
+
+[[lokasi]]
+path = "~/Library/Developer/Xcode/* DeviceSupport/*"
+kategori = "xcode"
+level = "tinjau"
+alasan = "device debug symbols; copied again when a device with that version is connected"
+proses = ["Xcode.app/Contents/MacOS/Xcode", "xcodebuild"]
+
+[[lokasi]]
+path = "~/Library/Caches/org.swift.swiftpm"
+level = "aman"
+alasan = "Swift package cache, downloaded again by Xcode"
+proses = ["Xcode.app/Contents/MacOS/Xcode", "xcodebuild"]
+
+[[lokasi]]
+path = "~/Library/Caches/CocoaPods"
+level = "aman"
+alasan = "CocoaPods cache"

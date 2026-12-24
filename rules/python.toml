@@ -1,0 +1,35 @@
+# Python
+jenis = "Python"   # kelompoknya di halaman Developer
+
+[[artefak]]
+nama = "venv"
+isi_wajib = "pyvenv.cfg"   # bukti bahwa ini benar virtualenv
+butuh = ["requirements.txt", "pyproject.toml", "Pipfile", "setup.py"]
+jika_tanpa = "no requirements.txt/pyproject.toml"
+
+[[artefak]]
+nama = ".venv"
+isi_wajib = "pyvenv.cfg"
+butuh = ["requirements.txt", "pyproject.toml", "Pipfile", "setup.py"]
+jika_tanpa = "no requirements.txt/pyproject.toml"
+
+[[artefak]]
+nama = ".tox"
+penanda = ["tox.ini", "pyproject.toml", "setup.cfg"]
+
+[[lokasi]]
+path = "~/Library/Caches/pip"
+level = "aman"
+alasan = "pip cache"
+
+[[lokasi]]
+path = "~/.cache/uv"
+level = "aman"
+alasan = "uv's Python package cache"
+proses = ["=uv", "=uvx"]
+
+[[lokasi]]
+path = "~/Library/Caches/pypoetry/cache"
+level = "aman"
+alasan = "Poetry download cache"
+proses = ["=poetry"]

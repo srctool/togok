@@ -1,0 +1,24 @@
+# Build output
+/target/
+/dist/
+/Togok.app/
+
+# macOS
+.DS_Store
+
+# Editors and local tools
+.idea/
+.vscode/
+.zed/
+.cursor/
+.claude/
+*.swp
+*.log
+
+# Secrets and local settings. The config, history, and stash of togok live in ~/.togok, outside this folder.
+.env
+.env.*
+!.env.example
+
+# Previous Python version, no longer used. Its config holds paths of one computer.
+/python-lama/
