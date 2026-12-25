@@ -1,7 +1,7 @@
 //! Halaman Apps: data mana yang ikut, mana yang ditahan, dan uninstall yang utuh atau tidak sama sekali.
 mod common;
 use common::*;
-use togok::apps::{Aplikasi, daftar as aplikasi};
+use togok::apps::{Aplikasi, daftar as aplikasi, pemilik_data};
 use togok::history::{self, Aksi};
 use togok::quarantine::{copot, daftar};
 use togok::rules::{Config, Kategori::App};
@@ -66,6 +66,23 @@ fn data_dikenali_dari_id_dan_nama_yang_persis() {
         assert_eq!(alasan_tolak(&i, &c), None, "{}", i.path.display());
     }
     assert_eq!(singkat(&c, cari(&c, "Lain").data.iter().map(|d| &d.0)), ["~/Library/Preferences/com.contoh.Kopiah.plist"]);
+}
+
+#[test]
+fn data_yang_dinamai_menurut_nama_aplikasi() {
+    let r = Rumah::baru();
+    pasang(&r, "Kopi.app", "me.warung.seduh", "Kopi");
+    pasang(&r, "Teh.app", "com.github.orang.teh", "Teh");
+    pasang(&r, "Obrolan.app", "com.contoh.pesan", "Obrolan");
+    isi(&r, &["Library/Application Support/me.warung.kopi", "Library/Application Support/me.warung.kopi.run", "Library/Caches/me.warung.kopi",
+        "Library/Caches/me.warung.lain", "Library/Caches/me.lain.kopi", "Library/Caches/com.github.teh", "Library/Caches/Pesan", "Library/Application Support/Pesan"]);
+    let c = r.cfg();
+    assert_eq!(singkat(&c, cari(&c, "Kopi").data.iter().map(|d| &d.0)), ["~/Library/Application Support/me.warung.kopi", "~/Library/Application Support/me.warung.kopi.run", "~/Library/Caches/me.warung.kopi"]);
+    // akhir ID saja cukup untuk cache, tetapi tidak untuk data yang ikut di-uninstall
+    assert!(cari(&c, "Teh").data.is_empty() && cari(&c, "Obrolan").data.is_empty());
+    let mut cache: Vec<_> = pemilik_data(&c).into_iter().filter(|m| c.singkat(&m.data).contains("/Caches/")).map(|m| (c.singkat(&m.data), m.nama)).collect();
+    cache.sort();
+    assert_eq!(cache, [("~/Library/Caches/Pesan".into(), "Obrolan".into()), ("~/Library/Caches/me.warung.kopi".into(), "Kopi".to_string())]);
 }
 
 #[test]

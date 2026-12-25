@@ -1,13 +1,16 @@
 //! Pemindai. Hanya membaca disk; tidak ada yang dipindah di sini.
+use crate::apps::{self, Pemilik};
 use crate::git::{self, Status};
 use crate::language::Teks;
 use crate::leftovers;
 use crate::rules::*;
-use crate::safety::{terlarang, worktree_dilindungi};
+use crate::safety::{tandai_terpakai, terlarang, worktree_dilindungi};
 use crate::t;
 use crate::util::*;
+use std::cell::LazyCell;
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
@@ -25,18 +28,27 @@ pub struct Item {
     pub berisiko: bool,
     /// Ada di daftar Exclude: hanya disebut, tidak diukur.
     pub diabaikan: bool,
+    /// Program yang sedang memakainya; tidak bisa dipilih sampai program itu ditutup.
+    pub dipakai: Option<Teks>,
+    /// macOS tidak mengizinkan folder ini dibaca, jadi isinya tidak diketahui.
+    pub terkunci: bool,
 }
 
 impl Item {
     pub fn baru(kategori: Kategori, path: PathBuf, level: Level, alasan: impl Into<Teks>) -> Self {
         let terakhir = tanggal_ubah(&path);
-        Self { kategori, path, level, alasan: alasan.into(), ukuran: 0, terakhir, proses: vec![], jenis: String::new(), berisiko: false, diabaikan: false }
+        Self { kategori, path, level, alasan: alasan.into(), ukuran: 0, terakhir, proses: vec![], jenis: String::new(), berisiko: false, diabaikan: false, dipakai: None, terkunci: false }
+    }
+
+    /// Boleh dipilih saat ini.
+    pub fn bisa(&self) -> bool {
+        self.level != Level::Catatan && self.dipakai.is_none()
     }
 
     /// Tandai jika path-nya ada di daftar Exclude. True jika kena.
     pub fn abaikan(&mut self, cfg: &Config) -> bool {
         let Some(s) = cfg.kecuali.alasan(&self.path) else { return false };
-        (self.level, self.alasan, self.ukuran, self.berisiko, self.diabaikan) = (Level::Catatan, s, 0, false, true);
+        (self.level, self.alasan, self.ukuran, self.berisiko, self.diabaikan, self.dipakai) = (Level::Catatan, s, 0, false, true, None);
         true
     }
 
@@ -273,20 +285,45 @@ fn fvm_dipakai(cfg: &Config) -> HashSet<String> {
     disebut.flatten().chain(bawaan).collect()
 }
 
-fn pindai_lokasi(cfg: &Config, kategori: Kategori) -> Vec<Item> {
+/// Folder milik aplikasi yang disebut aturan, tetapi ditutup oleh macOS. Disebut supaya tidak dikira kosong.
+fn terkunci(kategori: Kategori, p: PathBuf) -> Item {
+    Item { terkunci: true, ..Item::baru(kategori, p, Level::Catatan, t!("macOS does not let Togok look here. Turn on Togok in Full Disk Access, then open it again")) }
+}
+
+/// Mencocokkan data dengan aplikasi terpasang cukup sekali per pemindaian, dan hanya jika diperlukan.
+type SemuaPemilik<'a> = LazyCell<Vec<Pemilik>, Box<dyn FnOnce() -> Vec<Pemilik> + 'a>>;
+
+fn pindai_lokasi(cfg: &Config, kategori: Kategori, pemilik: &SemuaPemilik) -> Vec<Item> {
     let aturan: Vec<&Lokasi> = cfg.aturan.lokasi.iter().filter(|l| l.kategori == kategori).collect();
     let butuh = |c: Cek| aturan.iter().any(|l| l.cek == Some(c));
     let avd = if butuh(Cek::Avd) { image_avd(cfg) } else { HashSet::new() };
     let ndk = if butuh(Cek::Ndk) { ndk_dibutuhkan(cfg) } else { HashSet::new() };
     let fvm = if butuh(Cek::Fvm) { fvm_dipakai(cfg) } else { HashSet::new() };
-    let (mut items, mut sudah) = (Vec::new(), BTreeSet::new());
+    let diurus = LazyCell::new(|| leftovers::sudah_diurus(cfg));
+    let data_aplikasi = ["Library/Application Support", "Library/Caches"].map(|d| cfg.home.join(d));
+    let tidak_terbaca = |p: &Path| fs::read_dir(p).is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
+    let (mut items, mut sudah, mut tertutup) = (Vec::new(), BTreeSet::new(), BTreeSet::new());
     for l in aturan {
-        for p in cfg.cari(&l.path) {
+        let (cocok, tidak_boleh) = cfg.cari_rinci(&l.path);
+        // hanya untuk aplikasi yang disebut namanya; pola umum juga melewati banyak folder milik macOS
+        if !l.proses.is_empty() {
+            tertutup.extend(tidak_boleh);
+        }
+        for p in cocok {
             if !fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) || terlarang(&cfg.home, &p).is_some() || !sudah.insert(p.clone()) {
                 continue;
             }
+            if !l.proses.is_empty() && tidak_terbaca(&p) {
+                tertutup.insert(p);
+                continue;
+            }
             let mut alasan = Teks::kunci(l.alasan.clone(), vec![]);
+            let milik = data_aplikasi.iter().any(|d| di_dalam(&p, d)).then(|| pemilik.iter().find(|m| di_dalam(&p, &m.data))).flatten();
             match l.cek {
+                Some(Cek::AplikasiTerpasang) => match milik.filter(|m| m.data == p && !diurus(&p)) {
+                    Some(m) => alasan = Teks::gabung(vec![(&m.nama).into(), alasan], ": "),
+                    None => continue,
+                },
                 Some(Cek::Avd) => {
                     let ekor = p.to_string_lossy().to_lowercase();
                     let ekor = ekor.split_once("/sdk/").map_or("", |x| x.1).to_string() + "/";
@@ -307,7 +344,9 @@ fn pindai_lokasi(cfg: &Config, kategori: Kategori) -> Vec<Item> {
                 }
                 _ => {}
             }
-            items.push((Item::baru(kategori, p, l.level, alasan).dengan_proses(&l.proses).berjenis(&l.jenis), l.hari));
+            // tanpa nama program di aturan, aplikasi pemiliknya yang tidak boleh sedang terbuka
+            let proses = if l.proses.is_empty() { milik.map(|m| apps::pola_proses(&m.app)).into_iter().collect() } else { l.proses.clone() };
+            items.push((Item::baru(kategori, p, l.level, alasan).dengan_proses(&proses).berjenis(&l.jenis), l.hari));
         }
     }
     let terukur = paralel(items, |(mut i, hari)| {
@@ -318,7 +357,8 @@ fn pindai_lokasi(cfg: &Config, kategori: Kategori) -> Vec<Item> {
         i.ukuran = ukuran;
         (hari == 0 || (sekarang() - diubah) / 86400 >= hari).then_some(i)
     });
-    terukur.into_iter().flatten().collect()
+    let tertutup = tertutup.into_iter().filter(|p| terlarang(&cfg.home, p).is_none() && !cfg.kecuali.memuat(p));
+    terukur.into_iter().flatten().chain(tertutup.map(|p| terkunci(kategori, p))).collect()
 }
 
 fn pindai_catatan(cfg: &Config) -> Vec<Item> {
@@ -388,6 +428,7 @@ pub fn pindai_semua(cfg: &Config, kategori: &[Kategori], min_mb: u64, kabar: &dy
             items.extend(pindai_proyek(cfg, &repo));
         }
     }
+    let pemilik: SemuaPemilik = LazyCell::new(Box::new(|| apps::pemilik_data(cfg)));
     for k in Kategori::SEMUA {
         if !minta(k) || matches!(k, Kategori::Dev | Kategori::Project) {
             continue;
@@ -397,10 +438,11 @@ pub fn pindai_semua(cfg: &Config, kategori: &[Kategori], min_mb: u64, kabar: &dy
             Kategori::Active => pindai_aktif(cfg),
             Kategori::Leftover => pindai_sisa(cfg, &leftovers::AplikasiTerpasang::baru(&cfg.folder_aplikasi)),
             Kategori::Note => pindai_catatan(cfg),
-            _ => pindai_lokasi(cfg, k),
+            _ => pindai_lokasi(cfg, k, &pemilik),
         });
     }
-    items.retain(|i| i.diabaikan || i.ukuran >= min_mb * MB || i.kategori == Kategori::Leftover);
+    items.retain(|i| i.diabaikan || i.terkunci || i.ukuran >= min_mb * MB || i.kategori == Kategori::Leftover);
+    tandai_terpakai(&mut items, cfg);
     items.sort_by(|a, b| a.kategori.cmp(&b.kategori).then(b.ukuran.cmp(&a.ukuran)));
     items
 }

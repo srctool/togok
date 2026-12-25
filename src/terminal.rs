@@ -226,10 +226,13 @@ fn cetak(cfg: &Config, items: &[Item]) {
             kat = Some(i.kategori);
             println!("\n{}", warna(&i.kategori.judul().to_string(), TEBAL));
         }
-        let no = if i.level == Level::Catatan { "   -".into() } else { format!("{:4}", n + 1) };
+        let no = if !i.bisa() { "   -".into() } else { format!("{:4}", n + 1) };
         let level = warna(&format!("{:<7}", i.level.teks()), warna_level(i.level));
-        let ukuran = if i.diabaikan { "-".into() } else { manusia(i.ukuran) };
+        let ukuran = if i.diabaikan || i.terkunci { "-".into() } else { manusia(i.ukuran) };
         println!("{no}  {ukuran:>7}  {level}  {:<10}  {}\n{:28}{}", i.terakhir, cfg.singkat(&i.path), "", i.alasan);
+        if let Some(s) = &i.dipakai {
+            println!("{:28}{}", "", warna(&s.to_string(), KUNING));
+        }
     }
 }
 
@@ -254,11 +257,15 @@ fn ringkasan(judul: &str, baris: &[(String, u64, &'static str)], blok: &str) {
 
 fn ringkasan_kandidat(items: &[Item], judul: &str) {
     // proyek tidak dijumlahkan karena artefaknya sudah terhitung di kategori dev
-    let hitung: Vec<&Item> = items.iter().filter(|i| i.level != Level::Catatan && i.kategori != Kategori::Project).collect();
+    let hitung: Vec<&Item> = items.iter().filter(|i| i.bisa() && i.kategori != Kategori::Project).collect();
     let baris: Vec<_> = hitung.iter().map(|i| (format!("{} [{}]", i.kategori.judul(), i.level.teks()), i.ukuran, warna_level(i.level))).collect();
     ringkasan(judul, &baris, BLOK_BIRU);
     let jml = |l| manusia(hitung.iter().filter(|i| i.level == l).map(|i| i.ukuran).sum());
     println!("  {}   {}", warna(&format!("safe: {}", jml(Level::Aman)), HIJAU), warna(&format!("needs review: {}", jml(Level::Tinjau)), KUNING));
+    let dipakai: Vec<u64> = items.iter().filter(|i| i.dipakai.is_some()).map(|i| i.ukuran).collect();
+    if !dipakai.is_empty() {
+        println!("  {}", warna(&format!("In use: {}, {}. Quit those apps, then scan again.", item(dipakai.len()), manusia(dipakai.iter().sum())), KUNING));
+    }
     if items.iter().any(|i| i.kategori == Kategori::Project) {
         println!("{}", warna("  Whole projects are not part of the total.", REDUP));
     }
@@ -294,7 +301,8 @@ fn pindai(cfg: &Config, o: &Opsi) -> Result<Vec<Item>, String> {
             .iter()
             .map(|i| {
                 serde_json::json!({"category": i.kategori.kode(), "type": i.jenis, "path": i.path, "level": i.level.teks(),
-                    "size": i.ukuran, "last_changed": i.terakhir, "at_risk": i.berisiko, "reason": i.alasan.to_string()})
+                    "size": i.ukuran, "last_changed": i.terakhir, "at_risk": i.berisiko, "reason": i.alasan.to_string(),
+                    "in_use": i.dipakai.as_ref().map(|s| s.to_string()), "blocked": i.terkunci})
             })
             .collect();
         println!("{}", serde_json::to_string_pretty(&d).map_err(|e| e.to_string())?);
@@ -382,7 +390,7 @@ pub fn pilih(teks: &str, items: &[Item]) -> Result<Vec<Item>, String> {
         }
         ambil.extend(a - 1..z);
     }
-    Ok(buang_anak(ambil.into_iter().map(|n| items[n].clone()).filter(|i| i.level != Level::Catatan).collect()))
+    Ok(buang_anak(ambil.into_iter().map(|n| items[n].clone()).filter(Item::bisa).collect()))
 }
 
 fn bersihkan(cfg: &Config, o: &Opsi) -> Result<(), String> {

@@ -1,0 +1,93 @@
+# Caches of browsers and other installed apps. Passwords, history, cookies, and sign-ins are in other folders.
+[[location]]
+path = "~/Library/Caches/Google/Chrome*"
+level = "safe"
+reason = "Chrome web cache, downloaded again as you browse"
+processes = ["Google Chrome.app/", "Google Chrome Beta.app/", "Google Chrome Dev.app/", "Google Chrome Canary.app/"]
+
+[[location]]
+path = "~/Library/Caches/com.apple.Safari"
+level = "safe"
+reason = "Safari cache, downloaded again as you browse"
+processes = ["Safari.app/Contents/MacOS/"]
+
+[[location]]
+path = "~/Library/Containers/com.apple.Safari/Data/Library/Caches/*"
+level = "safe"
+reason = "Safari cache, downloaded again as you browse"
+processes = ["Safari.app/Contents/MacOS/"]
+
+[[location]]
+path = "~/Library/Caches/Firefox"
+level = "safe"
+reason = "Firefox web cache, downloaded again as you browse"
+processes = ["Firefox.app/", "Firefox Developer Edition.app/", "Firefox Nightly.app/"]
+
+[[location]]
+path = "~/Library/Caches/Microsoft Edge*"
+level = "safe"
+reason = "Edge web cache, downloaded again as you browse"
+processes = ["Microsoft Edge.app/", "Microsoft Edge Beta.app/", "Microsoft Edge Dev.app/", "Microsoft Edge Canary.app/"]
+
+[[location]]
+path = "~/Library/Caches/BraveSoftware/Brave-Browser*"
+level = "safe"
+reason = "Brave web cache, downloaded again as you browse"
+processes = ["Brave Browser.app/", "Brave Browser Beta.app/", "Brave Browser Nightly.app/"]
+
+[[location]]
+path = "~/Library/Caches/Arc"
+level = "safe"
+reason = "Arc web cache, downloaded again as you browse"
+processes = ["/Arc.app/"]
+
+[[location]]
+path = "~/Library/Caches/company.thebrowser.Browser"
+level = "safe"
+reason = "Arc web cache, downloaded again as you browse"
+processes = ["/Arc.app/"]
+
+# Pages that sites keep for offline use. Sites save them again on the next visit, but not while you are offline.
+[[location]]
+path = "~/Library/Application Support/Google/Chrome*/*/Service Worker/CacheStorage"
+level = "review"
+reason = "web pages that Chrome keeps for offline use; sites save them again on your next visit"
+processes = ["Google Chrome.app/", "Google Chrome Beta.app/", "Google Chrome Dev.app/", "Google Chrome Canary.app/"]
+
+[[location]]
+path = "~/Library/Application Support/Microsoft Edge*/*/Service Worker/CacheStorage"
+level = "review"
+reason = "web pages that Edge keeps for offline use; sites save them again on your next visit"
+processes = ["Microsoft Edge.app/", "Microsoft Edge Beta.app/", "Microsoft Edge Dev.app/", "Microsoft Edge Canary.app/"]
+
+[[location]]
+path = "~/Library/Application Support/BraveSoftware/Brave-Browser*/*/Service Worker/CacheStorage"
+level = "review"
+reason = "web pages that Brave keeps for offline use; sites save them again on your next visit"
+processes = ["Brave Browser.app/", "Brave Browser Beta.app/", "Brave Browser Nightly.app/"]
+
+[[location]]
+path = "~/Library/Application Support/Arc/User Data/*/Service Worker/CacheStorage"
+level = "review"
+reason = "web pages that Arc keeps for offline use; sites save them again on your next visit"
+processes = ["/Arc.app/"]
+
+# Movies is blocked in src/safety.rs. Only this folder in it is open, so CapCut projects stay out of reach.
+[[location]]
+path = "~/Movies/CapCut/User Data/Cache"
+level = "review"
+reason = "CapCut cache: previews and downloaded effects. Your projects are in another folder"
+processes = ["/CapCut.app/"]
+
+# All other apps: only folders that belong to an app that is installed here, never those of macOS itself.
+[[location]]
+path = "~/Library/Caches/*"
+level = "review"
+reason = "app cache, made again when the app needs it"
+check = "installed-app"
+
+[[location]]
+path = "~/Library/Caches/*/*"
+level = "review"
+reason = "app cache, made again when the app needs it"
+check = "installed-app"

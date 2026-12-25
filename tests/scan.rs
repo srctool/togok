@@ -3,7 +3,8 @@ use common::*;
 use togok::git::masalah;
 use togok::leftovers::AplikasiTerpasang;
 use togok::rules::{Config, Kategori, Kategori::*, Level};
-use togok::safety::{alasan_tolak, cocokkan_proses};
+use togok::running::{cocokkan_proses, potret_baru};
+use togok::safety::{alasan_tolak, tandai_terpakai, terlarang};
 use togok::scan::{Item, pindai_semua, pindai_sisa};
 use std::collections::BTreeMap;
 use std::fs;
@@ -364,7 +365,7 @@ fn log_dan_cache_web() {
     let level: Vec<_> = h.iter().map(|(p, i)| (p.trim_start_matches("~/Library/Application Support/"), i.level)).collect();
     // "Teh/Cache" tidak punya bukti cache web, dan AddressBook ada di daftar terlarang
     assert_eq!(level, [("Cursor/logs", Level::Aman), ("Kopi/Cache", Level::Aman), ("Kopi/Code Cache", Level::Aman),
-        ("Kopi/Partitions/a/Cache", Level::Aman), ("Kopi/Users/logs", Level::Tinjau), ("Kopi/logs", Level::Tinjau)]);
+        ("Kopi/Partitions/a/Cache", Level::Aman), ("Kopi/Partitions/a/Code Cache", Level::Aman), ("Kopi/Users/logs", Level::Tinjau), ("Kopi/logs", Level::Tinjau)]);
     // Cursor asli di komputer ini bisa saja sedang terbuka
     for (p, i) in h.iter().filter(|x| x.0.contains("/Kopi/")) {
         assert_eq!(alasan_tolak(i, &c), None, "{p}");
@@ -381,9 +382,146 @@ fn cache_aplikasi_yang_terbuka_ditolak() {
     let c = r.cfg();
     let _buka = Anak::baru(Command::new("/usr/bin/tail").arg("-f").arg(&kunci)); // file lain di folder data yang sama
     let h = pindai(&c, Junk);
-    togok::safety::potret_baru(); // uji lain mungkin sudah memotret sebelum file ini dibuka
+    potret_baru(); // uji lain mungkin sudah memotret sebelum file ini dibuka
     let sebab = alasan_tolak(&h["~/Library/Application Support/Kopi/Code Cache"], &c).unwrap().to_string();
     assert!(sebab.contains("tail (PID"), "{sebab}");
+}
+
+fn pasang(r: &Rumah, nama: &str, id: &str) {
+    let info = format!(r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>{id}</string></dict></plist>"#);
+    tulis(r.home.join(format!("Applications/{nama}.app/Contents/Info.plist")), info);
+}
+
+fn sebab(h: &BTreeMap<String, Item>, p: &str) -> String {
+    h[p].alasan.to_string()
+}
+
+#[test]
+fn cache_browser_dan_aplikasi_terpasang() {
+    let r = Rumah::baru();
+    pasang(&r, "Kopi", "com.warung.Kopi");
+    pasang(&r, "Teh", "com.warung.Teh");
+    for p in ["Google/Chrome/Default/Cache", "Firefox/Profiles/a/cache2", "BraveSoftware/Brave-Browser/Default/Cache", "Microsoft Edge/Default/Cache",
+        "Arc/User Data", "com.warung.Kopi", "Warung/Teh", "com.apple.Kopi", "com.hilang.app", "Homebrew"] {
+        tulis(r.home.join("Library/Caches").join(p).join("x"), "x");
+    }
+    let c = r.cfg();
+    let h = pindai(&c, Cache);
+    let level: Vec<_> = h.iter().map(|(p, i)| (p.trim_start_matches("~/Library/Caches/"), i.level)).collect();
+    // milik macOS dan milik aplikasi yang sudah tidak ada tidak ikut; yang terakhir ada di App leftovers
+    assert_eq!(level, [("Arc", Level::Aman), ("BraveSoftware/Brave-Browser", Level::Aman), ("Firefox", Level::Aman), ("Google/Chrome", Level::Aman),
+        ("Homebrew", Level::Aman), ("Microsoft Edge", Level::Aman), ("Warung/Teh", Level::Tinjau), ("com.warung.Kopi", Level::Tinjau)]);
+    assert!(sebab(&h, "~/Library/Caches/com.warung.Kopi").starts_with("Kopi: app cache"));
+    let mut i = h["~/Library/Caches/com.warung.Kopi"].clone();
+    assert_eq!(alasan_tolak(&i, &c), None);
+    // pola umumnya cocok dengan semua cache, tetapi hanya yang pemiliknya terpasang boleh dipindah
+    for p in ["com.apple.Kopi", "com.hilang.app", "Warung"] {
+        i.path = r.home.join("Library/Caches").join(p);
+        assert_eq!(alasan_tolak(&i, &c).unwrap().to_string(), "outside the allowed locations", "{p}");
+    }
+    i.path = r.home.join("Library/Caches/com.warung.Kopi");
+    fs::remove_dir_all(r.home.join("Applications/Kopi.app")).unwrap();
+    assert!(alasan_tolak(&i, &c).is_some(), "aplikasinya baru saja dihapus");
+    // pola umum untuk aplikasi terpasang tidak menyembunyikan sisa aplikasi yang sudah hilang
+    let calon = togok::leftovers::calon(&togok::leftovers::AplikasiTerpasang::baru(&c.folder_aplikasi), &c);
+    assert!(calon.iter().any(|x| x.0.ends_with("com.hilang.app")) && !calon.iter().any(|x| x.0.ends_with("Google")));
+}
+
+#[test]
+fn halaman_offline_harus_ditinjau() {
+    let r = Rumah::baru();
+    let data = r.home.join("Library/Application Support");
+    for p in ["Kopi/Service Worker/CacheStorage", "Kopi/Service Worker/Database", "Kopi/Partitions/a/Service Worker/CacheStorage", "Kopi/WebStorage/7/CacheStorage",
+        "Kopi/WebStorage/7/IndexedDB", "Google/Chrome/Profile 1/Service Worker/CacheStorage", "Google/Chrome/Profile 1/IndexedDB"] {
+        tulis(data.join(p).join("x"), "x");
+    }
+    let c = r.cfg();
+    let semua: Vec<_> = [Junk, Cache].into_iter().flat_map(|k| pindai(&c, k)).collect();
+    let nama: Vec<_> = semua.iter().map(|(p, _)| p.trim_start_matches("~/Library/Application Support/")).collect();
+    assert_eq!(nama, ["Kopi/Partitions/a/Service Worker/CacheStorage", "Kopi/Service Worker/CacheStorage", "Kopi/WebStorage/7/CacheStorage", "Google/Chrome/Profile 1/Service Worker/CacheStorage"]);
+    assert!(semua.iter().all(|(_, i)| i.level == Level::Tinjau));
+}
+
+#[test]
+fn cache_capcut_tanpa_proyeknya() {
+    let r = Rumah::baru();
+    let u = r.home.join("Movies/CapCut/User Data");
+    for p in ["Cache/x", "Projects/com.lveditor.draft/a/draft_info.json", "Config/x"] {
+        tulis(u.join(p), "x");
+    }
+    let c = r.cfg();
+    let h = pindai(&c, Cache);
+    assert_eq!(h.keys().collect::<Vec<_>>(), ["~/Movies/CapCut/User Data/Cache"]);
+    let mut i = h.into_values().next().unwrap();
+    assert_eq!((i.level, alasan_tolak(&i, &c)), (Level::Tinjau, None));
+    for p in ["Projects", "Projects/com.lveditor.draft", "Projects/com.lveditor.draft/a", "Config", "", "..", "Cache/../Projects"] {
+        i.path = u.join(p);
+        assert!(alasan_tolak(&i, &c).is_some(), "{p}");
+        assert!(terlarang(&r.home, &i.path).is_some() || p.contains(".."), "{p}");
+    }
+    // aturan buatan sendiri pun tidak bisa membukanya
+    tulis(r.home.join(".togok/rules/x.toml"), "[[location]]\npath = \"~/Movies/CapCut/User Data/Projects\"\nlevel = \"safe\"\nreason = \"x\"");
+    assert!(Config::muat_dari(&r.home).is_err());
+    // satu file di dalam draf juga tidak lewat Big files
+    i.path = u.join("Projects/com.lveditor.draft/a/draft_info.json");
+    i.kategori = Besar;
+    assert!(alasan_tolak(&i, &c).is_some());
+}
+
+#[test]
+fn aplikasi_yang_terbuka_ditandai_sejak_dipindai() {
+    let r = Rumah::baru();
+    pasang(&r, "Kopi", "com.warung.kopi");
+    let program = r.home.join("Applications/Kopi.app/Contents/MacOS/Kopi");
+    tulis(&program, "");
+    fs::copy("/bin/sleep", &program).unwrap();
+    for p in ["Library/Caches/com.warung.kopi/x", "Library/Application Support/Kopi/Code Cache/x", "Library/Caches/Homebrew/x"] {
+        tulis(r.home.join(p), "x");
+    }
+    let c = r.cfg();
+    assert!(pindai_semua(&c, &[Junk, Cache], 0, &|_| {}).iter().all(Item::bisa));
+    let buka = Anak::baru(Command::new(&program).arg("30"));
+    let mut items = pindai_semua(&c, &[Junk, Cache], 0, &|_| {});
+    for i in &items {
+        assert_eq!(i.bisa(), i.path.ends_with("Homebrew"), "{}", i.path.display());
+        assert!(i.bisa() || i.dipakai.as_ref().unwrap().to_string().contains("in use by Kopi (PID"), "{:?}", i.dipakai);
+    }
+    // yang sedang dipakai tidak bisa dipilih di terminal, juga lewat nomornya
+    assert_eq!(togok::terminal::pilih("safe,1-3", &items).unwrap().len(), 1);
+    // aplikasi yang mengganti namanya sendiri saat diperbarui: ps masih menyebut lokasi lamanya
+    let baru = r.home.join("Applications/Seduh.app");
+    fs::rename(r.home.join("Applications/Kopi.app"), &baru).unwrap();
+    for i in items.iter_mut().filter(|i| !i.path.ends_with("Homebrew")) {
+        i.proses = vec![togok::apps::pola_proses(&baru)];
+    }
+    tandai_terpakai(&mut items, &c);
+    let pakai: Vec<_> = items.iter().filter_map(|i| i.dipakai.as_ref()).map(|s| s.to_string()).collect();
+    assert!(pakai.len() == 2 && pakai.iter().all(|s| s.starts_with("in use by Seduh (PID")), "{pakai:?}");
+    drop(buka);
+    tandai_terpakai(&mut items, &c);
+    assert!(items.iter().all(Item::bisa));
+}
+
+#[test]
+fn folder_yang_ditutup_disebut() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = Rumah::baru();
+    let l = r.home.join("Library");
+    tulis(l.join("Application Support/Google/Chrome/Default/Service Worker/CacheStorage/x"), "x");
+    tulis(l.join("Containers/com.apple.Safari/Data/Library/Caches/a/x"), "x");
+    tulis(l.join("Application Support/Rahasia/a/logs/x"), "x");
+    tulis(l.join("Caches/com.apple.Safari/x"), "x");
+    let tutup = ["Application Support/Google/Chrome", "Containers/com.apple.Safari/Data/Library/Caches", "Application Support/Rahasia", "Caches/com.apple.Safari"].map(|p| l.join(p));
+    let izin = |m: u32| tutup.iter().for_each(|p| fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap());
+    izin(0o000);
+    let c = r.cfg();
+    let items = pindai_semua(&c, &[Junk, Cache], 20, &|_| {});
+    izin(0o755);
+    let mut nama: Vec<_> = items.iter().filter(|i| i.terkunci && !i.bisa()).map(|i| c.singkat(&i.path)).collect();
+    nama.sort();
+    // pola umum tidak menyebut folder yang tidak dikenal
+    assert_eq!(nama, ["~/Library/Application Support/Google/Chrome", "~/Library/Caches/com.apple.Safari", "~/Library/Containers/com.apple.Safari/Data/Library/Caches"]);
+    assert_eq!(items.len(), 3);
 }
 
 #[test]

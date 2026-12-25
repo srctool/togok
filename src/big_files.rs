@@ -6,6 +6,7 @@
 use crate::git::{self, Status};
 use crate::language::Teks;
 use crate::rules::{Config, Kategori, Level};
+use crate::safety;
 use crate::scan::Item;
 use crate::t;
 use crate::util::*;
@@ -46,6 +47,9 @@ fn hanya_dilihat(p: &Path, cfg: &Config) -> Option<Teks> {
     let pertama = pertama.as_os_str().to_string_lossy();
     if pertama.starts_with('.') || ["Library", "Applications"].iter().any(|x| pertama.eq_ignore_ascii_case(x)) {
         return Some(t!("app data; remove it from the app itself"));
+    }
+    if safety::proyek_aplikasi(&cfg.home, p) {
+        return Some(t!("part of an app project; remove it in the app itself"));
     }
     if cfg.dilindungi.iter().any(|l| di_dalam(p, l)) {
         return Some(t!("in an active or protected project"));

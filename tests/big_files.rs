@@ -76,7 +76,7 @@ fn pengaman_menilai_ulang_sebelum_dipindah() {
     }
     let terbuka = tulis(r.home.join("Downloads/terbuka.log"), "x");
     let _tail = Anak::baru(Command::new("/usr/bin/tail").arg("-f").arg(&terbuka).current_dir("/"));
-    togok::safety::potret_baru();
+    togok::running::potret_baru();
     assert!(tolak(&terbuka).unwrap().contains("a process is working"));
     assert_eq!(tolak(&r.home.join("Downloads/isi/a")), None);
     assert_eq!(tolak(&r.home.join("Parallels/Windows.pvm")), None);

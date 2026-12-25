@@ -4,6 +4,7 @@ use crate::apps;
 use crate::history::{Aksi, Pencatat};
 use crate::language::Teks;
 use crate::rules::{Config, Kategori};
+use crate::running;
 use crate::safety;
 use crate::scan::Item;
 use crate::t;
@@ -105,7 +106,7 @@ fn pindah(items: &[Item], cfg: &Config, aksi: Aksi, label: &[String]) -> io::Res
     let bundel_dulu = aksi == Aksi::Uninstall && items.first().is_some_and(|i| apps::bundel_sah(&i.path, cfg));
     cfg.kecuali.baca_ulang().map_err(io::Error::other)?;
     let mut riwayat = Pencatat::mulai(cfg, aksi)?;
-    safety::potret_baru();
+    running::potret_baru();
     let akar = cfg.karantina();
     let sesi = akar.join(chrono::Local::now().format("%Y%m%d-%H%M%S-%6f").to_string());
     fs::DirBuilder::new().recursive(true).mode(0o700).create(&akar)?;

@@ -3,16 +3,14 @@ use crate::apps;
 use crate::big_files;
 use crate::git::{self, Status};
 use crate::language::Teks;
-use crate::rules::{Config, Kategori, Level};
+use crate::rules::{Cek, Config, Kategori, Level};
+use crate::running::{self, cocokkan_proses, proses_berjalan, proses_di};
 use crate::scan::{Item, nilai_artefak};
 use crate::t;
 use crate::util::*;
-use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 /// Kunci, data pribadi, dan data aplikasi inti: ditolak beserta seluruh isinya.
 const RAHASIA: &[&str] = &[
@@ -24,6 +22,12 @@ const RAHASIA: &[&str] = &[
     "Library/Application Support/AddressBook", "Library/Application Support/MobileSync",
     "Library/Application Support/com.apple.TCC", "Library/Application Support/CallHistoryDB",
 ];
+
+/// Cache yang berada di dalam folder pribadi. Hanya folder ini yang dibuka, tetangganya tetap ditolak.
+const CACHE_DI_RAHASIA: &[&str] = &["Movies/CapCut/User Data/Cache"];
+
+/// Proyek yang disimpan aplikasi sebagai folder: tidak boleh diambil, juga tidak satu file di dalamnya.
+const PROYEK_APLIKASI: &[&str] = &["Movies/CapCut/User Data/Projects"];
 
 /// Folder induk bersama: isinya boleh dinilai satu per satu, foldernya sendiri tidak boleh dipindah.
 const WADAH: &[&str] = &[
@@ -48,6 +52,9 @@ pub fn terlarang(home: &Path, p: &Path) -> Option<&'static str> {
     if di_dalam(home, &tetap) {
         return Some("the home folder or its parent");
     }
+    if CACHE_DI_RAHASIA.iter().any(|c| di_dalam(&tetap, &home.join(c))) {
+        return None;
+    }
     let rahasia = |r: &&str| {
         let r = home.join(r);
         di_dalam(&tetap, &r) || (!berpola && di_dalam(&r, &tetap))
@@ -59,6 +66,11 @@ pub fn terlarang(home: &Path, p: &Path) -> Option<&'static str> {
         return Some("a shared parent folder, not its contents");
     }
     None
+}
+
+/// Bagian dari proyek yang disimpan sebuah aplikasi, misalnya draf CapCut.
+pub fn proyek_aplikasi(home: &Path, p: &Path) -> bool {
+    PROYEK_APLIKASI.iter().any(|x| di_dalam(p, &home.join(x)))
 }
 
 /// Nama folder titik di home yang tidak pernah dianggap sisa aplikasi.
@@ -107,12 +119,13 @@ pub fn alasan_tolak(item: &Item, cfg: &Config) -> Option<Teks> {
         Kategori::Leftover => crate::leftovers::lokasi_sah(p, cfg),
         Kategori::App => khusus || (di_dalam(&asli, &cfg.home) && apps::data_sah(p, cfg)),
         Kategori::Besar => berkas,
-        k => !di_dev && cfg.sesuai_lokasi(p, k) && di_dalam(&asli, &cfg.home),
+        // pola umum untuk aplikasi cocok dengan semua cache, jadi pemiliknya harus masih terpasang
+        k => !di_dev && di_dalam(&asli, &cfg.home) && cfg.lokasi_untuk(p, k).is_some_and(|l| l.cek != Some(Cek::AplikasiTerpasang) || apps::cache_sah(p, cfg)),
     };
     if !lokasi_sah {
         return tolak("outside the allowed locations");
     }
-    if let Some(l) = cfg.lokasi_untuk(p, item.kategori).filter(|l| l.hari > 0) {
+    if let Some(l) = cfg.lokasi_untuk(p, item.kategori) {
         let hari = umur_hari(p);
         if hari < l.hari {
             return Some(t!("changed {0} days ago, may still be needed", hari));
@@ -158,10 +171,21 @@ pub fn alasan_tolak(item: &Item, cfg: &Config) -> Option<Teks> {
     {
         return Some(m);
     }
+    pemakai(item, cfg, &proses_berjalan).unwrap_or_else(Some)
+}
+
+/// Program yang sedang memakai item ini, atau Err jika tidak bisa diperiksa.
+fn pemakai(item: &Item, cfg: &Config, berjalan: &dyn Fn(&[String]) -> Option<String>) -> Result<Option<Teks>, Teks> {
+    let p = &item.path;
     if !item.proses.is_empty()
-        && let Some(j) = proses_berjalan(&item.proses)
+        && let Some(j) = berjalan(&item.proses)
     {
-        return Some(t!("in use by {0}", j));
+        return Ok(Some(t!("in use by {0}", j)));
+    }
+    for x in &item.proses {
+        if let Some(j) = running::dari_bundel(x)? {
+            return Ok(Some(t!("in use by {0}", j)));
+        }
     }
     let folder = match item.kategori {
         Kategori::Dev | Kategori::Active => p.parent().unwrap_or(p).to_path_buf(),
@@ -169,10 +193,22 @@ pub fn alasan_tolak(item: &Item, cfg: &Config) -> Option<Teks> {
         Kategori::Junk => folder_data(p, cfg).unwrap_or(p.clone()),
         _ => p.clone(),
     };
-    match proses_di(&folder, matches!(item.kategori, Kategori::Leftover | Kategori::Junk | Kategori::Besar) || (item.kategori == Kategori::App && !bundel)) {
-        Err(e) => Some(e),
-        Ok(Some(s)) => Some(t!("a process is working in this folder: {0}", s)),
-        Ok(None) => None,
+    let file_dibuka = match item.kategori {
+        Kategori::Cache | Kategori::Leftover | Kategori::Junk | Kategori::Besar => true,
+        Kategori::App => !apps::bundel_sah(&nyata(p), cfg),
+        _ => false,
+    };
+    Ok(proses_di(&folder, file_dibuka)?.map(|s| t!("a process is working in this folder: {0}", s)))
+}
+
+/// Isi `dipakai` di setiap item. Yang tidak bisa diperiksa dibiarkan: semuanya dinilai lagi tepat
+/// sebelum dipindah.
+pub fn tandai_terpakai<'a>(items: impl IntoIterator<Item = &'a mut Item>, cfg: &Config) {
+    running::potret_baru();
+    let berjalan = std::cell::LazyCell::new(running::daftar);
+    for i in items {
+        let bisa = i.level != Level::Catatan;
+        i.dipakai = bisa.then(|| pemakai(i, cfg, &|pola| cocokkan_proses(&berjalan, pola)).ok().flatten()).flatten();
     }
 }
 
@@ -213,94 +249,4 @@ pub fn worktree_dilindungi(folder: &Path, cfg: &Config) -> Option<PathBuf> {
         dirs.into_iter().filter(|d| d != ".git" && d != "node_modules").collect()
     });
     temu
-}
-
-/// Cari program lain yang berjalan. Pola "=nama" cocok dengan nama program, selain itu potongan perintah.
-pub fn proses_berjalan(pola: &[String]) -> Option<String> {
-    cocokkan_proses(&run("/bin/ps", ["-axo", "pid=,command="], 30).1, pola)
-}
-
-pub fn cocokkan_proses(daftar: &str, pola: &[String]) -> Option<String> {
-    let aku = std::process::id().to_string();
-    for baris in daftar.lines() {
-        let Some((pid, cmd)) = baris.trim().split_once(' ') else { continue };
-        if pid == aku {
-            continue;
-        }
-        let program = cmd.split(' ').next().unwrap_or("").rsplit('/').next().unwrap_or("");
-        for x in pola {
-            let kena = match x.strip_prefix('=') {
-                Some(n) => program == n,
-                None => cmd.contains(x.as_str()),
-            };
-            if kena {
-                let n = x.split(".app/").next().unwrap_or(x).trim_start_matches('=').rsplit('/').next().unwrap_or(x);
-                return Some(format!("{n} (PID {pid})"));
-            }
-        }
-    }
-    None
-}
-
-type Terbuka = Arc<Vec<(PathBuf, String)>>;
-/// Satu potret lsof dipakai bersama untuk semua item dalam satu kali aksi.
-static POTRET: Mutex<Option<HashMap<bool, (Instant, Terbuka)>>> = Mutex::new(None);
-
-pub fn urai_lsof(k: &str) -> Vec<(PathBuf, String)> {
-    let aku = std::process::id().to_string();
-    let (mut daftar, mut pid, mut program) = (Vec::new(), "", "");
-    for b in k.lines() {
-        if let Some(x) = b.strip_prefix('p') {
-            pid = x;
-        } else if let Some(x) = b.strip_prefix('c') {
-            program = x;
-        } else if let Some(x) = b.strip_prefix('n')
-            && x.starts_with('/')
-            && pid != aku
-        {
-            daftar.push((PathBuf::from(x), format!("{program} (PID {pid})")));
-        }
-    }
-    daftar
-}
-
-/// File milik user ini yang sedang dibuka, atau None jika lsof gagal. Potret berlaku 30 detik.
-fn file_terbuka(semua: bool) -> Option<Terbuka> {
-    let mut kunci = POTRET.lock().unwrap();
-    let simpanan = kunci.get_or_insert_default();
-    if let Some((waktu, d)) = simpanan.get(&semua)
-        && waktu.elapsed() < Duration::from_secs(30)
-    {
-        return Some(d.clone());
-    }
-    // SAFETY: getuid tidak pernah gagal.
-    let uid = unsafe { libc::getuid() }.to_string();
-    let mut args = vec!["-nPw", "-a", "-u", &uid];
-    if !semua {
-        args.extend(["-d", "cwd"]);
-    }
-    args.push("-Fpcn");
-    let (kode, k) = run("/usr/sbin/lsof", args, 60);
-    if kode == 127 || k.is_empty() {
-        return None;
-    }
-    let d = Arc::new(urai_lsof(&k));
-    simpanan.insert(semua, (Instant::now(), d.clone()));
-    Some(d)
-}
-
-/// Buang potret lama; dipanggil di awal setiap aksi supaya keadaannya selalu baru.
-pub fn potret_baru() {
-    *POTRET.lock().unwrap() = None;
-}
-
-/// Proses lain yang bekerja di dalam folder; `semua` juga memeriksa file yang sedang dibuka.
-fn proses_di(folder: &Path, semua: bool) -> Result<Option<String>, Teks> {
-    cocokkan_terbuka(file_terbuka(semua).as_deref().map(Vec::as_slice), &nyata(folder))
-}
-
-/// Daftar None berarti lsof gagal: dianggap tidak aman, bukan dianggap kosong.
-pub fn cocokkan_terbuka(daftar: Option<&[(PathBuf, String)]>, folder: &Path) -> Result<Option<String>, Teks> {
-    let d = daftar.ok_or(t!("could not check running processes"))?;
-    Ok(d.iter().find(|(p, _)| di_dalam(p, folder)).map(|(_, s)| s.clone()))
 }

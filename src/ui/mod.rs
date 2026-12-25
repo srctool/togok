@@ -37,6 +37,8 @@ use theme::*;
 
 /// Jarak antara dua pemeriksaan versi baru selama aplikasi terbuka.
 const JEDA_PERIKSA: Duration = Duration::from_secs(24 * 3600);
+/// Jarak antara dua pemeriksaan aplikasi yang dibuka atau ditutup.
+const JEDA_TERBUKA: Duration = Duration::from_secs(5);
 
 actions!(togok, [Keluar, Kembali, Berikutnya, Sebelumnya]);
 
@@ -69,6 +71,8 @@ struct Jendela {
     menunggu_root: bool,
     /// Pembaruan sudah terpasang dan aplikasinya sedang ditutup untuk dibuka ulang.
     dibuka_ulang: bool,
+    /// Jendela ini sedang di depan.
+    di_depan: bool,
     ikon: HashMap<PathBuf, Arc<Image>>,
     versi: u64,
     /// Yang tampil di Big files, dihitung sekali setiap datanya berubah.
@@ -90,7 +94,12 @@ impl Jendela {
     fn baru(pusat: Arc<Pusat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_window_appearance(window, |_, _, cx| cx.notify()).detach();
         cx.observe_window_activation(window, |s, window, cx| {
-            if window.is_window_active() && std::mem::take(&mut s.menunggu_root) {
+            let kembali = window.is_window_active() && !s.di_depan;
+            s.di_depan = window.is_window_active();
+            if kembali {
+                s.pusat.periksa_terbuka(true); // mungkin baru saja menutup aplikasi yang diminta
+            }
+            if s.di_depan && std::mem::take(&mut s.menunggu_root) {
                 s.pusat.muat_aplikasi(false); // sekaligus membaca ulang halaman Needs root
                 cx.notify();
             }
@@ -101,6 +110,16 @@ impl Jendela {
             loop {
                 cx.background_executor().timer(Duration::from_millis(100)).await;
                 if ini.update(cx, |s: &mut Self, cx| s.sinkron(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.spawn(async move |ini, cx| {
+            loop {
+                cx.background_executor().timer(JEDA_TERBUKA).await;
+                let periksa = |s: &mut Self, _: &mut Context<Self>| if s.di_depan { s.pusat.periksa_terbuka(false) };
+                if ini.update(cx, periksa).is_err() {
                     break;
                 }
             }
@@ -143,6 +162,7 @@ impl Jendela {
             dicopot: vec![],
             menunggu_root: false,
             dibuka_ulang: false,
+            di_depan: true,
             ikon: HashMap::new(),
             versi: 0,
             di_besar: HashSet::new(),
@@ -167,7 +187,12 @@ impl Jendela {
         self.dipilih.retain(|i| k.items.get(i).is_some_and(|x| x.level != Level::Catatan));
         self.dikenal.retain(|i| k.items.contains_key(i));
         for (id, i) in &k.items {
-            if self.dikenal.insert(*id) && i.level == Level::Aman {
+            if i.dipakai.is_some() {
+                // dilepas selama aplikasinya terbuka; yang aman terpilih lagi begitu aplikasinya ditutup
+                if self.dipilih.remove(id) {
+                    self.dikenal.remove(id);
+                }
+            } else if self.dikenal.insert(*id) && i.level == Level::Aman {
                 self.dipilih.insert(*id);
             }
         }
@@ -258,7 +283,7 @@ impl Jendela {
     fn centang(&mut self, cocok: impl Fn(&Item) -> bool, tujuan: Layar, cx: &mut Context<Self>) {
         let (semua, aman) = {
             let k = self.pusat.lihat();
-            let isi = |aman: bool| -> Vec<Id> { k.items.iter().filter(|(_, i)| cocok(i) && (!aman || i.level == Level::Aman)).map(|(id, _)| *id).collect() };
+            let isi = |aman: bool| -> Vec<Id> { k.items.iter().filter(|(_, i)| i.bisa() && cocok(i) && (!aman || i.level == Level::Aman)).map(|(id, _)| *id).collect() };
             (isi(false), isi(true))
         };
         if semua.iter().any(|i| self.dipilih.contains(i)) {
@@ -349,7 +374,8 @@ impl Render for Jendela {
                     .child(self.kepala(&p, cx))
                     .children(self.pesan(&p, cx))
                     .child(div().flex_1().min_h_0().overflow_hidden().child(motion::masuk((if self.belum_berisi() { "bayangan" } else { "layar" }, self.layar.nomor()), self.arah, isi)))
-                    .children(self.bilah(&p, cx).map(|d| motion::lipatan("bilah", true, true, None, d))),
+                    .children(self.bilah(&p, cx).map(|d| motion::lipatan("bilah", true, true, None, d)))
+                    .child(self.kaki(&p, cx)),
             )
             .children(self.gambar_dialog(&p, cx))
     }

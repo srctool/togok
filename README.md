@@ -39,14 +39,14 @@ Togok runs on macOS 12 or later, on Apple silicon and Intel.
 
 ### Updates
 
-Togok looks for a new version on GitHub Releases when it opens and once a day. When there is one, **Update available**
-appears in the sidebar and leads to Settings:
+Your version is at the bottom right of the window. Togok looks for a new one on GitHub Releases when it opens and once a
+day. When there is one, it is announced in the same place and in the sidebar, and both lead to Settings:
 
 1. **Download** fetches the new version and checks its checksum, its signature, and that it starts on your Mac.
 2. **Install** replaces the app in one step and restarts Togok. If a check fails, the installed version stays as it is.
 
-The request to GitHub contains nothing about you or your files. To look only when you choose **Check**, turn the automatic
-check off in Settings. macOS may ask again for access to your folders after an update.
+The request to GitHub contains nothing about you or your files. To look only when you choose **Check now**, turn off
+**Check for updates automatically** in Settings. macOS may ask again for access to your folders after an update.
 
 ### Build from source
 
@@ -70,6 +70,22 @@ Build folders, package caches, and SDKs, grouped by project type such as Flutter
 - Dependencies of active projects, such as `node_modules`, are only listed.
 
 <img src="docs/images/developer.png" width="800" alt="Developer page: Android, Xcode and Swift, Flutter, JavaScript, Rust, Python, and Go, each with its size">
+
+### Caches
+
+- **Browsers**: Chrome, Safari, Firefox, Edge, Brave, and Arc. Only the cache: history, passwords, cookies, and sign-ins
+  are in other folders, which Togok does not offer.
+- **Other installed apps**: their folders in `~/Library/Caches`, with the name of the app. These need your review.
+- **CapCut**: its cache only. The folder with your projects is blocked in the code.
+- **Tools**: Homebrew, package managers, editors, and AI models.
+
+Pages that sites and apps keep for offline use are listed too, but never selected for you.
+
+An item that belongs to an open app is listed under **In use, quit the app first**. It cannot be selected and is not part
+of the total. Quit the app and come back to Togok, and it can be selected again.
+
+macOS keeps some folders closed, such as those of Safari. Togok lists them as **Blocked by macOS** instead of hiding them.
+To include them, choose **Allow...**, turn on Togok in Full Disk Access, and open Togok again.
 
 ### Apps
 
@@ -102,7 +118,7 @@ Every file of 1024 MB or more in your home folder. You can change the size in Se
 
 ### And also
 
-- **Logs and junk**: app logs and web caches. Apps that are open are skipped.
+- **Logs and junk**: app logs and web caches. Those of open apps cannot be selected until you quit the app.
 - **App leftovers**: unknown folders of 5 MB or more, for you to judge.
 - **Old projects**: whole project folders you no longer work on. Projects with uncommitted, unpushed, or git-ignored local
   files are marked in red, because after a permanent delete there is no other copy.
@@ -123,6 +139,7 @@ restored, `-` is deleted. **Clear** removes the records only; the stash stays as
 ## Safety
 
 - Folders with keys, settings, or personal data are blocked in the code, so a mistake in a rule cannot open them.
+- What an open app uses is not moved. Togok checks this again right before it moves anything.
 - Active projects are protected. Only their build folders are offered, and you have to choose them yourself.
 - **Settings > Exclude** holds folders and files that Togok leaves alone. You can also point at an item in any list and
   choose **Exclude**. The list is `~/.togok/exclude`, one path per line.
@@ -166,6 +183,7 @@ path = "~/.cache/some-tool"
 level = "safe"                # safe, or review
 reason = "some-tool cache"
 unchanged_days = 30           # optional: only if nothing in it changed for 30 days
+processes = ["Some Tool.app/"] # optional: not while a program with this in its command is running
 
 [[artifact]]                  # a build folder inside projects
 name = "out"
@@ -176,6 +194,8 @@ markers = ["some-tool.json"]  # one of these must exist next to it
 | File | What it holds |
 |---|---|
 | `rules/apps.toml` | extra data folders per app |
+| `rules/app-caches.toml` | caches of browsers and other installed apps |
+| `rules/junk.toml` | logs and web caches inside app data |
 | `rules/tools.toml` | `app_names`: app folders with a plain name; `not_apps`: names that are not apps |
 | `rules/files.toml` | file types and packages for Big files |
 | other files | caches and build folders per language or tool |
@@ -193,6 +213,7 @@ The tests use a temporary home folder and never touch your files.
 | Path | What it does |
 |---|---|
 | `src/safety.rs` | safety checks before anything is moved |
+| `src/running.rs` | which programs are open, and the files they use |
 | `src/rules.rs` | the rules and the config |
 | `src/scan.rs`, `src/big_files.rs` | the scanner and big files |
 | `src/apps.rs`, `src/removed_apps.rs`, `src/leftovers.rs` | installed apps, removed apps, and what they left behind |

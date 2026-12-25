@@ -129,14 +129,18 @@ impl Jendela {
         let memindai = k.memindai();
         let mut hasil = Vec::new();
         for (g, grup) in GRUP.iter().enumerate() {
-            let isi: Vec<(&Id, &Item)> = k.items.iter().filter(|(_, i)| self::grup(i) == Some(g) && i.level != Level::Catatan).collect();
+            let di_grup = || k.items.iter().filter(move |(_, i)| self::grup(i) == Some(g));
+            let isi: Vec<(&Id, &Item)> = di_grup().filter(|(_, i)| i.bisa()).collect();
+            let dipakai = di_grup().filter(|(_, i)| i.dipakai.is_some()).count();
             let total: u64 = isi.iter().map(|(_, i)| i.ukuran).sum();
             let n = isi.iter().filter(|(id, _)| self.dipilih.contains(id)).count();
-            let ada = !isi.is_empty();
-            let ket = match (ada, n, k.sudah_pindai) {
+            let ada = !isi.is_empty() || dipakai > 0 || di_grup().any(|(_, i)| i.terkunci);
+            let ket = match (!isi.is_empty(), n, k.sudah_pindai) {
+                (false, ..) if dipakai > 0 => t!("{0} in use, quit the apps first", dipakai).to_string(),
                 (false, _, true) => t!("Nothing to clean").to_string(),
                 (false, _, false) => Teks::kunci(grup.ket, vec![]).to_string(),
                 (true, 0, _) => t!("{0}, review before selecting", item(isi.len())).to_string(),
+                (true, n, _) if dipakai > 0 => t!("{0} of {1} selected, {2} in use", n, item(isi.len()), dipakai).to_string(),
                 (true, n, _) => t!("{0} of {1} selected", n, item(isi.len())).to_string(),
             };
             let (warna, sorot) = (rgb(grup.warna), p.sorot);
@@ -166,7 +170,7 @@ impl Jendela {
                         .child(div().text_size(px(11.)).text_color(p.redup).child(ket)),
                 )
                 .when(!ada && memindai, |d| d.child(self.ukuran_menyusul(p, ("grup-menyusul", g))))
-                .when(ada, |d| d.child(components::ukuran(total)).child(components::panah(p, false)));
+                .when(ada, |d| d.when(total > 0, |d| d.child(components::ukuran(total))).child(components::panah(p, false)));
             hasil.push(baris.into_any_element());
         }
         hasil

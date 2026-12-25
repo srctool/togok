@@ -12,6 +12,7 @@ pub mod leftovers;
 pub mod quarantine;
 pub mod removed_apps;
 pub mod rules;
+pub mod running;
 pub mod safety;
 pub mod scan;
 pub mod settings;

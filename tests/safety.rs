@@ -1,6 +1,7 @@
 mod common;
 use common::*;
 use togok::rules::{Config, Kategori, Kategori::*, Level};
+use togok::running::{cocokkan_terbuka, potret_baru, urai_lsof};
 use togok::safety::*;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -122,7 +123,7 @@ fn proses_berjalan_memblokir() {
 #[test]
 fn lsof_gagal_berarti_ditolak() {
     assert!(cocokkan_terbuka(None, Path::new("/a")).unwrap_err().to_string().contains("could not check"));
-    let d = urai_lsof("p1\ncx\nn/a/b\nn->x\n");
+    let d = urai_lsof("p1\ncx\nn/a/b\nn->x\n", &Default::default());
     assert!(cocokkan_terbuka(Some(&d), Path::new("/a")).unwrap().unwrap().contains("PID 1"));
     assert_eq!(cocokkan_terbuka(Some(&d), Path::new("/c")), Ok(None));
 }

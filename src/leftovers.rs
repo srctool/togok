@@ -1,7 +1,7 @@
 //! Mengenali data milik aplikasi atau perintah yang sudah tidak terpasang.
 use crate::exclude::Kecuali;
 use crate::language::Teks;
-use crate::rules::Config;
+use crate::rules::{Cek, Config};
 use crate::safety;
 use crate::t;
 use crate::util::*;
@@ -149,7 +149,8 @@ pub fn lokasi_sah(p: &Path, cfg: &Config) -> bool {
 /// Memeriksa apakah sebuah folder sudah dikenal lewat aturan lokasi atau catatan. Aturan umum seperti
 /// "Application Support/*/Cache" tidak menjelaskan milik siapa foldernya, jadi tidak dihitung.
 pub fn sudah_diurus(cfg: &Config) -> impl Fn(&Path) -> bool {
-    let pola = cfg.aturan.lokasi.iter().map(|l| &l.path).chain(cfg.aturan.catatan.iter().map(|c| &c.path));
+    let khusus = cfg.aturan.lokasi.iter().filter(|l| l.cek != Some(Cek::AplikasiTerpasang));
+    let pola = khusus.map(|l| &l.path).chain(cfg.aturan.catatan.iter().map(|c| &c.path));
     // bagian sebelum bintang pertama, dan semua path yang cocok
     let dikenal: Vec<(PathBuf, Vec<PathBuf>)> = pola.map(|p| (Path::new(&cfg.di(p)).iter().take_while(|x| !x.to_string_lossy().contains('*')).collect(), cfg.cari(p))).collect();
     move |p| dikenal.iter().any(|(dasar, cocok)| cocok.iter().any(|x| di_dalam(p, x) || (di_dalam(x, p) && di_dalam(dasar, p))))

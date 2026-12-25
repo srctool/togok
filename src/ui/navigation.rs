@@ -18,7 +18,7 @@ pub(super) const N: usize = 5;
 pub(super) const DEVELOPER: usize = 0;
 pub(super) const GRUP: [Grup; N] = [
     Grup { nama: "Developer", ket: "Build folders, package caches, and SDKs", warna: 0x4c8dff },
-    Grup { nama: "Caches", ket: "Homebrew, editors, and AI models", warna: 0x2bb8a8 },
+    Grup { nama: "Caches", ket: "Browsers, other apps, Homebrew, and AI models", warna: 0x2bb8a8 },
     Grup { nama: "Logs and junk", ket: "App logs and web caches", warna: 0x9b7bff },
     Grup { nama: "App leftovers", ket: "Data from apps you no longer have", warna: 0xf2994a },
     Grup { nama: "Old projects", ket: "Whole project folders you no longer work on", warna: 0xe667a6 },

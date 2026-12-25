@@ -143,6 +143,9 @@ pub enum Cek {
     Chromium,
     /// Versi Flutter yang tidak dipakai proyek mana pun.
     Fvm,
+    /// Folder cache milik aplikasi yang masih terpasang.
+    #[serde(rename = "installed-app")]
+    AplikasiTerpasang,
 }
 
 fn kategori_cache() -> Kategori {
@@ -344,7 +347,7 @@ pub struct Config {
     pub file_config: PathBuf,
 }
 
-const BAWAAN: [(&str, &str); 10] = [
+const BAWAAN: [(&str, &str); 11] = [
     ("node.toml", include_str!("../rules/node.toml")),
     ("flutter.toml", include_str!("../rules/flutter.toml")),
     ("android.toml", include_str!("../rules/android.toml")),
@@ -353,6 +356,7 @@ const BAWAAN: [(&str, &str); 10] = [
     ("other-languages.toml", include_str!("../rules/other-languages.toml")),
     ("tools.toml", include_str!("../rules/tools.toml")),
     ("junk.toml", include_str!("../rules/junk.toml")),
+    ("app-caches.toml", include_str!("../rules/app-caches.toml")),
     ("apps.toml", include_str!("../rules/apps.toml")),
     ("files.toml", include_str!("../rules/files.toml")),
 ];
@@ -580,23 +584,37 @@ impl Config {
 
     /// Path yang ada saat ini dan cocok dengan pola sebuah lokasi.
     pub fn cari(&self, pola: &str) -> Vec<PathBuf> {
-        let Some(ekor) = pola.strip_prefix("~/") else { return vec![] };
+        self.cari_rinci(pola).0
+    }
+
+    /// Seperti `cari`, disertai folder yang isinya tidak boleh dibaca sehingga tidak diketahui.
+    pub fn cari_rinci(&self, pola: &str) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        let Some(ekor) = pola.strip_prefix("~/") else { return Default::default() };
         let penuh = format!("{}/{ekor}", glob::Pattern::escape(&self.home.to_string_lossy()));
-        glob::glob(&penuh).map(|g| g.flatten().collect()).unwrap_or_default()
+        let (mut cocok, mut tertutup) = (vec![], vec![]);
+        for x in glob::glob(&penuh).into_iter().flatten() {
+            match x {
+                Ok(p) => cocok.push(p),
+                Err(e) if e.error().kind() == std::io::ErrorKind::PermissionDenied => tertutup.push(e.path().to_path_buf()),
+                Err(_) => {}
+            }
+        }
+        (cocok, tertutup)
     }
 
     pub fn sesuai_lokasi(&self, p: &Path, kategori: Kategori) -> bool {
         self.lokasi_untuk(p, kategori).is_some()
     }
 
-    /// Aturan lokasi di kategori itu yang persis cocok dengan path ini.
+    /// Aturan lokasi di kategori itu yang persis cocok dengan path ini; pola umum untuk semua aplikasi terakhir.
     pub fn lokasi_untuk(&self, p: &Path, kategori: Kategori) -> Option<&Lokasi> {
         let rel = p.strip_prefix(&self.home).ok()?;
         let opsi = glob::MatchOptions { require_literal_separator: true, ..Default::default() };
-        self.aturan.lokasi.iter().filter(|l| l.kategori == kategori).find(|l| {
+        let cocok = self.aturan.lokasi.iter().filter(|l| l.kategori == kategori).filter(|l| {
             let ekor = l.path.strip_prefix("~/").unwrap_or(&l.path);
             glob::Pattern::new(ekor).is_ok_and(|g| g.matches_path_with(rel, opsi))
-        })
+        });
+        cocok.min_by_key(|l| l.cek == Some(Cek::AplikasiTerpasang))
     }
 
     /// Tulis config awal. Tidak pernah menimpa yang sudah ada.

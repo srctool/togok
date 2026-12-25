@@ -48,6 +48,31 @@ category = "junk"
 level = "safe"
 reason = "compiled web code, rebuilt by the app"
 
+[[location]]
+path = "~/Library/Application Support/*/Partitions/*/Code Cache"
+category = "junk"
+level = "safe"
+reason = "compiled web code, rebuilt by the app"
+
+# pages kept for offline use; not selected for you, because the app needs a connection to get them again
+[[location]]
+path = "~/Library/Application Support/*/Service Worker/CacheStorage"
+category = "junk"
+level = "review"
+reason = "web pages kept for offline use, the app downloads them again"
+
+[[location]]
+path = "~/Library/Application Support/*/Partitions/*/Service Worker/CacheStorage"
+category = "junk"
+level = "review"
+reason = "web pages kept for offline use, the app downloads them again"
+
+[[location]]
+path = "~/Library/Application Support/*/WebStorage/*/CacheStorage"
+category = "junk"
+level = "review"
+reason = "web pages kept for offline use, the app downloads them again"
+
 # some apps keep chat logs, so logs found by a general pattern need a look first
 [[location]]
 path = "~/Library/Application Support/*/logs"

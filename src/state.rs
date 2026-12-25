@@ -8,6 +8,8 @@ use crate::leftovers::{AplikasiTerpasang, SisaRoot};
 use crate::quarantine::{self, Isi};
 use crate::removed_apps;
 use crate::rules::{Config, Kategori, Level};
+use crate::running;
+use crate::safety::tandai_terpakai;
 use crate::scan::{Item, buang_anak, pindai_semua};
 use crate::t;
 use crate::trash::{self, Benda, Galat};
@@ -15,6 +17,7 @@ use crate::update::Rilis;
 use crate::util::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 pub type Id = u64;
@@ -132,6 +135,9 @@ pub struct Keadaan {
 pub struct Pusat {
     pub cfg: Config,
     keadaan: Mutex<Keadaan>,
+    /// Aplikasi yang terbuka saat terakhir diperiksa.
+    terbuka: Mutex<BTreeSet<String>>,
+    memeriksa_terbuka: AtomicBool,
 }
 
 // yang cepat dulu supaya daftar segera terisi
@@ -185,7 +191,7 @@ impl Keadaan {
 
 impl Pusat {
     pub fn baru(cfg: Config) -> Arc<Self> {
-        let p = Arc::new(Self { cfg, keadaan: Mutex::default() });
+        let p = Arc::new(Self { cfg, keadaan: Mutex::default(), terbuka: Mutex::default(), memeriksa_terbuka: AtomicBool::new(false) });
         p.segarkan();
         p
     }
@@ -276,6 +282,7 @@ impl Pusat {
     /// True jika perlu diulang.
     fn cari_besar_sekali(&self) -> bool {
         let mut temu = big_files::cari(&self.cfg);
+        tandai_terpakai(&mut temu, &self.cfg);
         self.ubah(|k| {
             temu.iter_mut().for_each(|i| _ = i.abaikan(&self.cfg)); // daftarnya bisa berubah selagi mencari
             k.ganti_items(|i| i.kategori == Kategori::Besar, temu);
@@ -473,11 +480,45 @@ impl Pusat {
         });
     }
 
+    /// Lihat lagi item mana yang sedang dipakai, di latar. Tanpa `paksa`, hanya jika ada aplikasi yang
+    /// dibuka atau ditutup sejak pemeriksaan terakhir.
+    pub fn periksa_terbuka(self: &Arc<Self>, paksa: bool) {
+        if self.lihat().kerja.is_some() || self.memeriksa_terbuka.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let p = self.clone();
+        std::thread::spawn(move || {
+            let kini = running::aplikasi_terbuka();
+            let berubah = std::mem::replace(&mut *p.terbuka.lock().unwrap_or_else(|e| e.into_inner()), kini.clone()) != kini;
+            if paksa || berubah {
+                p.perbarui_terbuka();
+            }
+            p.memeriksa_terbuka.store(false, Ordering::Release);
+        });
+    }
+
+    fn perbarui_terbuka(&self) {
+        let mut salinan = self.lihat().items.clone();
+        tandai_terpakai(salinan.values_mut(), &self.cfg);
+        let sama = |k: &Keadaan| k.items.iter().all(|(id, i)| salinan.get(id).is_none_or(|s| s.dipakai == i.dipakai));
+        if sama(&self.lihat()) {
+            return; // tidak ada yang perlu digambar ulang
+        }
+        self.ubah(|k| {
+            for (id, i) in &mut k.items {
+                // bisa saja baru dikecualikan selagi diperiksa
+                if let Some(s) = salinan.remove(id).filter(|_| i.level != Level::Catatan) {
+                    i.dipakai = s.dipakai;
+                }
+            }
+        });
+    }
+
     /// Tidak ada pekerjaan latar apa pun yang masih berjalan.
     pub fn diam(&self) -> bool {
         let k = self.lihat();
         let memperbarui = matches!(k.pembaruan.tahap, Tahap::Memeriksa | Tahap::Mengunduh(_) | Tahap::Memasang);
-        k.kerja.is_none() && !k.mengukur && !k.memuat_sampah && !memperbarui && !matches!(k.besar, Pencarian::Berjalan { .. })
+        k.kerja.is_none() && !self.memeriksa_terbuka.load(Ordering::Acquire) && !k.mengukur && !k.memuat_sampah && !memperbarui && !matches!(k.besar, Pencarian::Berjalan { .. })
     }
 
     pub fn melihat_sampah(&self) -> bool {

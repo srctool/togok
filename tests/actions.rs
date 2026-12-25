@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Arc;
 
 #[test]
@@ -315,4 +316,34 @@ fn proyek_yang_belum_di_push_bisa_dipilih_dengan_tanda() {
     let isi = h.pindah;
     assert!(isi[0].berisiko && isi[0].jenis == "Whole project" && !p.exists());
     assert!(daftar(&c)[0].1[0].berisiko); // tandanya bertahan sampai dialog hapus permanen
+}
+
+#[test]
+fn tanda_terbuka_mengikuti_aplikasinya() {
+    let r = Rumah::baru();
+    let program = r.home.join("Applications/Kopi.app/Contents/MacOS/Kopi");
+    tulis(r.home.join("Applications/Kopi.app/Contents/Info.plist"), r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.warung.kopi</string></dict></plist>"#);
+    tulis(&program, "");
+    fs::copy("/bin/sleep", &program).unwrap();
+    tulis(r.home.join("Library/Caches/com.warung.kopi/x"), vec![1; 21 * MB]);
+    let p = pusat(&r);
+    p.pindai();
+    tunggu(&p);
+    let n = id(&p, "com.warung.kopi");
+    let bisa = || p.lihat().items[&n].bisa();
+    assert!(bisa());
+    p.periksa_terbuka(false);
+    tunggu(&p);
+    let buka = Anak::baru(Command::new(&program).arg("30"));
+    p.periksa_terbuka(false); // cukup karena ada aplikasi baru yang terbuka
+    tunggu(&p);
+    assert!(!bisa());
+    // tetap ditolak walau pilihannya terlanjur dikirim
+    assert!(p.bersihkan(vec![n]));
+    tunggu(&p);
+    assert!(p.lihat().tertahan[&n].to_string().contains("in use by Kopi"));
+    drop(buka);
+    p.periksa_terbuka(true);
+    tunggu(&p);
+    assert!(bisa());
 }

@@ -4,13 +4,13 @@
 //! TIDAK diikutkan. Data yang cocok dengan dua aplikasi, atau juga dipakai sebuah perintah
 //! terminal, disebut di `ditahan` dan tidak dipindah.
 use crate::language::Teks;
-use crate::leftovers::{Cara, IsiRoot, SisaRoot, bundel_di, info_bundel, norm, perintah_dengan_lokasi, subfolder, target_plist};
+use crate::leftovers::{Cara, IsiRoot, SisaRoot, UMUM, bundel_di, info_bundel, norm, perintah_dengan_lokasi, subfolder, target_plist};
 use crate::rules::{Config, Kategori, Level};
 use crate::safety;
 use crate::scan::Item;
 use crate::t;
 use crate::util::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -109,7 +109,7 @@ impl Aplikasi {
         let buat = |p: &Path, ukuran: u64, alasan: Teks| {
             let mut i = Item::baru(Kategori::App, p.to_path_buf(), Level::Tinjau, alasan);
             i.ukuran = ukuran;
-            i.proses = vec![format!("{}/Contents/", self.path.display())];
+            i.proses = vec![pola_proses(&self.path)];
             i
         };
         let mut v = Vec::new();
@@ -119,6 +119,11 @@ impl Aplikasi {
         v.extend(self.data.iter().filter(|d| ada(&d.0)).map(|d| buat(&d.0, d.1, t!("app data"))));
         v
     }
+}
+
+/// Pola untuk semua program di dalam sebuah bundel.
+pub fn pola_proses(bundel: &Path) -> String {
+    format!("{}/Contents/", bundel.display())
 }
 
 /// Bundel aplikasi yang boleh dipindah: langsung atau satu tingkat di folder aplikasi, bukan milik Apple.
@@ -170,6 +175,18 @@ pub(crate) fn cocok_id(n: &str, id: &str) -> bool {
     bagian >= 2 && (n == id || (bagian >= 3 && n.strip_prefix(id).is_some_and(|x| x.starts_with('.'))))
 }
 
+/// Pembuat yang sama, tetapi datanya dinamai menurut nama aplikasi, bukan ID-nya: ZapFast ber-ID
+/// "me.paolino.fastsapp" menulis di "me.paolino.zapfast". Situs kode bersama bukan nama pembuat.
+fn cocok_pembuat(n: &str, a: &Aplikasi) -> bool {
+    let n = n.to_lowercase();
+    let (mut data, mut id) = (n.split('.'), a.id.split('.'));
+    let pembuat = (data.next(), data.next());
+    pembuat == (id.next(), id.next())
+        && !matches!(pembuat.1, None | Some("github" | "gitlab"))
+        && id.next().is_some()
+        && data.next().is_some_and(|x| a.sebutan.contains(&norm(x)))
+}
+
 /// "ABCDE12345.com.a.b" dan "group.com.a.b" menjadi "com.a.b".
 pub(crate) fn tanpa_awalan_grup(n: &str) -> &str {
     let tim = |a: &str| a.len() == 10 && a.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
@@ -191,6 +208,35 @@ pub fn daftar(cfg: &Config) -> Vec<Aplikasi> {
     hasil.iter_mut().for_each(|a| a.ikon = ikon(&a.path).map(Into::into));
     lengkapi(&mut hasil);
     hasil
+}
+
+/// Satu folder data dan aplikasi terpasang yang memilikinya.
+pub struct Pemilik {
+    pub data: PathBuf,
+    pub nama: String,
+    pub app: PathBuf,
+}
+
+/// Pemilik semua folder data. Yang diakui lebih dari satu aplikasi tidak ikut.
+pub fn pemilik_data(cfg: &Config) -> Vec<Pemilik> {
+    let apps = cocokkan(cfg, bundel(cfg));
+    let milik = |a: &Aplikasi, data: PathBuf| Pemilik { data, nama: a.nama.clone(), app: a.path.clone() };
+    let mut hasil: Vec<Pemilik> = apps.iter().flat_map(|a| a.data.iter().map(|d| milik(a, d.0.clone()))).collect();
+    // cache selalu bisa dibuat lagi, jadi di sini akhir ID saja cukup: com.openai.codex menulis di Caches/Codex
+    let sudah: BTreeSet<&PathBuf> = apps.iter().flat_map(|a| a.data.iter().map(|d| &d.0).chain(a.ditahan.iter().map(|d| &d.0))).collect();
+    for p in subfolder(&cfg.home.join("Library/Caches")).into_iter().filter(|p| !sudah.contains(p)) {
+        let n = norm(&nama(&p));
+        let mut cocok = apps.iter().filter(|a| n.len() >= 4 && !UMUM.contains(&n.as_str()) && a.id.rsplit('.').next().is_some_and(|x| norm(x) == n));
+        if let (Some(a), None) = (cocok.next(), cocok.next()) {
+            hasil.push(milik(a, p));
+        }
+    }
+    hasil
+}
+
+/// Folder cache ini milik satu aplikasi yang masih terpasang, dan bukan milik macOS.
+pub fn cache_sah(p: &Path, cfg: &Config) -> bool {
+    !p.components().any(|c| milik_apple(&c.as_os_str().to_string_lossy())) && pemilik_data(cfg).iter().any(|m| m.data == p)
 }
 
 /// Periksa ulang apa saja milik satu aplikasi yang masih ada, juga setelah bundelnya hilang.
@@ -276,7 +322,7 @@ fn cocokkan(cfg: &Config, mut apps: Vec<Aplikasi>) -> Vec<Aplikasi> {
             let penuh = nama(&p);
             let n = if grup { tanpa_awalan_grup(&penuh) } else { &penuh };
             for (x, a) in apps.iter().enumerate() {
-                if cocok_id(n, &a.id) {
+                if cocok_id(n, &a.id) || cocok_pembuat(n, a) {
                     akui(p.clone(), x);
                 }
             }
