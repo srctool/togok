@@ -1,6 +1,20 @@
 //! Apps: yang terpasang, dan sisa dari yang sudah dihapus.
 use super::*;
 
+/// Id lipatan sebuah aplikasi.
+fn lipatan(path: &std::path::Path) -> ElementId {
+    ElementId::Path(path.into())
+}
+
+/// Yang ditunjukkan di Finder: aplikasinya, atau data terbesarnya jika aplikasinya sudah tidak ada.
+fn untuk_finder(a: &Aplikasi) -> Option<PathBuf> {
+    if !a.bekas {
+        return Some(a.path.clone());
+    }
+    let data = a.data.iter().max_by_key(|d| d.1).map(|d| d.0.clone());
+    data.or_else(|| a.isi_root().map(|i| PathBuf::from(&i.path)).find(|x| x.is_absolute()))
+}
+
 impl Jendela {
     /// Dua daftar: yang terpasang, dan yang sudah dihapus tetapi datanya masih ada.
     pub(in crate::ui) fn aplikasi(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
@@ -14,7 +28,7 @@ impl Jendela {
             let aktif = self.lihat_bekas == bekas;
             let n = semua.iter().filter(|a| a.bekas == bekas).count();
             div().id(id).flex().gap(px(6.)).px_2().py(px(2.)).rounded_md().text_size(px(12.)).text_color(if aktif { p.teks } else { p.redup }).cursor_pointer().tab_index(0)
-                .when(aktif, |d| d.bg(sorot).font_weight(FontWeight::MEDIUM)).hover(move |s| s.text_color(terang)).focus(move |s| s.text_color(terang).bg(sorot))
+                .when(aktif, |d| d.bg(sorot).font_weight(FontWeight::MEDIUM)).hover(move |s| s.text_color(terang)).fokus(p, move |s| s.text_color(terang).bg(sorot))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     (s.lihat_bekas, s.aplikasi_terbuka) = (bekas, None);
                     cx.notify();
@@ -41,7 +55,7 @@ impl Jendela {
                     .when(!mengukur && !sibuk, |d| {
                         d.child(
                             div().id("segarkan").px_2().text_size(px(11.)).text_color(p.redup).cursor_pointer().tab_index(0)
-                                .hover(move |s| s.text_color(terang)).focus(move |s| s.text_color(terang))
+                                .hover(move |s| s.text_color(terang)).fokus(p, move |s| s.text_color(terang))
                                 .child(t!("Refresh").to_string())
                                 .on_click(cx.listener(|s, _, _, cx| {
                                     s.pusat.muat_aplikasi(true);
@@ -54,8 +68,10 @@ impl Jendela {
         if daftar.is_empty() && !mengukur {
             d = d.child(components::kosong(p, if self.lihat_bekas { t!("No data of removed apps was found.") } else { t!("No apps found.") }));
         }
+        let mut isi = div().flex().flex_col();
         for (n, a) in daftar.into_iter().enumerate() {
             let terbuka = self.aplikasi_terbuka.as_ref() == Some(&a.path);
+            let bergerak = self.dilipat.contains_key(&lipatan(&a.path));
             let (path, centang) = (a.path.clone(), a.path.clone());
             let kapan = match (a.dibuka.is_empty(), a.bekas) {
                 (true, _) => None,
@@ -79,12 +95,9 @@ impl Jendela {
                 (milik, t!("Data of {0}", &a.nama).to_string())
             };
             let dipindah = kerja == Some(Kerja::Copot) && self.dicopot.contains(&a.path);
-            d = d.child(
-                components::baris_tipis(p, ("app", n)).group(BARIS)
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.aplikasi_terbuka = if s.aplikasi_terbuka.as_ref() == Some(&path) { None } else { Some(path.clone()) };
-                        cx.notify();
-                    }))
+            isi = isi.child(
+                components::baris_tipis(p, motion::baris_dari(&lipatan(&a.path))).group(BARIS)
+                    .on_click(cx.listener(move |s, _, _, cx| s.buka_aplikasi(&path, cx)))
                     .when(a.bekas, |d| {
                         let bisa = a.bisa_dibereskan();
                         d.child(div().id(("centang-app", n)).flex_none().p_1().when(!bisa, |d| d.opacity(0.3)).child(components::kotak(p, p.biru, tanda)).when(bisa, |d| {
@@ -103,13 +116,28 @@ impl Jendela {
                     .when(a.butuh_root(), |d| d.child(div().flex_none().text_size(px(11.)).text_color(p.kuning).child(t!("needs root").to_string())))
                     .children(kapan.map(|t| div().flex_none().text_size(px(11.)).text_color(p.redup).child(t.to_string())))
                     .child(if a.terukur { components::ukuran(a.total()) } else { self.ukuran_menyusul(p, ("app-menyusul", n)) })
-                    .child(if dipindah { self.pemutar(p, ("dipindah", n)) } else { div().flex_none().w(px(12.)).text_color(p.redup).child(if terbuka { "⌄" } else { "›" }).into_any_element() }),
+                    .child(if dipindah { self.pemutar(p, ("dipindah", n)) } else { components::panah(p, terbuka).into_any_element() }),
             );
-            if terbuka {
-                d = d.child(self.isi_aplikasi(p, n, a, (sibuk, dipindah), &kecuali, cx));
+            if terbuka || bergerak {
+                let dalam = self.isi_aplikasi(p, n, a, (sibuk, dipindah), &kecuali, cx);
+                isi = isi.child(motion::lipatan(lipatan(&a.path), terbuka, bergerak, Some(self.gulir.clone()), dalam));
             }
         }
-        d
+        // berpindah tab: daftarnya datang dari sisi tab yang dibuka
+        let tujuan = if self.lihat_bekas { 1. } else { 0. };
+        d.child(motion::bergerak("tab", None, [tujuan], motion::CEPAT, move |[t]| isi.relative().left(px(24. * (tujuan - t))).opacity(1. - (tujuan - t).abs())))
+    }
+
+    /// Hanya satu aplikasi yang terbuka. Yang tadinya terbuka menutup bersamaan.
+    fn buka_aplikasi(&mut self, path: &PathBuf, cx: &mut Context<Self>) {
+        let lama = self.aplikasi_terbuka.take();
+        if lama.as_ref() != Some(path) {
+            self.aplikasi_terbuka = Some(path.clone());
+            self.lipat(lipatan(path), cx);
+        }
+        if let Some(x) = lama {
+            self.lipat(lipatan(&x), cx);
+        }
     }
 
     pub(in crate::ui) fn isi_aplikasi(&self, p: &Palet, n: usize, a: &Aplikasi, (sibuk, dipindah): (bool, bool), kecuali: &[PathBuf], cx: &mut Context<Self>) -> Div {
@@ -119,6 +147,11 @@ impl Jendela {
             nomor += 1;
             div().group(BARIS).flex().gap_3()
                 .child(div().flex_1().min_w_0().truncate().child(kiri))
+                .when(path.is_absolute(), |d| {
+                    let lihat = path.clone();
+                    let tautan = components::petunjuk(components::tautan(p, ("lihat-data", nomor), t!("Show")), t!("Show in Finder"));
+                    d.child(muncul_saat_disorot(p, tautan).on_click(move |_, _, cx| cx.reveal_path(&lihat)))
+                })
                 .when(bisa, |d| d.child(Self::kecualikan_ini(p, ("kecuali-data", nomor), self.pusat.cfg.singkat(path), vec![path.clone()], kecuali, cx)))
                 .child(div().flex_none().child(kanan))
         };
@@ -138,7 +171,7 @@ impl Jendela {
         daftar.extend(a.ditahan.iter().map(|(x, s)| {
             baris(x, t!("Kept: {0} ({1})", singkat(x), s.clone()).to_string(), String::new(), kecuali.contains(x)).opacity(0.75)
         }));
-        let (lihat, copot) = (a.path.clone(), a.path.clone());
+        let copot = a.path.clone();
         // aplikasi yang terkunci baru bisa dilanjutkan setelah dibuang lewat Finder
         let bisa = !sibuk && a.terukur && if ada { a.kunci.is_none() } else { a.bisa_dibereskan() };
         div().flex().flex_col().gap(px(2.)).ml_3().mr_3().mb_2().pl_3().py_1().border_l_1().border_color(p.garis).text_size(px(11.)).text_color(p.redup)
@@ -147,7 +180,7 @@ impl Jendela {
             .child(
                 div().flex().items_center().gap_2().pt_1()
                     .child(div().flex_1().min_w_0().child(if ada { t!("Everything above moves to the stash, except what is kept.") } else { t!("The app is gone. Its data was found by the name {0}.", &a.id) }.to_string()))
-                    .when(ada, |d| d.child(components::tombol(p, ("lihat-app", n), t!("Show"), true).on_click(move |_, _, cx| cx.reveal_path(&lihat))))
+                    .children(untuk_finder(a).map(|x| components::tombol(p, ("lihat-app", n), t!("Show in Finder"), true).on_click(move |_, _, cx| cx.reveal_path(&x))))
                     .child(if dipindah {
                         self.tombol_berjalan(p, ("menyalin", n), if ada { t!("Uninstalling...") } else { sebutan(Kerja::Copot) }).text_size(px(11.5)).into_any_element()
                     } else {
@@ -213,5 +246,29 @@ impl Jendela {
                 }))
                 .child(simpan.when(bisa, |d| d.on_click(cx.listener(move |s, _, _, cx| s.bereskan_aplikasi(kena.clone(), cx))))),
         )
+    }
+}
+
+#[cfg(test)]
+mod uji {
+    use super::{Aplikasi, untuk_finder};
+    use crate::leftovers::{Cara, IsiRoot, SisaRoot};
+    use std::path::PathBuf;
+
+    #[test]
+    fn finder_menunjukkan_yang_masih_ada() {
+        let di = |a: &Aplikasi| untuk_finder(a).map(|x| x.display().to_string());
+        let data = |x: &str, u| (PathBuf::from(x), u);
+        let mut a = Aplikasi { path: "/Applications/A.app".into(), data: vec![data("/h/kecil", 1), data("/h/besar", 9)], ..Default::default() };
+        assert_eq!(di(&a).as_deref(), Some("/Applications/A.app"));
+        a.bekas = true;
+        assert_eq!(di(&a).as_deref(), Some("/h/besar"));
+        // tinggal di folder sistem; ekstensi sistem tidak punya path
+        let isi = |x: &str| IsiRoot { path: x.into(), jenis: "x".to_string().into(), ukuran: 0, cara: Cara::Pindah };
+        a.data.clear();
+        a.root = vec![SisaRoot { isi: vec![isi("com.a (ID)"), isi("/Library/A")], ..Default::default() }];
+        assert_eq!(di(&a).as_deref(), Some("/Library/A"));
+        a.root.clear();
+        assert_eq!(di(&a), None);
     }
 }

@@ -33,14 +33,14 @@ impl Jendela {
             d = d.child(
                 div().id(("item", id as usize)).group(BARIS).flex().items_center().gap_3().px_3().py(px(5.)).rounded_lg()
                     .when(bisa, |d| {
-                        d.cursor_pointer().tab_index(0).hover(move |s| s.bg(sorot)).focus(move |s| s.bg(sorot)).on_click(cx.listener(move |s, _, _, cx| {
+                        d.cursor_pointer().tab_index(0).hover(move |s| s.bg(sorot)).fokus(p, move |s| s.bg(sorot)).on_click(cx.listener(move |s, _, _, cx| {
                             if !s.dipilih.remove(&id) {
                                 s.dipilih.insert(id);
                             }
                             s.pilihan_berubah(cx);
                         }))
                     })
-                    .child(if bisa { components::kotak(p, warna, dicentang) } else { div().flex_none().size(px(15.)) })
+                    .child(div().flex_none().size(px(15.)).when(bisa, |d| d.child(components::kotak(p, warna, dicentang))))
                     .child(
                         div().flex_1().min_w_0().text_sm().text_color(p.redup)
                             .child(components::path(p, self.pusat.cfg.singkat(&i.path)))
@@ -51,7 +51,7 @@ impl Jendela {
                         d.child(Self::kecualikan_ini(p, ("kecuali", id as usize), self.pusat.cfg.singkat(&i.path), vec![i.path.clone()], &kecuali, cx))
                     })
                     .when(!i.diabaikan, |d| d.child(components::ukuran(i.ukuran)))
-                    .child(components::tombol(p, ("finder", id as usize), t!("Show"), true).on_click(move |_, _, cx| {
+                    .child(components::petunjuk(components::tombol(p, ("finder", id as usize), t!("Show"), true), t!("Show in Finder")).on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         cx.reveal_path(&lokasi);
                     })),

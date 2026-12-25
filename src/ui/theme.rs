@@ -16,6 +16,7 @@ impl AssetSource for Ikon {
             "history" => include_bytes!("../../assets/menu/history.svg"),
             "root" => include_bytes!("../../assets/menu/root.svg"),
             "settings" => include_bytes!("../../assets/menu/settings.svg"),
+            "chevron" => include_bytes!("../../assets/menu/chevron.svg"),
             _ => return Ok(None),
         };
         Ok(Some(isi.into()))
@@ -40,18 +41,28 @@ pub(super) struct Palet {
     pub(super) hijau: Rgba,
     pub(super) jalur: Rgba,
     pub(super) sorot: Rgba,
+    /// Terakhir berpindah dengan Tab. Setelah klik, fokusnya tidak perlu terlihat.
+    pub(super) keyboard: bool,
 }
+
+pub(super) trait Fokus: InteractiveElement {
+    fn fokus(self, p: &Palet, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        if p.keyboard { self.focus(f) } else { self }
+    }
+}
+
+impl<E: InteractiveElement> Fokus for E {}
 
 pub(super) fn palet(w: &Window) -> Palet {
     let c = rgb;
     match w.appearance() {
         WindowAppearance::Dark | WindowAppearance::VibrantDark => Palet {
             latar: c(0x141518), sisi: c(0x1a1b1f), kartu: c(0x1c1e22), garis: c(0x2a2d33), teks: c(0xf2f3f5), redup: c(0x9ba1ad),
-            biru: c(0x3a6fe0), merah: c(0xc2453f), galat: c(0xff9a94), kuning: c(0xe3b85c), hijau: c(0x6fce93), jalur: c(0x24272c), sorot: c(0x1f2227),
+            biru: c(0x3a6fe0), merah: c(0xc2453f), galat: c(0xff9a94), kuning: c(0xe3b85c), hijau: c(0x6fce93), jalur: c(0x24272c), sorot: c(0x1f2227), keyboard: false,
         },
         _ => Palet {
             latar: c(0xfbfbfc), sisi: c(0xf2f3f6), kartu: c(0xffffff), garis: c(0xe6e8ec), teks: c(0x17191e), redup: c(0x626977),
-            biru: c(0x2f63d6), merah: c(0xb93a34), galat: c(0xb3261e), kuning: c(0x855a00), hijau: c(0x1d7a45), jalur: c(0xeceef2), sorot: c(0xf1f3f7),
+            biru: c(0x2f63d6), merah: c(0xb93a34), galat: c(0xb3261e), kuning: c(0x855a00), hijau: c(0x1d7a45), jalur: c(0xeceef2), sorot: c(0xf1f3f7), keyboard: false,
         },
     }
 }

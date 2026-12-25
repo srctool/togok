@@ -23,7 +23,7 @@ impl Jendela {
                     .child(div().flex_1().min_w_0().truncate().child(t.judul()))
                     .child(div().flex_none().text_size(px(11.)).text_color(p.redup).child(jam[jam.len().saturating_sub(5)..].to_string()))
                     .child(div().flex_none().w(px(66.)).text_right().text_color(warna).child(teks))
-                    .child(div().flex_none().text_color(p.redup).child("›")),
+                    .child(components::panah(p, false)),
             );
         }
         d

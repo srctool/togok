@@ -1,6 +1,17 @@
 //! Yang tetap ada di semua halaman: sidebar, judul, bilah bawah.
 use super::*;
 
+const TINGGI_MENU: f32 = 26.;
+const CELAH_MENU: f32 = 2.;
+/// Jarak tambahan di atas Stash, yang memulai kelompok kedua.
+const JEDA_MENU: f32 = 10.;
+
+/// Letak menu ke-`i` di dalam daftarnya.
+fn letak_menu(i: usize) -> f32 {
+    let jeda = MENU.iter().take(i + 1).any(|m| m.0 == Layar::Karantina);
+    i as f32 * (TINGGI_MENU + CELAH_MENU) + if jeda { JEDA_MENU } else { 0. }
+}
+
 impl Jendela {
     pub(super) fn sidebar(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
         let k = self.pusat.lihat();
@@ -17,14 +28,19 @@ impl Jendela {
         let menu = MENU.iter().enumerate().map(|(i, (tujuan, ikon, judul))| {
             let aktif = *tujuan == kini;
             let (sorot, terang, tulisan) = (p.jalur, p.teks, if aktif { p.teks } else { p.redup });
-            div().id(("menu", i)).flex_none().flex().items_center().gap_2().h(px(26.)).px_2().rounded_md().text_size(px(12.5)).text_color(tulisan)
-                .cursor_pointer().tab_index(0).when(aktif, |d| d.bg(sorot).font_weight(FontWeight::MEDIUM))
-                .when(*tujuan == Layar::Karantina, |d| d.mt_3())
-                .hover(move |s| s.bg(sorot)).focus(move |s| s.text_color(terang).bg(sorot))
+            div().id(("menu", i)).flex_none().flex().items_center().gap_2().h(px(TINGGI_MENU)).px_2().rounded_md().text_size(px(12.5)).text_color(tulisan)
+                .cursor_pointer().tab_index(0).when(aktif, |d| d.font_weight(FontWeight::MEDIUM))
+                .when(*tujuan == Layar::Karantina, |d| d.mt(px(JEDA_MENU)))
+                .hover(move |s| s.bg(sorot)).fokus(p, move |s| s.text_color(terang).bg(sorot))
                 .on_click(cx.listener(move |s, _, _, cx| s.buka(*tujuan, cx)))
                 .child(svg().path(*ikon).flex_none().size(px(14.)).text_color(if aktif { p.biru } else { p.redup }))
                 .child(div().flex_1().child(Teks::kunci(*judul, vec![]).to_string()))
                 .when(jumlah(*tujuan) > 0, |d| d.child(div().flex_none().text_size(px(11.)).text_color(p.redup).child(jumlah(*tujuan).to_string())))
+        });
+        // satu penanda yang bergeser ke menu yang dibuka
+        let (sorot, letak) = (p.jalur, letak_menu(MENU.iter().position(|m| m.0 == kini).unwrap_or(0)));
+        let penanda = motion::bergerak("penanda", None, [letak], motion::CEPAT, move |[y]| {
+            div().absolute().left_0().right_0().top(px(y)).h(px(TINGGI_MENU)).rounded_md().bg(sorot)
         });
         let terpakai = if total > 0 { 1. - kosong as f32 / total as f32 } else { 0. };
         let garis = |lebar: f32, warna: u32| div().w(px(lebar)).h(px(2.5)).rounded_full().bg(rgb(warna));
@@ -36,7 +52,7 @@ impl Jendela {
         );
         div().flex_none().w(px(158.)).h_full().flex().flex_col().gap(px(2.)).pt(px(38.)).pb_4().px_2().bg(p.sisi).border_r_1().border_color(p.garis)
             .child(merek)
-            .children(menu)
+            .child(div().flex_none().relative().flex().flex_col().gap(px(CELAH_MENU)).child(penanda).children(menu))
             .child(div().flex_1())
             .child(
                 div().flex_none().px_2().flex().flex_col().gap_1().text_size(px(11.)).text_color(p.redup)
@@ -59,19 +75,12 @@ impl Jendela {
             .when(induk != self.layar, |d| {
                 d.child(
                     div().id("kembali").text_size(px(12.)).text_color(p.redup).cursor_pointer().tab_index(0)
-                        .hover(move |s| s.text_color(terang)).focus(move |s| s.text_color(terang))
+                        .hover(move |s| s.text_color(terang)).fokus(p, move |s| s.text_color(terang))
                         .on_click(cx.listener(move |s, _, _, cx| s.buka(induk, cx)))
                         .child(format!("‹  {}", t!("Back"))),
                 )
             })
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(judul.to_string()))
-    }
-
-    pub(super) fn masuk(&self, id: impl Into<ElementId>, d: Div) -> AnyElement {
-        if !self.gerak {
-            return d.into_any_element();
-        }
-        d.with_animation(id, Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()), |d, t| d.opacity(t)).into_any_element()
+            .child(motion::masuk(("judul", self.layar.nomor()), self.arah, div().font_weight(FontWeight::SEMIBOLD).child(judul.to_string())))
     }
 }
 

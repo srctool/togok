@@ -6,6 +6,7 @@ mod exclude;
 mod frame;
 mod loading;
 mod messages;
+mod motion;
 mod navigation;
 mod pages;
 mod scroll;
@@ -25,7 +26,7 @@ use gpui::{prelude::*, *};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use dialog::*;
 use scroll::Gulir;
 use exclude::*;
@@ -44,9 +45,12 @@ struct Jendela {
     pilih_karantina: HashSet<PathBuf>,
     /// Kelompok karantina yang isinya sedang ditampilkan: (sesi, jenis).
     terbuka: HashSet<(PathBuf, String)>,
+    /// Lipatan yang sedang membuka atau menutup, dan sejak kapan.
+    dilipat: HashMap<ElementId, Instant>,
     /// Nama jenis proyek menurut aturan; urutannya tetap selama aplikasi terbuka.
     jenis: Vec<String>,
     dialog: Option<Dialog>,
+    dialog_memudar: Option<Dialog>,
     pemberitahuan: Option<Kabar>,
     /// Hasil pembersihan terakhir yang masih ditampilkan di layar utama.
     selesai: bool,
@@ -63,13 +67,15 @@ struct Jendela {
     versi: u64,
     /// Yang tampil di Big files, dihitung sekali setiap datanya berubah.
     di_besar: HashSet<Id>,
-    /// Ukuran terpilih per grup: sebelum dan sesudah perubahan terakhir, untuk animasi cincin.
-    dari: [f32; N],
-    ke: [f32; N],
-    ubahan: usize,
+    /// Ukuran terpilih per grup.
+    terpilih: [f32; N],
     disorot: Option<usize>,
-    gerak: bool,
+    /// Dari mana isi halaman ini masuk.
+    arah: (f32, f32),
+    keyboard: bool,
     gulir: Gulir,
+    /// Posisi gulir halaman yang ditinggalkan, dipakai lagi saat kembali.
+    posisi: HashMap<usize, Point<Pixels>>,
     gulir_dialog: Gulir,
     fokus: FocusHandle,
 }
@@ -98,7 +104,6 @@ impl Jendela {
         window.set_rem_size(px(14.)); // semua ukuran teks dan jarak mengikuti ini
         let fokus = cx.focus_handle();
         fokus.focus(window);
-        let (_, kurangi) = run("/usr/bin/defaults", ["read", "com.apple.universalaccess", "reduceMotion"], 5);
         Self {
             jenis: pusat.cfg.jenis(),
             pusat,
@@ -107,7 +112,9 @@ impl Jendela {
             dipilih: HashSet::new(),
             pilih_karantina: HashSet::new(),
             terbuka: HashSet::new(),
+            dilipat: HashMap::new(),
             dialog: None,
+            dialog_memudar: None,
             pemberitahuan: None,
             selesai: false,
             root_diminta: false,
@@ -119,12 +126,12 @@ impl Jendela {
             ikon: HashMap::new(),
             versi: 0,
             di_besar: HashSet::new(),
-            dari: [0.; N],
-            ke: [0.; N],
-            ubahan: 0,
+            terpilih: [0.; N],
             disorot: None,
-            gerak: kurangi.trim() != "1",
+            arah: (0., 0.),
+            keyboard: false,
             gulir: Gulir::default(),
+            posisi: HashMap::new(),
             gulir_dialog: Gulir::default(),
             fokus,
         }
@@ -158,7 +165,7 @@ impl Jendela {
         cx.notify();
     }
 
-    /// Hitung ulang ukuran terpilih per grup dan mulai animasinya jika berubah.
+    /// Hitung ulang ukuran terpilih per grup.
     fn hitung(&mut self, k: &Keadaan) {
         let pilih: Vec<&Item> = self.dipilih.iter().filter_map(|i| k.items.get(i)).collect();
         let proyek: Vec<&Item> = pilih.iter().copied().filter(|i| i.kategori == Kategori::Project).collect();
@@ -172,10 +179,7 @@ impl Jendela {
                 baru[g] += i.ukuran as f32;
             }
         }
-        if baru != self.ke {
-            (self.dari, self.ke) = (self.ke, baru);
-            self.ubahan += 1;
-        }
+        self.terpilih = baru;
     }
 
     fn pilihan_berubah(&mut self, cx: &mut Context<Self>) {
@@ -202,8 +206,14 @@ impl Jendela {
     }
 
     fn buka(&mut self, l: Layar, cx: &mut Context<Self>) {
+        self.arah = motion::arah(self.layar, l);
+        self.posisi.insert(self.layar.nomor(), self.gulir.posisi());
+        // kembali dari rincian: daftarnya masih di tempat tadi
+        match self.posisi.get(&l.nomor()).filter(|_| l != self.layar && self.layar.induk() == l) {
+            Some(x) => self.gulir.pulihkan(*x),
+            None => self.gulir.ke_atas(),
+        }
         (self.layar, self.disorot, self.pemberitahuan) = (l, None, None);
-        self.gulir.ke_atas();
         if l == Layar::Aplikasi && self.pusat.lihat().aplikasi.is_none() {
             self.pusat.muat_aplikasi(true);
         }
@@ -251,6 +261,17 @@ impl Jendela {
         }
     }
 
+    /// True jika halaman ini masih menampilkan bayangan karena isinya belum ada.
+    fn belum_berisi(&self) -> bool {
+        let k = self.pusat.lihat();
+        match self.layar {
+            Layar::Aplikasi => k.aplikasi.is_none(),
+            Layar::Root => k.root.is_none(),
+            Layar::Sampah => k.sampah.is_none(),
+            _ => self.tampil_item() && !k.items.iter().any(|(id, i)| self.tampil(*id, i)),
+        }
+    }
+
     fn tampil_item(&self) -> bool {
         matches!(self.layar, Layar::Developer | Layar::Jenis(_) | Layar::Rincian(_) | Layar::Besar)
     }
@@ -258,7 +279,7 @@ impl Jendela {
 
 impl Render for Jendela {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palet(window);
+        let p = Palet { keyboard: self.keyboard, ..palet(window) };
         let gulir = |d: Div| self.gulir.bungkus(&p, div().id(("isi", self.layar.nomor())).px(px(12.)).pb_4().child(d)).size_full();
         let isi = match self.layar {
             Layar::Utama => self.utama(&p, cx).size_full(),
@@ -278,20 +299,33 @@ impl Render for Jendela {
         div().size_full().relative().flex().bg(p.latar).text_color(p.teks).font_family(".SystemUIFont")
             .track_focus(&self.fokus)
             .on_action(cx.listener(|s, _: &Kembali, _, cx| {
-                if s.dialog.take().is_none() {
+                if s.tutup_dialog(cx).is_none() {
                     s.buka(s.layar.induk(), cx);
                 }
                 cx.notify();
             }))
-            .on_action(|_: &Berikutnya, w, _| w.focus_next())
-            .on_action(|_: &Sebelumnya, w, _| w.focus_prev())
+            .on_action(cx.listener(|s, _: &Berikutnya, w, cx| {
+                s.keyboard = true;
+                w.focus_next();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|s, _: &Sebelumnya, w, cx| {
+                s.keyboard = true;
+                w.focus_prev();
+                cx.notify();
+            }))
+            .capture_any_mouse_down(cx.listener(|s, _, _, cx| {
+                if std::mem::take(&mut s.keyboard) {
+                    cx.notify();
+                }
+            }))
             .child(self.sidebar(&p, cx))
             .child(
                 div().flex_1().min_w_0().h_full().flex().flex_col()
                     .child(self.kepala(&p, cx))
                     .children(self.pesan(&p, cx))
-                    .child(div().flex_1().min_h_0().child(self.masuk(("layar", self.layar.nomor()), isi)))
-                    .children(self.bilah(&p, cx)),
+                    .child(div().flex_1().min_h_0().overflow_hidden().child(motion::masuk((if self.belum_berisi() { "bayangan" } else { "layar" }, self.layar.nomor()), self.arah, isi)))
+                    .children(self.bilah(&p, cx).map(|d| motion::lipatan("bilah", true, true, None, d))),
             )
             .children(self.gambar_dialog(&p, cx))
     }

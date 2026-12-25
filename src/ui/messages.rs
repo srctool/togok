@@ -14,7 +14,12 @@ impl From<Teks> for Kabar {
 }
 
 impl Jendela {
-    pub(super) fn pesan(&self, p: &Palet, cx: &mut Context<Self>) -> Option<Div> {
+    /// Kotaknya membuka diri, supaya isi halaman turun dengan halus.
+    pub(super) fn pesan(&self, p: &Palet, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.isi_pesan(p, cx).map(|d| motion::lipatan("pesan", true, true, None, d).into_any_element())
+    }
+
+    fn isi_pesan(&self, p: &Palet, cx: &mut Context<Self>) -> Option<Div> {
         let kotak = || div().flex_none().mx_6().mb_2().px_3().py_2().rounded_lg().bg(p.sorot).text_sm();
         if let Some(Kabar { teks, urung }) = &self.pemberitahuan {
             return Some(kotak().flex().items_center().gap_3().child(div().flex_1().min_w_0().child(teks.to_string())).when_some(urung.clone(), |d, u| {

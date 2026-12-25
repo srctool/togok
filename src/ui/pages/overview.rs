@@ -15,10 +15,10 @@ impl Jendela {
         let terang = p.teks;
         let tautan = |id: &'static str, teks: Teks| {
             div().id(id).flex_none().px_3().py_1().rounded_lg().text_size(px(12.)).text_color(p.redup).cursor_pointer().tab_index(0)
-                .hover(move |s| s.text_color(terang)).focus(move |s| s.text_color(terang)).child(format!("{teks}  ›"))
+                .hover(move |s| s.text_color(terang)).fokus(p, move |s| s.text_color(terang)).child(format!("{teks}  ›"))
         };
 
-        let total: f32 = self.ke.iter().sum();
+        let total: f32 = self.terpilih.iter().sum();
         let bisa = total > 0. && !sibuk;
         let bawah = div().flex().flex_col().items_center().gap_2().min_h(px(84.));
         let bawah = match hasil {
@@ -85,53 +85,41 @@ impl Jendela {
         let sibuk = k.kerja.as_ref().map(|(j, s)| (*j, s.clone()));
         let hasil = k.hasil.as_ref().filter(|(j, _)| self.selesai && *j == Kerja::Bersihkan).map(|(_, h)| (h.jumlah, h.ukuran));
         drop(k);
-        let (dari, ke, disorot) = (self.dari, self.ke, self.disorot);
+        let (terpilih, disorot) = (self.terpilih, self.disorot);
+        let total: f32 = terpilih.iter().sum();
+        // hanya digambar dari nol saat pertama kali; sekembalinya dari halaman lain langsung penuh
+        let pertama = !self.posisi.contains_key(&Layar::Utama.nomor());
         let (jalur, biru) = (p.jalur, p.biru);
 
         let gambar = div().absolute().inset_0();
         let gambar = if sibuk.is_some() {
             self.berulang("putar", Duration::from_millis(1400), gambar, move |d, t| d.child(components::anel(vec![(t, t + 0.22, biru, 8.)], jalur, 8.)))
+        } else if hasil.is_some_and(|h| h.0 > 0) {
+            motion::bergerak("selesai", Some([0.]), [1.], motion::TENANG, move |[t]| gambar.child(components::anel(vec![(0., t, rgb(0x3fae6a), 8.)], jalur, 8.))).into_any_element()
         } else {
-            let penuh = hasil.is_some_and(|h| h.0 > 0);
-            let isi = move |d: Div, t: f32| {
-                if penuh {
-                    return d.child(components::anel(vec![(0., t, rgb(0x3fae6a), 8.)], jalur, 8.));
-                }
-                let kini: Vec<f32> = (0..N).map(|i| dari[i] + (ke[i] - dari[i]) * t).collect();
-                let total = kini.iter().sum::<f32>().max(1.);
-                let mut awal = 0.;
-                let busur = kini.iter().enumerate().filter(|(_, x)| **x > 0.).map(|(i, x)| {
-                    let mulai = awal;
-                    awal += x / total;
-                    let warna = if disorot.is_none_or(|d| d == i) { rgb(GRUP[i].warna) } else { rgba(GRUP[i].warna << 8 | 0x55) };
-                    (mulai, awal, warna, if disorot == Some(i) { 11. } else { 8. })
-                });
-                let busur = busur.collect();
-                d.child(components::anel(busur, jalur, 8.))
-            };
-            if self.gerak {
-                let kunci = if penuh { ("selesai", 0) } else { ("cincin", self.ubahan) };
-                gambar.with_animation(kunci, Animation::new(Duration::from_millis(650)).with_easing(ease_out_quint()), isi).into_any_element()
-            } else {
-                isi(gambar, 1.).into_any_element()
-            }
+            // cincinnya digambar sampai penuh, dan surut jika semua pilihan dilepas
+            let ukuran: [f32; N + 1] = std::array::from_fn(|i| if i < N { terpilih[i] } else if total > 0. { 1. } else { 0. });
+            let sorot: [f32; N] = std::array::from_fn(|i| if disorot == Some(i) { 1. } else { 0. });
+            motion::bergerak("cincin", pertama.then_some([0.; N + 1]), ukuran, motion::TENANG, move |ukuran| {
+                motion::bergerak("sorot", None, sorot, motion::CEPAT, move |sorot| gambar.child(components::anel(busur_grup(&ukuran, &sorot), jalur, 8.)))
+            })
+            .into_any_element()
         };
 
         let besar = |s: String| div().text_size(px(25.)).line_height(px(30.)).font_weight(FontWeight::BOLD).child(s);
-        let (a, b): (f32, f32) = (dari.iter().sum(), ke.iter().sum());
-        let hitung_naik = move |d: Div, t: f32| d.child(ukuran_ui((a + (b - a) * t) as u64));
-        let angka = if self.gerak {
-            besar(String::new()).with_animation(("angka", self.ubahan), Animation::new(Duration::from_millis(650)).with_easing(ease_out_quint()), hitung_naik).into_any_element()
-        } else {
-            hitung_naik(besar(String::new()), 1.).into_any_element()
+        // angkanya menghitung naik atau turun, juga saat berpindah ke ukuran satu grup
+        let (tujuan, lama) = match disorot.filter(|_| sibuk.is_none()) {
+            Some(g) => (terpilih[g], motion::CEPAT),
+            None => (total, motion::TENANG),
         };
+        let angka = motion::bergerak("angka", pertama.then_some([0.]), [tujuan], lama, move |[u]| besar(ukuran_ui(u as u64)));
         let ket = |s: String| div().max_w(px(130.)).text_center().text_size(px(11.)).text_color(p.redup).child(s);
         let tengah = div().absolute().inset_0().flex().flex_col().items_center().justify_center().gap_1();
         let tengah = match (&sibuk, hasil, disorot) {
             (Some((Kerja::Pindai, s)), ..) => tengah.child(angka).child(ket(s.to_string())),
             (Some((_, s)), ..) => tengah.child(ket(s.to_string())),
             (None, Some((n, u)), _) if n > 0 => tengah.child(besar(ukuran_ui(u))).child(ket(t!("in the stash").to_string())),
-            (None, _, Some(g)) => tengah.child(besar(ukuran_ui(ke[g] as u64))).child(ket(GRUP[g].judul().to_string())),
+            (None, _, Some(g)) => tengah.child(angka).child(ket(GRUP[g].judul().to_string())),
             _ => tengah.child(angka).child(ket(t!("selected").to_string())),
         };
         div().relative().flex_none().size(px(180.)).child(gambar).child(tengah).into_any_element()
@@ -157,9 +145,9 @@ impl Jendela {
             let baris = div().id(("grup", g)).flex_none().flex().items_center().gap_3().px_3().py(px(5.)).rounded_lg()
                 .when(!ada, |d| d.opacity(0.5))
                 .when(ada, |d| {
-                    d.cursor_pointer().tab_index(0).hover(move |s| s.bg(sorot)).focus(move |s| s.bg(sorot))
+                    d.cursor_pointer().tab_index(0).hover(move |s| s.bg(sorot)).fokus(p, move |s| s.bg(sorot))
                         .on_hover(cx.listener(move |s, masuk: &bool, _, cx| {
-                            s.disorot = if *masuk && s.ke[g] > 0. { Some(g) } else { s.disorot.filter(|x| *x != g) };
+                            s.disorot = if *masuk && s.terpilih[g] > 0. { Some(g) } else { s.disorot.filter(|x| *x != g) };
                             cx.notify();
                         }))
                         .on_click(cx.listener(move |s, _, _, cx| s.buka(tujuan, cx)))
@@ -178,9 +166,22 @@ impl Jendela {
                         .child(div().text_size(px(11.)).text_color(p.redup).child(ket)),
                 )
                 .when(!ada && memindai, |d| d.child(self.ukuran_menyusul(p, ("grup-menyusul", g))))
-                .when(ada, |d| d.child(components::ukuran(total)).child(div().flex_none().text_color(p.redup).child("›")));
+                .when(ada, |d| d.child(components::ukuran(total)).child(components::panah(p, false)));
             hasil.push(baris.into_any_element());
         }
         hasil
     }
+}
+
+/// Busur per grup dari ukurannya; angka terakhir `ukuran` menentukan berapa bagian cincin yang sudah digambar.
+/// `sorot` 1 berarti grup itu sedang ditunjuk: busurnya menebal dan yang lain meredup.
+fn busur_grup(ukuran: &[f32; N + 1], sorot: &[f32; N]) -> Vec<(f32, f32, Rgba, f32)> {
+    let total = ukuran[..N].iter().sum::<f32>().max(1.);
+    let ada: f32 = sorot.iter().sum::<f32>().min(1.);
+    let mut awal = 0.;
+    (0..N).filter(|i| ukuran[*i] > 0.).map(|i| {
+        let mulai = awal;
+        awal += ukuran[i] / total * ukuran[N];
+        (mulai, awal, Rgba { a: 1. - 0.67 * (ada - sorot[i]).max(0.), ..rgb(GRUP[i].warna) }, 8. + 3. * sorot[i])
+    }).collect()
 }

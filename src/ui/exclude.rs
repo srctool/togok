@@ -4,6 +4,12 @@ use super::*;
 /// Nama grup sorot untuk satu baris daftar.
 pub(super) const BARIS: &str = "baris";
 
+/// Baru tampak saat baris bergrup `BARIS` itu disorot, supaya daftarnya tetap tenang.
+pub(super) fn muncul_saat_disorot(p: &Palet, tautan: Stateful<Div>) -> Stateful<Div> {
+    let terang = p.teks;
+    tautan.opacity(0.).group_hover(BARIS, |s| s.opacity(1.)).fokus(p, move |s| s.opacity(1.).text_color(terang))
+}
+
 #[derive(Clone)]
 pub(super) struct Urung {
     pub(super) path: Vec<PathBuf>,
@@ -12,12 +18,10 @@ pub(super) struct Urung {
 }
 
 impl Jendela {
-    /// "Exclude" di sebuah baris, atau "Include" jika semua path-nya sudah ada di daftar. Baru tampak
-    /// saat baris bergrup `BARIS` itu disorot, supaya daftarnya tetap tenang.
+    /// "Exclude" di sebuah baris, atau "Include" jika semua path-nya sudah ada di daftar.
     pub(super) fn kecualikan_ini(p: &Palet, id: impl Into<ElementId>, sebutan: String, path: Vec<PathBuf>, daftar: &[PathBuf], cx: &mut Context<Self>) -> Stateful<Div> {
-        let (terang, sudah) = (p.teks, path.iter().all(|x| daftar.contains(x)));
-        components::tautan(p, id, if sudah { t!("Include") } else { t!("Exclude") })
-            .opacity(0.).group_hover(BARIS, |s| s.opacity(1.)).focus(move |s| s.opacity(1.).text_color(terang))
+        let sudah = path.iter().all(|x| daftar.contains(x));
+        muncul_saat_disorot(p, components::tautan(p, id, if sudah { t!("Include") } else { t!("Exclude") }))
             .on_click(cx.listener(move |s, _, _, cx| {
                 cx.stop_propagation();
                 if sudah { s.ikutkan(&sebutan, &path, cx) } else { s.kecualikan(&sebutan, &path, cx) }

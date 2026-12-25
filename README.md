@@ -66,6 +66,8 @@ Build folders, package caches, and SDKs, grouped by project type such as Flutter
 reports, settings, and containers. Then it checks again and shows what is still there and why. Apps owned by root have to
 go to the Trash in Finder first; **Stash data** then takes the rest.
 
+**Show in Finder** opens the place of an app, or the largest folder that a removed app left behind.
+
 **Removed** lists apps that are gone but left data behind.
 
 - It compares the installed apps with the bundle IDs in `~/Library` and with the macOS install history.

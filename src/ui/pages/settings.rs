@@ -51,7 +51,7 @@ impl Jendela {
                 div().flex().items_center().gap_3().px_3().py(px(5.)).border_t_1().border_color(p.garis)
                     .child(div().flex_1().min_w_0().truncate().text_color(p.redup).child(components::path(p, self.pusat.cfg.singkat(&x))))
                     .child(if ada {
-                        components::tombol(p, ("lihat-kecuali", n), t!("Show"), true).on_click(move |_, _, cx| cx.reveal_path(&lihat)).into_any_element()
+                        components::petunjuk(components::tombol(p, ("lihat-kecuali", n), t!("Show"), true), t!("Show in Finder")).on_click(move |_, _, cx| cx.reveal_path(&lihat)).into_any_element()
                     } else {
                         div().flex_none().text_size(px(11.)).text_color(p.kuning).child(t!("not found").to_string()).into_any_element()
                     })

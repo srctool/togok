@@ -17,7 +17,7 @@ impl Jendela {
             return if k.memindai() { self.daftar_bayangan(p) } else { components::kosong(p, t!("Nothing to clean")) };
         }
         baris.sort_by_key(|b| std::cmp::Reverse(b.1));
-        let (terbesar, warna, sorot) = (baris[0].1.max(1), rgb(GRUP[DEVELOPER].warna), p.sorot);
+        let (terbesar, warna, sorot, tekan) = (baris[0].1.max(1), rgb(GRUP[DEVELOPER].warna), p.sorot, p.garis);
         let total = ukuran_ui(baris.iter().map(|b| b.1).sum());
         let mut d = div().flex().flex_col().gap_1().child(
             div().px_3().pb_1().text_size(px(11.)).text_color(p.redup).child(t!("{0} in total. Build folders of active projects are never selected for you.", total).to_string()),
@@ -35,7 +35,7 @@ impl Jendela {
             let ket = Teks::gabung(bagian.into_iter().filter(|b| b.0 > 0).map(|(n, satu, banyak)| if n == 1 { satu } else { banyak }).collect(), ", ");
             d = d.child(
                 div().id(("jenis", j)).flex_none().flex().items_center().gap_3().px_3().py(px(5.)).rounded_lg()
-                    .cursor_pointer().tab_index(0).hover(move |s| s.bg(sorot)).focus(move |s| s.bg(sorot))
+                    .cursor_pointer().tab_index(0).hover(move |s| s.bg(sorot)).active(move |s| s.bg(tekan)).fokus(p, move |s| s.bg(sorot))
                     .on_click(cx.listener(move |s, _, _, cx| s.buka(Layar::Jenis(j), cx)))
                     .child(div().id(("centang-jenis", j)).p_1().child(components::kotak(p, warna, tanda)).on_click(cx.listener(move |s, _, _, cx| {
                         cx.stop_propagation();
@@ -49,7 +49,7 @@ impl Jendela {
                     )
                     .child(div().flex_none().w(px(110.)).child(components::batang(p, u as f32 / terbesar as f32, warna)))
                     .child(components::ukuran(u))
-                    .child(div().flex_none().text_color(p.redup).child("›")),
+                    .child(components::panah(p, false)),
             );
         }
         d

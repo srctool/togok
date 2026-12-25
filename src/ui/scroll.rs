@@ -37,9 +37,35 @@ impl Batang {
     }
 }
 
+/// Sejauh apa daftar perlu digulir. `atas` dihitung dari tepi atas yang terlihat, `lewat` dari tepi bawahnya.
+/// Baris judulnya tidak pernah ikut tergulir ke luar.
+fn kurang_terlihat(atas: f32, lewat: f32) -> f32 {
+    const JUDUL: f32 = 30.;
+    const JARAK: f32 = 10.;
+    (lewat + JARAK).min(atas - JUDUL).max(0.)
+}
+
 impl Gulir {
     pub(super) fn ke_atas(&self) {
-        self.pegangan.set_offset(point(px(0.), px(0.)));
+        self.pulihkan(Point::default());
+    }
+
+    pub(super) fn posisi(&self) -> Point<Pixels> {
+        self.pegangan.offset()
+    }
+
+    pub(super) fn pulihkan(&self, posisi: Point<Pixels>) {
+        self.pegangan.set_offset(posisi);
+    }
+
+    /// Gulir secukupnya supaya isi dari `atas` sampai `bawah` terlihat bersama baris judul di atasnya.
+    pub(super) fn tampakkan(&self, atas: Pixels, bawah: Pixels) {
+        let terlihat = self.pegangan.bounds();
+        let geser = kurang_terlihat(f32::from(atas - terlihat.top()), f32::from(bawah - terlihat.bottom()));
+        if geser > 0. {
+            let kini = self.posisi();
+            self.pulihkan(point(kini.x, kini.y - px(geser)));
+        }
     }
 
     fn batang(&self, daerah: Bounds<Pixels>) -> Option<Batang> {
@@ -118,7 +144,15 @@ impl Gulir {
 
 #[cfg(test)]
 mod uji {
-    use super::Batang;
+    use super::{Batang, kurang_terlihat};
+
+    #[test]
+    fn yang_dibuka_digulir_secukupnya() {
+        assert_eq!(kurang_terlihat(100., -50.), 0.); // sudah terlihat semua
+        assert_eq!(kurang_terlihat(300., 40.), 50.);
+        assert_eq!(kurang_terlihat(130., 400.), 100.); // lebih tinggi dari jendela: judulnya tetap di atas
+        assert_eq!(kurang_terlihat(10., 400.), 0.);
+    }
 
     #[test]
     fn batang_mengikuti_posisi_dan_tidak_ada_jika_semuanya_terlihat() {

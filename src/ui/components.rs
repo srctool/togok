@@ -1,19 +1,20 @@
 //! Bagian kecil yang dipakai di banyak halaman. Tidak tahu apa-apa tentang keadaan aplikasi.
 use super::*;
-use std::f32::consts::TAU;
+use motion::{CEPAT, TENANG, bergerak};
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 pub(super) fn tombol(p: &Palet, id: impl Into<ElementId>, teks: impl Into<SharedString>, aktif: bool) -> Stateful<Div> {
     let d = div().id(id).flex_none().px_2().py(px(2.)).rounded_md().bg(p.sorot).border_1().border_color(p.sorot)
         .text_size(px(11.5)).text_color(p.teks).whitespace_nowrap().child(teks.into());
     if aktif {
         let (garis, fokus) = (p.garis, p.biru);
-        d.cursor_pointer().tab_index(0).hover(move |s| s.border_color(garis).bg(garis)).focus(move |s| s.border_color(fokus))
+        d.cursor_pointer().tab_index(0).hover(move |s| s.border_color(garis).bg(garis)).active(|s| s.opacity(0.65)).fokus(p, move |s| s.border_color(fokus))
     } else {
         d.opacity(0.45)
     }
 }
 
-/// Keterangan yang muncul saat tombol tanpa tulisan disorot.
+/// Keterangan yang muncul saat sebuah tombol disorot.
 struct Petunjuk(SharedString);
 
 impl Render for Petunjuk {
@@ -23,12 +24,17 @@ impl Render for Petunjuk {
     }
 }
 
-pub(super) fn tombol_ikon(p: &Palet, id: impl Into<ElementId>, ikon: &'static str, petunjuk: Teks) -> Stateful<Div> {
-    let (garis, fokus, petunjuk) = (p.garis, p.biru, SharedString::from(petunjuk));
-    div().id(id).flex_none().p(px(4.)).rounded_md().bg(p.sorot).border_1().border_color(p.sorot).cursor_pointer().tab_index(0)
-        .hover(move |s| s.border_color(garis).bg(garis)).focus(move |s| s.border_color(fokus))
-        .child(svg().path(ikon).size(px(14.)).text_color(p.teks))
-        .tooltip(move |_, cx| cx.new(|_| Petunjuk(petunjuk.clone())).into())
+pub(super) fn petunjuk(tombol: Stateful<Div>, teks: Teks) -> Stateful<Div> {
+    let teks = SharedString::from(teks);
+    tombol.tooltip(move |_, cx| cx.new(|_| Petunjuk(teks.clone())).into())
+}
+
+pub(super) fn tombol_ikon(p: &Palet, id: impl Into<ElementId>, ikon: &'static str, keterangan: Teks) -> Stateful<Div> {
+    let (garis, fokus) = (p.garis, p.biru);
+    let d = div().id(id).flex_none().p(px(4.)).rounded_md().bg(p.sorot).border_1().border_color(p.sorot).cursor_pointer().tab_index(0)
+        .hover(move |s| s.border_color(garis).bg(garis)).active(|s| s.opacity(0.65)).fokus(p, move |s| s.border_color(fokus))
+        .child(svg().path(ikon).size(px(14.)).text_color(p.teks));
+    petunjuk(d, keterangan)
 }
 
 pub(super) fn tombol_isi(p: &Palet, id: impl Into<ElementId>, teks: impl Into<SharedString>, warna: Rgba, aktif: bool) -> Stateful<Div> {
@@ -36,7 +42,7 @@ pub(super) fn tombol_isi(p: &Palet, id: impl Into<ElementId>, teks: impl Into<Sh
         .text_color(white()).font_weight(FontWeight::SEMIBOLD).whitespace_nowrap().child(teks.into());
     if aktif {
         let fokus = p.teks;
-        d.cursor_pointer().tab_index(0).hover(|s| s.opacity(0.88)).active(|s| s.opacity(0.75)).focus(move |s| s.border_color(fokus))
+        d.cursor_pointer().tab_index(0).hover(|s| s.opacity(0.88)).active(|s| s.opacity(0.75)).fokus(p, move |s| s.border_color(fokus))
     } else {
         d.opacity(0.4)
     }
@@ -51,16 +57,34 @@ pub(super) fn berangka(tombol: Stateful<Div>, n: usize, latar: Rgba) -> Stateful
     tombol.flex().items_center().gap(px(6.)).when(n > 0, |d| d.child(angka.child(n.to_string())))
 }
 
-pub(super) fn kotak(p: &Palet, warna: Rgba, isi: &'static str) -> Div {
-    let d = div().flex_none().size(px(15.)).rounded_full().border_1().flex().items_center().justify_center().text_size(px(9.));
-    if isi.is_empty() { d.border_color(p.redup) } else { d.bg(warna).border_color(warna).text_color(white()).font_weight(FontWeight::BOLD).child(isi) }
+/// Bulatan centang. Isinya membesar dari tengah saat dipilih; induknya harus punya id sendiri.
+pub(super) fn kotak(p: &Palet, warna: Rgba, isi: &'static str) -> impl IntoElement {
+    let redup = p.redup;
+    bergerak("kotak", None, [if isi.is_empty() { 0. } else { 1. }], CEPAT, move |[t]| {
+        let besar = 15. * (0.4 + 0.6 * t);
+        let tepi = (13. - besar) / 2.; // dihitung dari dalam garis tepi
+        div().relative().flex_none().size(px(15.)).rounded_full().border_1().border_color(if t > 0.5 { warna } else { redup }).when(t > 0., |d| {
+            d.child(
+                div().absolute().left(px(tepi)).top(px(tepi)).size(px(besar)).rounded_full().bg(warna).opacity(t).flex().items_center().justify_center()
+                    .text_size(px(9.)).text_color(white()).font_weight(FontWeight::BOLD).child(isi),
+            )
+        })
+    })
+}
+
+/// Panah di ujung baris. Berputar ke bawah selama isinya terbuka.
+pub(super) fn panah(p: &Palet, terbuka: bool) -> impl IntoElement {
+    let warna = p.redup;
+    bergerak("panah", None, [if terbuka { 1. } else { 0. }], CEPAT, move |[t]| {
+        svg().path("chevron").flex_none().size(px(12.)).text_color(warna).with_transformation(Transformation::rotate(radians(t * FRAC_PI_2)))
+    })
 }
 
 /// Tindakan kecil berupa tulisan saja.
 pub(super) fn tautan(p: &Palet, id: impl Into<ElementId>, teks: impl Into<SharedString>) -> Stateful<Div> {
     let terang = p.teks;
     div().id(id).flex_none().text_size(px(11.)).text_color(p.redup).whitespace_nowrap().cursor_pointer().tab_index(0)
-        .hover(move |s| s.text_color(terang)).focus(move |s| s.text_color(terang)).child(teks.into())
+        .hover(move |s| s.text_color(terang)).fokus(p, move |s| s.text_color(terang)).child(teks.into())
 }
 
 /// Path dengan nama folder terakhir ditebalkan.
@@ -80,13 +104,14 @@ pub(super) fn kosong(p: &Palet, teks: Teks) -> Div {
 }
 
 pub(super) fn batang(p: &Palet, isi: f32, warna: Rgba) -> Div {
-    div().w_full().h(px(3.)).rounded_full().bg(p.jalur).child(div().h_full().rounded_full().bg(warna).w(relative(isi.clamp(0.02, 1.))))
+    let isi = bergerak("batang", Some([0.]), [isi.clamp(0.02, 1.)], TENANG, move |[t]| div().h_full().rounded_full().bg(warna).w(relative(t)));
+    div().w_full().h(px(3.)).rounded_full().bg(p.jalur).child(isi)
 }
 
 pub(super) fn baris_tipis(p: &Palet, id: impl Into<ElementId>) -> Stateful<Div> {
-    let sorot = p.sorot;
+    let (sorot, tekan) = (p.sorot, p.garis);
     div().id(id).flex_none().flex().items_center().gap_3().h(px(26.)).px_3().rounded_lg()
-        .cursor_pointer().tab_index(0).hover(move |s| s.bg(sorot)).focus(move |s| s.bg(sorot))
+        .cursor_pointer().tab_index(0).hover(move |s| s.bg(sorot)).active(move |s| s.bg(tekan)).fokus(p, move |s| s.bg(sorot))
 }
 
 /// Cincin dengan beberapa busur di atas jalur setebal `tebal_jalur`. Tiap busur: (awal, akhir, warna,

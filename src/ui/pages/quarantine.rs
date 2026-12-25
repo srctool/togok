@@ -19,18 +19,21 @@ impl Jendela {
                 let tunggal = isi.len() == 1;
                 let kunci = (s.clone(), jenis.clone());
                 let terbuka = tunggal || self.terbuka.contains(&kunci);
+                let lipatan = ElementId::from(SharedString::from(format!("{}/{jenis}", s.display())));
+                let bergerak = self.dilipat.contains_key(&lipatan);
                 if !tunggal {
                     kelompok += 1;
                     let semua: Vec<PathBuf> = isi.iter().map(|c| c.isi.karantina.clone()).collect();
                     let n = semua.iter().filter(|x| self.pilih_karantina.contains(*x)).count();
                     let tanda = if n == 0 { "" } else if n == semua.len() { "✓" } else { "–" };
+                    let ini = lipatan.clone();
                     d = d.child(
-                        components::baris_tipis(p, ("kelompok", kelompok))
+                        components::baris_tipis(p, motion::baris_dari(&lipatan))
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 if !s.terbuka.remove(&kunci) {
                                     s.terbuka.insert(kunci.clone());
                                 }
-                                cx.notify();
+                                s.lipat(ini.clone(), cx);
                             }))
                             .child(div().id(("pilih-kelompok", kelompok)).child(components::kotak(p, p.biru, tanda)).on_click(cx.listener(move |s, _, _, cx| {
                                 cx.stop_propagation();
@@ -43,15 +46,16 @@ impl Jendela {
                             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(jenis.clone()))
                             .child(div().flex_none().text_size(px(11.)).text_color(p.redup).child(item(isi.len()).to_string()))
                             .child(components::ukuran(isi.iter().map(|c| c.isi.ukuran).sum()))
-                            .child(div().flex_none().w(px(46.)).text_right().text_color(p.redup).child(if terbuka { "⌄" } else { "›" })),
+                            .child(div().flex_none().w(px(46.)).flex().justify_end().child(components::panah(p, terbuka))),
                     );
                 }
-                for c in isi.into_iter().filter(|_| terbuka) {
+                let mut daftar = div().flex().flex_col();
+                for c in isi.into_iter().filter(|_| terbuka || bergerak) {
                     nomor += 1;
                     let (a, b, terang) = (c.isi.karantina.clone(), c.isi.karantina.clone(), p.teks);
                     let dicentang = if self.pilih_karantina.contains(&a) { "✓" } else { "" };
-                    d = d.child(
-                        components::baris_tipis(p, ("k", nomor)).when(!tunggal, |d| d.pl(px(34.)))
+                    daftar = daftar.child(
+                        components::baris_tipis(p, ElementId::Path(a.as_path().into())).when(!tunggal, |d| d.pl(px(34.)))
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 if !s.pilih_karantina.remove(&a) {
                                     s.pilih_karantina.insert(a.clone());
@@ -66,7 +70,7 @@ impl Jendela {
                                 div().id(("pulih", nomor)).flex_none().w(px(46.)).text_right().text_size(px(11.)).text_color(p.redup).child(t!("Restore").to_string())
                                     .when(sibuk, |d| d.opacity(0.45))
                                     .when(!sibuk, |d| {
-                                        d.cursor_pointer().tab_index(0).hover(move |s| s.text_color(terang)).focus(move |s| s.text_color(terang))
+                                        d.cursor_pointer().tab_index(0).hover(move |s| s.text_color(terang)).fokus(p, move |s| s.text_color(terang))
                                             .on_click(cx.listener(move |s, _, _, cx| {
                                                 cx.stop_propagation();
                                                 let x = b.clone();
@@ -75,6 +79,9 @@ impl Jendela {
                                     }),
                             ),
                     );
+                }
+                if terbuka || bergerak {
+                    d = d.child(motion::lipatan(lipatan, terbuka, bergerak, Some(self.gulir.clone()), daftar));
                 }
             }
         }

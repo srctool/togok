@@ -13,7 +13,7 @@ fn denyut(t: f32) -> f32 {
 impl Jendela {
     /// Ulangi animasi selama elemennya terlihat. `f` menerima waktu dari 0 sampai 1.
     pub(super) fn berulang(&self, id: impl Into<ElementId>, lama: Duration, d: Div, f: impl Fn(Div, f32) -> Div + 'static) -> AnyElement {
-        if self.gerak { d.with_animation(id, Animation::new(lama).repeat(), f).into_any_element() } else { f(d, 0.25).into_any_element() }
+        if motion::boleh_gerak() { d.with_animation(id, Animation::new(lama).repeat(), f).into_any_element() } else { f(d, 0.25).into_any_element() }
     }
 
     fn batang_bayangan(&self, p: &Palet, id: impl Into<ElementId>, lebar: f32, tunda: f32) -> AnyElement {
