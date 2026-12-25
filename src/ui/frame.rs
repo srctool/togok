@@ -1,10 +1,15 @@
-//! Yang tetap ada di semua halaman: sidebar, judul, bilah bawah.
+//! Yang tetap ada di semua halaman: sidebar, judul, footer.
 use super::*;
 
 const TINGGI_MENU: f32 = 26.;
 const CELAH_MENU: f32 = 2.;
 /// Jarak tambahan di atas Stash, yang memulai kelompok kedua.
 const JEDA_MENU: f32 = 10.;
+
+/// Cukup untuk tombol yang paling tinggi.
+const TINGGI_KAKI: f32 = 46.;
+/// Cukup untuk keterangan versi yang paling panjang, supaya tombol di kirinya tidak ikut bergeser.
+const LEBAR_VERSI: f32 = 165.;
 
 /// Letak menu ke-`i` di dalam daftarnya.
 fn letak_menu(i: usize) -> f32 {
@@ -86,8 +91,15 @@ impl Jendela {
 }
 
 impl Jendela {
-    /// Bilah bawah milik halaman yang sedang terbuka, jika ada yang bisa dilakukan di sana.
-    pub(super) fn bilah(&self, p: &Palet, cx: &mut Context<Self>) -> Option<Div> {
+    /// Footer di semua halaman. Tingginya dan tempat versinya tetap, apa pun isinya.
+    pub(super) fn kaki(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
+        div().flex_none().h(px(TINGGI_KAKI)).overflow_hidden().flex().items_center().gap_3().px_6().border_t_1().border_color(p.garis)
+            .child(self.bilah(p, cx).unwrap_or_else(|| div().flex_1()))
+            .child(div().flex_none().w(px(LEBAR_VERSI)).flex().justify_end().child(self.versi_kini(p, cx)))
+    }
+
+    /// Yang bisa dilakukan di halaman yang sedang terbuka, jika ada.
+    fn bilah(&self, p: &Palet, cx: &mut Context<Self>) -> Option<Div> {
         match self.layar {
             Layar::Developer | Layar::Jenis(_) | Layar::Rincian(_) | Layar::Besar => self.bilah_item(p, cx),
             Layar::Aplikasi => self.bilah_aplikasi(p, cx),

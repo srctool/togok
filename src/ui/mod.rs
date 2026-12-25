@@ -374,7 +374,6 @@ impl Render for Jendela {
                     .child(self.kepala(&p, cx))
                     .children(self.pesan(&p, cx))
                     .child(div().flex_1().min_h_0().overflow_hidden().child(motion::masuk((if self.belum_berisi() { "bayangan" } else { "layar" }, self.layar.nomor()), self.arah, isi)))
-                    .children(self.bilah(&p, cx).map(|d| motion::lipatan("bilah", true, true, None, d)))
                     .child(self.kaki(&p, cx)),
             )
             .children(self.gambar_dialog(&p, cx))

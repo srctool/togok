@@ -160,10 +160,10 @@ pub(super) fn selisih(p: &Palet, aksi: Aksi, ukuran: u64) -> (String, Rgba) {
     (format!("{}{}", aksi.tanda(), ukuran_ui(ukuran)), warna)
 }
 
-/// Bilah bawah: keterangan di kiri, tombol ditambahkan di kanannya.
+/// Isi footer milik satu halaman: keterangan sebaris di kiri, tombol ditambahkan di kanannya.
 pub(super) fn bilah(p: &Palet, teks: Teks) -> Div {
-    div().flex_none().flex().items_center().gap_2().px_6().py_2().border_t_1().border_color(p.garis)
-        .child(div().flex_1().min_w_0().text_sm().text_color(p.redup).child(teks.to_string()))
+    div().flex_1().min_w_0().flex().items_center().gap_2()
+        .child(div().flex_1().min_w_0().truncate().text_sm().text_color(p.redup).child(teks.to_string()))
 }
 
 impl From<Teks> for SharedString {

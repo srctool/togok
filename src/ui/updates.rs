@@ -25,27 +25,25 @@ impl Jendela {
         Some(motion::lipatan("tanda-pembaruan", true, true, None, d).into_any_element())
     }
 
-    /// Baris paling bawah di semua halaman: versi yang terpasang, atau versi baru jika ada.
-    pub(super) fn kaki(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
+    /// Untuk ujung kanan footer: versi yang terpasang, atau versi baru jika ada.
+    pub(super) fn versi_kini(&self, p: &Palet, cx: &mut Context<Self>) -> Stateful<Div> {
         let x = self.pusat.lihat().pembaruan.clone();
         let kini = &self.pusat.cfg.sumber.versi;
         let teks = match (&x.rilis, x.tahap) {
             (Some(r), Tahap::Mengunduh(n)) if n < r.ukuran => t!("Downloading {0}, {1}%", &r.versi, persen(n, r)),
             (Some(r), Tahap::Mengunduh(_)) => t!("Verifying {0}...", &r.versi),
-            (Some(r), Tahap::Siap) => t!("Version {0} is ready to install", &r.versi),
+            (Some(r), Tahap::Siap) => t!("Version {0} is ready", &r.versi),
             (Some(r), Tahap::Memasang | Tahap::Terpasang) => t!("Installing {0}...", &r.versi),
             (Some(r), _) => t!("Version {0} is available", &r.versi),
             (None, Tahap::Terbaru) => t!("Version {0}, the latest", kini),
             (None, _) => t!("Version {0}", kini),
         };
         let (ada, terang) = (x.rilis.is_some(), p.teks);
-        div().flex_none().flex().justify_end().px_6().pt_1().pb_2().child(
-            div().id("versi").flex().items_center().gap(px(6.)).text_size(px(11.)).text_color(if ada { p.teks } else { p.redup }).cursor_pointer().tab_index(0)
-                .hover(move |s| s.text_color(terang)).active(|s| s.opacity(0.65)).fokus(p, move |s| s.text_color(terang))
-                .on_click(cx.listener(|s, _, _, cx| s.buka(Layar::Setelan, cx)))
-                .when(ada, |d| d.child(div().flex_none().size(px(6.)).rounded_full().bg(p.biru)))
-                .child(teks.to_string()),
-        )
+        div().id("versi").min_w_0().flex().items_center().gap(px(6.)).text_size(px(11.)).text_color(if ada { p.teks } else { p.redup }).cursor_pointer().tab_index(0)
+            .hover(move |s| s.text_color(terang)).active(|s| s.opacity(0.65)).fokus(p, move |s| s.text_color(terang))
+            .on_click(cx.listener(|s, _, _, cx| s.buka(Layar::Setelan, cx)))
+            .when(ada, |d| d.child(div().flex_none().size(px(6.)).rounded_full().bg(p.biru)))
+            .child(div().min_w_0().truncate().child(teks.to_string()))
     }
 
     pub(super) fn setelan_pembaruan(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
