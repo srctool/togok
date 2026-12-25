@@ -182,7 +182,7 @@ fn jalankan(cfg: &Config, o: &Opsi) -> Result<(), String> {
         Aksi::Rules => aturan(cfg),
         Aksi::Init => {
             let p = cfg.buat_awal()?;
-            println!("Config created: {}\nNext, list the projects you still work on under 'aktif'.", cfg.singkat(&p));
+            println!("Config created: {}\nNext, list the projects you still work on under 'active'.", cfg.singkat(&p));
             Ok(())
         }
         Aksi::Menu => menu(cfg),

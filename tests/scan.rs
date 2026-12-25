@@ -284,7 +284,10 @@ fn system_image_yang_dipakai_avd_tidak_muncul() {
     let c = r.cfg();
     let h = pindai(&c, Android);
     assert_eq!(kunci(&h, "~/Library/Android/sdk/system-images/"), ["android-28/google_play", "android-35/google"]);
-    assert!(h.values().all(|i| alasan_tolak(i, &c).is_none()));
+    for mut i in h.into_values() {
+        i.proses.clear(); // emulator yang sedang terbuka di Mac ini tidak boleh memengaruhi tes
+        assert_eq!(alasan_tolak(&i, &c), None);
+    }
 }
 
 #[test]

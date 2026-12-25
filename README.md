@@ -23,24 +23,31 @@ Items marked *safe* are rebuilt automatically and are selected for you. Items th
 
 ## Install
 
-There is no download yet, so build it from source. You need macOS, Rust 1.99 or later, and the Xcode command line tools.
+Togok runs on macOS 12 or later, on Apple silicon and Intel.
+
+1. Download `Togok-<version>-macos-universal.zip` from [Releases](https://github.com/srctool/togok/releases/latest) and open it.
+2. Move `Togok.app` to your Applications folder and open it.
+3. Create a config, and list the projects you still work on in `~/.togok/config.toml`, under `active`:
+
+```bash
+/Applications/Togok.app/Contents/MacOS/togok --init
+```
+
+> [!NOTE]
+> Togok is not signed with an Apple Developer ID, so macOS blocks a downloaded copy the first time. Open it once, then
+> choose **Open Anyway** in System Settings > Privacy & Security.
+
+### Build from source
+
+You need Rust 1.99 or later and the Xcode command line tools. An app that you build yourself is not blocked.
 
 ```bash
 git clone https://github.com/srctool/togok.git
 cd togok
 ./build-app.sh
 ./togok.sh --init
-```
-
-`--init` creates `~/.togok/config.toml`. List the projects you still work on there, under `active`, and open the app:
-
-```bash
 open Togok.app
 ```
-
-> [!NOTE]
-> Togok is not signed with an Apple Developer ID. A `Togok.app` that you build yourself opens normally. One that came from
-> another Mac is blocked the first time: open it once, then choose **Open Anyway** in System Settings > Privacy & Security.
 
 ## What it finds
 
@@ -111,7 +118,8 @@ restored, `-` is deleted. **Clear** removes the records only; the stash stays as
 
 ## Terminal
 
-The same scan works without the window:
+The same scan works without the window. `togok.sh` is in the source folder; with a downloaded app, use
+`/Applications/Togok.app/Contents/MacOS/togok` instead.
 
 ```bash
 ./togok.sh --preview
@@ -182,3 +190,18 @@ The tests use a temporary home folder and never touch your files.
 | `src/ui/` | the window (GPUI), one file per page in `src/ui/pages/` |
 
 The screenshots show sample data.
+
+### Release a new version
+
+GitHub Actions runs the tests on every push to `main`. A version tag also builds the app and publishes it under Releases:
+
+1. Change `version` in `Cargo.toml`, and run `cargo check` so that `Cargo.lock` follows.
+2. Commit both files, then push the commit and a tag with the same version:
+
+```bash
+git tag v2.1.0
+git push origin main v2.1.0
+```
+
+The release stops if the tag and `Cargo.toml` differ, or if a test fails. A version such as `2.1.0-beta.1` becomes a
+pre-release. To try the build without publishing, run the **Release** workflow by hand from the Actions tab.

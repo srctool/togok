@@ -1,16 +1,29 @@
 #!/bin/sh
-# Build the program and Togok.app from source.
+# Build the program and Togok.app from source, for this Mac.
+# TARGETS="aarch64-apple-darwin x86_64-apple-darwin" builds one program for several kinds of Mac.
 set -e
 cd "$(dirname "$0")"
 PATH="$HOME/.cargo/bin:$PATH"
-cargo build --release
-versi=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-isi=Togok.app/Contents
-mkdir -p "$isi/MacOS" "$isi/Resources"
-cp target/release/togok "$isi/MacOS/togok.baru"
-mv -f "$isi/MacOS/togok.baru" "$isi/MacOS/togok"   # safe while the app is open
-cp assets/icon.icns "$isi/Resources/icon.icns"
-cat > "$isi/Info.plist" <<PLIST
+export MACOSX_DEPLOYMENT_TARGET=12.0
+if [ -z "$TARGETS" ]; then
+    cargo build --release --locked
+    program=target/release/togok
+else
+    set --
+    for target in $TARGETS; do
+        cargo build --release --locked --target "$target"
+        set -- "$@" "target/$target/release/togok"
+    done
+    program=target/togok-combined
+    lipo -create "$@" -output "$program"
+fi
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+contents=Togok.app/Contents
+mkdir -p "$contents/MacOS" "$contents/Resources"
+cp "$program" "$contents/MacOS/togok.new"
+mv -f "$contents/MacOS/togok.new" "$contents/MacOS/togok"   # safe while the app is open
+cp assets/icon.icns "$contents/Resources/icon.icns"
+cat > "$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -19,10 +32,10 @@ cat > "$isi/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>togok</string>
 <key>CFBundleIconFile</key><string>icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>$versi</string>
-<key>CFBundleVersion</key><string>$versi</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>$version</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
-<key>LSMinimumSystemVersion</key><string>12.0</string>
+<key>LSMinimumSystemVersion</key><string>$MACOSX_DEPLOYMENT_TARGET</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSDesktopFolderUsageDescription</key><string>Togok looks for big files here.</string>

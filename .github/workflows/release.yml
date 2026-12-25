@@ -1,0 +1,98 @@
+name: Release
+
+# Push a tag such as v2.1.0 to publish a release.
+# Run it by hand from the Actions tab to build the same files without publishing them.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Check the version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag must match the version in Cargo.toml
+        if: github.event_name == 'push'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml has version $version"
+            exit 1
+          fi
+
+  test:
+    needs: version
+    uses: ./.github/workflows/test.yml
+
+  build:
+    name: Build for ${{ matrix.platform }}
+    needs: version
+    strategy:
+      matrix:
+        include:
+          # To add Windows or Linux: a runner, its Rust targets, and a script that puts the files in dist/.
+          - platform: macOS
+            runner: macos-26
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+            package: ./scripts/package-macos.sh
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      TARGETS: ${{ matrix.targets }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the Rust version from Cargo.toml
+        shell: bash
+        run: |
+          rust=$(sed -n 's/^rust-version = "\([^"]*\)".*/\1/p' Cargo.toml)
+          rustup toolchain install "$rust" --profile minimal
+          rustup default "$rust"
+          for target in $TARGETS; do rustup target add "$target"; done
+
+      - name: Build and pack
+        run: ${{ matrix.package }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: togok-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    if: github.event_name == 'push'
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the notes list the commits since the previous tag
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          (cd dist && sha256sum -- * > SHA256SUMS.txt)
+          previous=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^" 2> /dev/null || true)
+          {
+            cat .github/release-notes.md
+            printf '\n## Changes\n\n'
+            git log --no-merges --format='- %s' "${previous:+$previous..}$GITHUB_REF_NAME"
+          } > notes.md
+          options=()
+          case "$version" in *-*) options+=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Togok $version" --notes-file notes.md "${options[@]}"

@@ -262,10 +262,13 @@ fn folder_aktif_tampil_tetapi_tidak_pernah_aman() {
     let isi: BTreeMap<_, _> = p.lihat().items.iter().map(|(n, i)| (i.path.clone(), (*n, i.level, i.jenis.clone()))).collect();
     let level = |n: &str| (isi[&x.join(n)].1, isi[&x.join(n)].2.as_str());
     assert_eq!((isi.len(), level("build"), level("node_modules")), (2, (Level::Tinjau, "Flutter"), (Level::Catatan, "JavaScript")));
+    // build yang sedang berjalan di Mac ini tidak boleh memengaruhi tes
+    p.lihat().items.values_mut().for_each(|i| i.proses.clear());
     // dependensi proyek aktif hanya info: diminta pun tidak dipindah
     p.bersihkan(isi.values().map(|v| v.0).collect());
     tunggu(&p);
-    assert!(x.join("node_modules").exists() && !x.join("build").exists());
+    let tertahan: Vec<_> = p.lihat().tertahan.values().map(|t| t.to_string()).collect();
+    assert!(x.join("node_modules").exists() && !x.join("build").exists(), "{tertahan:?}");
 }
 
 #[test]
