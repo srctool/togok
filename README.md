@@ -199,9 +199,9 @@ GitHub Actions runs the tests on every push to `main`. A version tag also builds
 2. Commit both files, then push the commit and a tag with the same version:
 
 ```bash
-git tag v2.1.0
-git push origin main v2.1.0
+git tag v0.1.0
+git push origin main v0.1.0
 ```
 
-The release stops if the tag and `Cargo.toml` differ, or if a test fails. A version such as `2.1.0-beta.1` becomes a
+The release stops if the tag and `Cargo.toml` differ, or if a test fails. A version such as `0.1.0-beta.1` becomes a
 pre-release. To try the build without publishing, run the **Release** workflow by hand from the Actions tab.

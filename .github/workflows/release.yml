@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag such as v2.1.0 to publish a release.
+# Push a tag such as v0.1.0 to publish a release.
 # Run it by hand from the Actions tab to build the same files without publishing them.
 on:
   push:
