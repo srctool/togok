@@ -78,7 +78,7 @@ fn cache_di_dalamnya_tidak_menyembunyikan_folder_sisa() {
     // nama foldernya beda, tetapi rules menyebutnya milik aplikasi yang masih terpasang
     pasang(&r, "Suara", "com.toko.suara");
     data(&r, &["Application Support/Rekaman/a"]);
-    tulis(r.home.join(".togok/rules/x.toml"), "[[aplikasi]]\nid = \"com.toko.Suara\"\ndata = [\"~/Library/Application Support/Rekaman\"]\n");
+    tulis(r.home.join(togok::channel::DATA_DIR).join("rules/x.toml"), "[[aplikasi]]\nid = \"com.toko.Suara\"\ndata = [\"~/Library/Application Support/Rekaman\"]\n");
     let c = r.cfg();
     let calon: Vec<_> = leftovers::calon(&leftovers::AplikasiTerpasang::baru(&c.folder_aplikasi), &c).into_iter().map(|x| c.singkat(&x.0)).collect();
     // alat yang punya aturan sendiri tetap dianggap dikenal
@@ -241,7 +241,7 @@ fn satu_perintah_untuk_semua_sisa_yang_dipilih() {
         akar("B", &[("/Library/Application Support/Sama", Cara::Pindah), ("/Library/Caches/It's", Cara::Pindah), ("/usr/local/bin/putus", Cara::Hapus)]),
     ];
     let x = leftovers::perintah(dua.iter().flat_map(|r| &r.isi)).unwrap();
-    let w = "/Users/Shared/togok-root/Library";
+    let w = format!("{}/Library", togok::channel::ROOT_DIR);
     assert_eq!(x, format!("sudo launchctl bootout system /Library/LaunchDaemons/com.a.d.plist; \
         sudo mkdir -p '{w}/Application Support' {w}/Caches {w}/LaunchDaemons && \
         sudo mv -n '/Library/Application Support/Sama' '{w}/Application Support' && \

@@ -40,7 +40,7 @@ fn level_artefak() {
 fn tanpa_config_tidak_ada_artefak_yang_terpilih_otomatis() {
     let r = Rumah::baru();
     r.proyek("bersih");
-    fs::remove_file(r.home.join(".togok/config.toml")).unwrap();
+    fs::remove_file(r.home.join(togok::channel::DATA_DIR).join("config.toml")).unwrap();
     let c = r.cfg();
     assert!(!c.ada_config);
     assert_eq!(c.dev_root, r.dev);
@@ -62,9 +62,9 @@ fn aturan_tambahan_dan_yang_dimatikan() {
     let p = r.proyek_dengan("lama", "node_modules\nhasil\n");
     tulis(p.join("hasil/x"), "x");
     tulis(p.join("bangun.toml"), "x");
-    tulis(r.home.join(".togok/rules/kantor.toml"),
+    tulis(r.home.join(togok::channel::DATA_DIR).join("rules/kantor.toml"),
         "[[location]]\npath = \"~/.cache/al*\"\nlevel = \"review\"\nreason = \"x\"\n[[artifact]]\nname = \"hasil\"\nmarkers = [\"bangun.toml\"]\n");
-    tulis(r.home.join(".togok/config.toml"), format!("{CONFIG}\ndisable = [\"node_modules\", \"~/Library/Caches/pip\"]"));
+    tulis(r.home.join(togok::channel::DATA_DIR).join("config.toml"), format!("{CONFIG}\ndisable = [\"node_modules\", \"~/Library/Caches/pip\"]"));
     let c = r.cfg();
     let (cache, dev) = (pindai(&c, Cache), pindai(&c, Dev));
     assert_eq!(kunci(&cache, ""), ["~/.cache/alat"]);
@@ -185,7 +185,7 @@ not_apps = ["B"]
 "#;
     let r = Rumah::baru();
     let baca = |config: &str| {
-        tulis(r.home.join(".togok/config.toml"), config);
+        tulis(r.home.join(togok::channel::DATA_DIR).join("config.toml"), config);
         let c = r.cfg();
         format!("{:?}", (&c.aturan, &c.aktif, &c.dilindungi, &c.lewati, &c.dev_tambahan, (c.umur_sisa_app_hari, c.umur_masih_dipakai_hari, c.umur_proyek_hari, c.sisa_catatan_mb)))
     };
@@ -194,7 +194,7 @@ not_apps = ["B"]
     assert!(baru.contains("(1, 2, 3, 4)") && !baru.contains("\".turbo\""), "{baru}");
     // file rules juga: jenis untuk seluruh file, dan [berkas]
     let baca = |isi: &str| {
-        tulis(r.home.join(".togok/rules/x.toml"), isi);
+        tulis(r.home.join(togok::channel::DATA_DIR).join("rules/x.toml"), isi);
         format!("{:?}", r.cfg().aturan)
     };
     assert_eq!(baca("jenis = \"G\"\n[[catatan]]\npath = \"~/z\"\nalasan = \"r\"\n[berkas]\npaket = [\"a\"]\nutuh = [\"b\"]\n[[berkas.jenis]]\nnama = \"N\"\nakhiran = [\"c\"]"),
@@ -342,7 +342,7 @@ fn jenis_proyek_dari_aturan() {
     tulis(r.home.join(".gradle/caches/x"), "x");
     tulis(r.home.join(".cache/huggingface/x"), "x");
     // jenis baru cukup ditulis di aturan; tanpa `jenis`, hasil build masuk "Other"
-    tulis(r.home.join(".togok/rules/gim.toml"), "group = \"Unity\"\n[[artifact]]\nname = \"Library\"\nmarkers = [\"ProjectSettings\"]");
+    tulis(r.home.join(togok::channel::DATA_DIR).join("rules/gim.toml"), "group = \"Unity\"\n[[artifact]]\nname = \"Library\"\nmarkers = [\"ProjectSettings\"]");
     let c = r.cfg();
     let semua: BTreeMap<_, _> = pindai_semua(&c, &[Dev, Android, Cache], 0, &|_| {}).into_iter().map(|i| (c.singkat(&i.path), i.jenis)).collect();
     let harap = [("~/.cache/huggingface", ""), ("~/.gradle/caches", "Android"), ("~/Development/gim/Library", "Unity"),
@@ -460,7 +460,7 @@ fn cache_capcut_tanpa_proyeknya() {
         assert!(terlarang(&r.home, &i.path).is_some() || p.contains(".."), "{p}");
     }
     // aturan buatan sendiri pun tidak bisa membukanya
-    tulis(r.home.join(".togok/rules/x.toml"), "[[location]]\npath = \"~/Movies/CapCut/User Data/Projects\"\nlevel = \"safe\"\nreason = \"x\"");
+    tulis(r.home.join(togok::channel::DATA_DIR).join("rules/x.toml"), "[[location]]\npath = \"~/Movies/CapCut/User Data/Projects\"\nlevel = \"safe\"\nreason = \"x\"");
     assert!(Config::muat_dari(&r.home).is_err());
     // satu file di dalam draf juga tidak lewat Big files
     i.path = u.join("Projects/com.lveditor.draft/a/draft_info.json");

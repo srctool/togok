@@ -151,7 +151,7 @@ fn pindah(items: &[Item], cfg: &Config, aksi: Aksi, label: &[String]) -> io::Res
             let sebab = if e.kind() == io::ErrorKind::PermissionDenied && di_container {
                 t!("protected by macOS; delete it yourself in Finder")
             } else if e.kind() == io::ErrorKind::PermissionDenied && apps::bundel_sah(&i.path, cfg) {
-                t!("blocked by macOS; allow Togok in System Settings > Privacy & Security > App Management, then try again")
+                t!("blocked by macOS; allow {0} in System Settings > Privacy & Security > App Management, then try again", crate::channel::NAME)
             } else {
                 e.to_string().into()
             };

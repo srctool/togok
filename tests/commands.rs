@@ -134,7 +134,7 @@ fn json_rules_dan_config_rusak() {
     let k = String::from_utf8(polos(&r, &["--rules"]).stdout).unwrap();
     assert!(k.contains("node_modules") && k.contains("~/Development/github/kerja"));
     assert!(!polos(&r, &["--init"]).status.success()); // tidak menimpa
-    tulis(r.home.join(".togok/config.toml"), "aktiv = []");
+    tulis(r.home.join(togok::channel::DATA_DIR).join("config.toml"), "aktiv = []");
     let h = polos(&r, &["--scan"]);
     assert!(!h.status.success() && String::from_utf8_lossy(&h.stderr).contains("aktiv"));
 }

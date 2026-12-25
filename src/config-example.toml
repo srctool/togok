@@ -19,7 +19,7 @@ min_mb = 20
 disable = []
 
 # Extra rules for this computer only. Same format as the files in the rules folder.
-# You can also put them in ~/.togok/rules/ as .toml files.
+# You can also put them in ~/{{data_dir}}/rules/ as .toml files.
 # [[location]]
 # path = "~/.cache/work-tool"
 # level = "review"          # safe, or review

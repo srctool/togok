@@ -100,7 +100,7 @@ impl Jendela {
                     .on_click(cx.listener(move |s, _, _, cx| s.buka_aplikasi(&path, cx)))
                     .when(a.bekas, |d| {
                         let bisa = a.bisa_dibereskan();
-                        d.child(div().id(("centang-app", n)).flex_none().p_1().when(!bisa, |d| d.opacity(0.3)).child(components::kotak(p, p.biru, tanda)).when(bisa, |d| {
+                        d.child(div().id(("centang-app", n)).when(bisa, |d| d.tab_index(0).fokus(p, move |s| s.bg(sorot))).flex_none().p_1().when(!bisa, |d| d.opacity(0.3)).child(components::kotak(p, tanda)).when(bisa, |d| {
                             d.on_click(cx.listener(move |s, _, _, cx| {
                                 cx.stop_propagation();
                                 if !s.pilih_bekas.remove(&centang) {
@@ -113,6 +113,7 @@ impl Jendela {
                     .child(div().flex_none().size(px(18.)).flex().items_center().justify_center().child(gambar))
                     .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(a.nama.clone()))
                     .when(!milik.is_empty(), |d| d.child(Self::kecualikan_ini(p, ("kecuali-app", n), sebutan, milik, &kecuali, cx)))
+                    .when(a.bekas && a.peringatan().next().is_some(), |d| d.child(div().flex_none().text_color(p.kuning).child(t!("Review").to_string())))
                     .when(a.butuh_root(), |d| d.child(div().flex_none().text_size(px(11.)).text_color(p.kuning).child(t!("needs root").to_string())))
                     .children(kapan.map(|t| div().flex_none().text_size(px(11.)).text_color(p.redup).child(t.to_string())))
                     .child(if a.terukur { components::ukuran(a.total()) } else { self.ukuran_menyusul(p, ("app-menyusul", n)) })
@@ -184,7 +185,7 @@ impl Jendela {
                     .child(if dipindah {
                         self.tombol_berjalan(p, ("menyalin", n), if ada { t!("Uninstalling...") } else { sebutan(Kerja::Copot) }).text_size(px(11.5)).into_any_element()
                     } else {
-                        components::tombol(p, ("copot", n), if ada { t!("Uninstall") } else { t!("Stash data") }, bisa)
+                        components::tombol(p, ("copot", n), if ada { t!("Uninstall") } else { if a.data.is_empty() { t!("Review command…") } else { t!("Stash {0} data", &a.nama) } }, bisa)
                             .when(bisa, |d| d.on_click(cx.listener(move |s, _, _, cx| s.bereskan_aplikasi(vec![copot.clone()], cx))))
                             .into_any_element()
                     }),
@@ -220,6 +221,7 @@ impl Jendela {
         let aman: HashSet<PathBuf> = semua.iter().filter(|a| a.peringatan().next().is_none()).map(|a| a.path.clone()).collect();
         let kena: Vec<PathBuf> = semua.iter().map(|a| a.path.clone()).filter(|p| self.pilih_bekas.contains(p)).collect();
         let jumlah = |f: fn(&Aplikasi) -> u64| semua.iter().filter(|a| self.pilih_bekas.contains(&a.path)).map(|a| f(a)).sum::<u64>();
+        let hanya_sistem = !kena.is_empty() && semua.iter().filter(|a| self.pilih_bekas.contains(&a.path)).all(|a| a.data.is_empty());
         let (u, akar) = (jumlah(Aplikasi::total), jumlah(Aplikasi::ukuran_root));
         drop(k);
         let teks = match kena.len() {
@@ -235,10 +237,11 @@ impl Jendela {
         if kerja == Some(Kerja::Copot) {
             return Some(bilah.child(self.tombol_berjalan(p, "bekas-berjalan", sebutan(Kerja::Copot))));
         }
-        let simpan = components::berangka(components::tombol_isi(p, "simpan-bekas", t!("Stash"), p.biru, bisa), kena.len(), rgba(components::DI_ATAS_WARNA));
+        let label = if hanya_sistem { t!("Review command…") } else { t!("Stash") };
+        let simpan = components::berangka(components::tombol_isi(p, "simpan-bekas", label, p.biru, bisa), kena.len(), rgba(components::DI_ATAS_WARNA));
         Some(
             bilah
-                .child(components::tombol(p, "pilih-semua", if kosongkan { t!("Select none") } else { t!("Select all") }, bisa_pilih).when(bisa_pilih, |d| {
+                .child(components::tombol(p, "pilih-semua", if kosongkan { t!("Select none") } else { t!("Select recommended ({0})", aman.len()) }, bisa_pilih).when(bisa_pilih, |d| {
                     d.on_click(cx.listener(move |s, _, _, cx| {
                         s.pilih_bekas = if kosongkan { HashSet::new() } else { aman.clone() };
                         cx.notify();

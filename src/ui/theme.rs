@@ -47,7 +47,8 @@ pub(super) struct Palet {
 
 pub(super) trait Fokus: InteractiveElement {
     fn fokus(self, p: &Palet, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
-        if p.keyboard { self.focus(f) } else { self }
+        let garis = p.biru;
+        if p.keyboard { self.focus(move |s| f(s).border_1().border_color(garis)) } else { self }
     }
 }
 

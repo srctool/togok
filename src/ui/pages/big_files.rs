@@ -9,7 +9,7 @@ impl Jendela {
         let ket = if mencari {
             self.sedang(p, "mencari", t!("Looking for files of {0} MB or more...", batas.to_string()))
         } else {
-            div().child(t!("Files of {0} MB or more in your home folder. Build output is on the Developer page.", batas.to_string()).to_string())
+            div().child(t!("Files of {0} MB or more in your home folder. Selecting a folder moves all its contents.", batas.to_string()).to_string())
         };
         div().flex().flex_col()
             .child(
@@ -18,7 +18,7 @@ impl Jendela {
                     .child(components::tautan(p, "ubah-batas", t!("Change size")).on_click(cx.listener(|s, _, _, cx| s.buka(Layar::Setelan, cx))))
                     .when(!mencari, |d| d.child(components::tautan(p, "cari-lagi", t!("Refresh")).on_click(cx.listener(|s, _, _, _| s.pusat.cari_besar())))),
             )
-            .when(ada, |d| d.child(self.rincian(p, p.biru, cx)))
+            .when(ada, |d| d.child(self.rincian(p, cx)))
             .when(!ada, |d| d.child(if mencari { self.daftar_bayangan(p) } else { components::kosong(p, t!("No files that big.")) }))
     }
 }

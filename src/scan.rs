@@ -32,12 +32,14 @@ pub struct Item {
     pub dipakai: Option<Teks>,
     /// macOS tidak mengizinkan folder ini dibaca, jadi isinya tidak diketahui.
     pub terkunci: bool,
+    /// Tipe saat dipindai, agar UI tidak perlu membaca disk.
+    pub folder: bool,
 }
 
 impl Item {
     pub fn baru(kategori: Kategori, path: PathBuf, level: Level, alasan: impl Into<Teks>) -> Self {
         let terakhir = tanggal_ubah(&path);
-        Self { kategori, path, level, alasan: alasan.into(), ukuran: 0, terakhir, proses: vec![], jenis: String::new(), berisiko: false, diabaikan: false, dipakai: None, terkunci: false }
+        Self { kategori, folder: path.is_dir(), path, level, alasan: alasan.into(), ukuran: 0, terakhir, proses: vec![], jenis: String::new(), berisiko: false, diabaikan: false, dipakai: None, terkunci: false }
     }
 
     /// Boleh dipilih saat ini.
@@ -287,7 +289,7 @@ fn fvm_dipakai(cfg: &Config) -> HashSet<String> {
 
 /// Folder milik aplikasi yang disebut aturan, tetapi ditutup oleh macOS. Disebut supaya tidak dikira kosong.
 fn terkunci(kategori: Kategori, p: PathBuf) -> Item {
-    Item { terkunci: true, ..Item::baru(kategori, p, Level::Catatan, t!("macOS does not let Togok look here. Turn on Togok in Full Disk Access, then open it again")) }
+    Item { terkunci: true, ..Item::baru(kategori, p, Level::Catatan, t!("macOS does not let {0} look here. Turn on {0} in Full Disk Access, then open it again", crate::channel::NAME)) }
 }
 
 /// Mencocokkan data dengan aplikasi terpasang cukup sekali per pemindaian, dan hanya jika diperlukan.

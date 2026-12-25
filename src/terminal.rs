@@ -31,6 +31,7 @@ Actions:
   --root             explain app leftovers that need root
   --rules            show the active scan rules
   --init             create a first config for this computer
+  --version          show the build and data folder
   --help             show this help
 
 Options for --scan and --clean:
@@ -139,6 +140,10 @@ pub fn utama(args: Vec<String>) -> i32 {
     if unsafe { libc::geteuid() } == 0 {
         return gagal(1, "do not run this with sudo.");
     }
+    if args == ["--version"] {
+        println!("{} {} ({}, ~/{})", crate::channel::NAME, env!("CARGO_PKG_VERSION"), crate::channel::BUNDLE_ID, crate::channel::DATA_DIR);
+        return 0;
+    }
     let mut o = match urai(&args) {
         Ok(o) => o,
         Err(e) => return gagal(2, &format!("{e}\nSee: togok --help")),
@@ -158,6 +163,9 @@ pub fn utama(args: Vec<String>) -> i32 {
     };
     if o.aksi == Aksi::Ui {
         return crate::ui::jalankan(cfg);
+    }
+    if !crate::channel::PRODUCTION && std::io::stderr().is_terminal() && !o.json {
+        eprintln!("Togok Dev · ~/{} · actions affect real files", crate::channel::DATA_DIR);
     }
     match jalankan(&cfg, &o) {
         Ok(()) => 0,
@@ -280,7 +288,7 @@ fn catatan_kecuali(cfg: &Config) {
 
 fn tanpa_config(cfg: &Config) {
     if !cfg.ada_config {
-        println!("{}", warna("\nNo config yet, so your active projects are unknown. Create one with: ./togok.sh --init", KUNING));
+        println!("{}", warna("\nNo config yet, so your active projects are unknown. Create one with: --init", KUNING));
     }
 }
 
@@ -318,7 +326,7 @@ fn pindai(cfg: &Config, o: &Opsi) -> Result<Vec<Item>, String> {
 /// Daftar lengkap, tidak mengubah apa pun: isi karantina, lalu kandidat berikutnya.
 fn preview(cfg: &Config) -> Result<(), String> {
     let sesi = quarantine::daftar(cfg);
-    println!("{}", warna("WILL BE PERMANENTLY DELETED by './togok.sh --delete' (stash)", TEBAL));
+    println!("{}", warna("WILL BE PERMANENTLY DELETED by '--delete' (stash)", TEBAL));
     if sesi.is_empty() {
         println!("\n  The stash is empty.");
     }
@@ -330,7 +338,7 @@ fn preview(cfg: &Config) -> Result<(), String> {
             println!("{:4}  {:>7}  {}", n + 1, manusia(c.ukuran), cfg.singkat(&c.asal));
         }
     }
-    println!("\n{}", warna("NEXT CANDIDATES for './togok.sh --clean' (still in place)", TEBAL));
+    println!("\n{}", warna("NEXT CANDIDATES for '--clean' (still in place)", TEBAL));
     let kategori: Vec<_> = Kategori::SEMUA
         .into_iter()
         .filter(|k| !matches!(k, Kategori::Active | Kategori::Project | Kategori::Note))
@@ -428,7 +436,7 @@ fn bersihkan(cfg: &Config, o: &Opsi) -> Result<(), String> {
     }
     println!("{} moved, {}.", item(h.pindah.len()), manusia(jumlah(&h.pindah)));
     if h.sesi.is_some() {
-        println!("Disk space is not freed yet. Check your projects first, then run: ./togok.sh --delete\nTo undo: ./togok.sh --restore");
+        println!("Disk space is not freed yet. Check your projects first, then run: --delete\nTo undo: --restore");
     }
     Ok(())
 }
@@ -582,7 +590,7 @@ fn root(cfg: &Config) -> Result<(), String> {
         println!();
     }
     if hasil.iter().any(|r| leftovers::perintah(&r.isi).is_some()) {
-        println!("The mv commands move files to /Users/Shared/togok-root, so you can still put them back.");
+        println!("The mv commands move files to {}, so you can still put them back.", crate::channel::ROOT_DIR);
     }
     Ok(())
 }
@@ -603,7 +611,7 @@ fn aturan(cfg: &Config) -> Result<(), String> {
     for l in &cfg.aturan.lokasi {
         println!("  {}  {:<8} {}", warna(&format!("{:<7}", l.level.teks()), warna_level(l.level)), l.kategori.kode(), l.path);
     }
-    println!("\nTurn a rule off with 'disable' in the config. Add rules as .toml files in ~/.togok/rules/");
+    println!("\nTurn a rule off with 'disable' in the config. Add rules as .toml files in ~/{}/rules/", crate::channel::DATA_DIR);
     Ok(())
 }
 

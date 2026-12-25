@@ -43,7 +43,7 @@ pub(super) const MENU: [(Layar, &str, &str); 9] = [
     (Layar::Aplikasi, "apps", "Apps"),
     (Layar::Besar, "bigfiles", "Big files"),
     (Layar::Karantina, "stash", "Stash"),
-    (Layar::Sampah, "trash", "Trash"),
+    (Layar::Sampah, "trash", "Finder Trash"),
     (Layar::Riwayat, "history", "History"),
     (Layar::Root, "root", "Needs root"),
     (Layar::Setelan, "settings", "Settings"),

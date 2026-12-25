@@ -35,7 +35,7 @@ fn yang_ditampilkan_dan_yang_bisa_dipilih() {
     let bisa = [("Downloads/film.MOV", "Video"), ("Desktop/a b.zip", "Archive"), ("Development/lama/data.sql", "Database or dump"), ("tanpa-akhiran", "File")];
     let paket = [("Parallels/Windows.pvm", "Virtual machine"), ("Development/lama/simbol/WebRTC.framework.dSYM", "Debug symbols")];
     let lihat = [("Library/Containers/x/Docker.raw", "app data"), (".ollama/blob", "app data"), ("Development/github/kerja/api/a.zip", "protected project"), ("Development/lama/terlacak.bin", "tracked by git")];
-    let tidak = ["Development/lama/node_modules/x.bin", ".Trash/a.dmg", ".togok/stash/1/a", "Pictures/Foto.photoslibrary/originals/a.mov", "Development/lama/.git/objects/pack/x.pack", "lewati/a.mov"];
+    let tidak = ["Development/lama/node_modules/x.bin", ".Trash/a.dmg", ".togok/stash/1/a", ".togok-dev/stash/1/b", "Pictures/Foto.photoslibrary/originals/a.mov", "Development/lama/.git/objects/pack/x.pack", "lewati/a.mov"];
     bisa.iter().chain(&lihat).map(|x| x.0).chain(tidak).chain(["simpan.mov"]).for_each(|p| _ = besar(&r, p));
     paket.iter().for_each(|p| _ = besar(&r, &format!("{}/isi/disk", p.0)));
     git(&lama, &["add", "-f", "terlacak.bin"]);
@@ -101,9 +101,9 @@ fn batas_tersimpan_dan_file_rusak_dilaporkan() {
     assert_eq!(r.cfg().setelan.min_besar_mb(), 250);
     r.cfg().setelan.atur_min_besar(0).unwrap();
     assert_eq!(r.cfg().setelan.min_besar_mb(), 50);
-    tulis(r.home.join(".togok/settings.json"), "{}");
+    tulis(r.home.join(togok::channel::DATA_DIR).join("settings.json"), "{}");
     assert_eq!(r.cfg().setelan.min_besar_mb(), 1024);
-    tulis(r.home.join(".togok/settings.json"), "{rusak");
+    tulis(r.home.join(togok::channel::DATA_DIR).join("settings.json"), "{rusak");
     assert!(Config::muat_dari(&r.home).err().unwrap().contains("settings.json"));
 }
 

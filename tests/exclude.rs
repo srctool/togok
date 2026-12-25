@@ -21,7 +21,7 @@ fn cari(items: &[Item], p: &PathBuf) -> Option<(Level, bool)> {
 #[test]
 fn daftar_tersimpan_dan_catatan_di_file_dibiarkan() {
     let r = Rumah::baru();
-    let file = tulis(r.home.join(".togok/exclude"), "# punyaku\n~/satu");
+    let file = tulis(r.home.join(togok::channel::DATA_DIR).join("exclude"), "# punyaku\n~/satu");
     let c = r.cfg();
     c.kecuali.tambah(&r.home.join("dua tiga")).unwrap();
     c.kecuali.tambah(&PathBuf::from("/Volumes/luar")).unwrap();
@@ -42,10 +42,10 @@ fn file_rusak_menghentikan_togok_bukan_dianggap_kosong() {
     let r = Rumah::baru();
     let c = r.cfg();
     let nm = r.proyek("lama").join("node_modules");
-    tulis(r.home.join(".togok/exclude"), "tanpa/garis/miring\n");
+    tulis(r.home.join(togok::channel::DATA_DIR).join("exclude"), "tanpa/garis/miring\n");
     assert!(Config::muat_dari(&r.home).is_err());
     assert!(pindahkan(&[item(&nm, Kategori::Dev)], &c).is_err() && nm.exists());
-    tulis(r.home.join(".togok/exclude"), [0xff, 0xfe]);
+    tulis(r.home.join(togok::channel::DATA_DIR).join("exclude"), [0xff, 0xfe]);
     assert!(Config::muat_dari(&r.home).is_err());
 }
 

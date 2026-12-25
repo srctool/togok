@@ -2,6 +2,8 @@
 /target/
 /dist/
 /Togok.app/
+/Togok Dev.app/
+/.Togok-before-split/
 
 # macOS
 .DS_Store
@@ -15,7 +17,7 @@
 *.swp
 *.log
 
-# Secrets and local settings. The config, history, and stash of togok live in ~/.togok, outside this folder.
+# Secrets and local settings. The config, history, and stash of togok live in ~/.togok or ~/.togok-dev, outside this folder.
 .env
 .env.*
 !.env.example

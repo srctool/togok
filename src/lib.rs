@@ -4,6 +4,7 @@
 //! ruang disk baru kembali setelah isi karantina dihapus permanen.
 pub mod apps;
 pub mod big_files;
+pub mod channel;
 pub mod exclude;
 pub mod git;
 pub mod history;

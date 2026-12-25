@@ -48,7 +48,7 @@ impl Jendela {
     /// macOS belum mengizinkan; hanya pengguna yang bisa mengubahnya.
     fn sampah_tertutup(p: &Palet) -> Div {
         components::kosong(p, t!("macOS does not let Togok see the Trash yet.")).flex().flex_col().items_center().gap_2()
-            .child(div().max_w(px(380.)).text_size(px(11.)).child(t!("Turn on Finder under Togok in System Settings > Privacy & Security > Automation, then open this page again.").to_string()))
+            .child(div().max_w(px(380.)).text_size(px(11.)).child(t!("Turn on Finder under {0} in System Settings > Privacy & Security > Automation, then open this page again.", crate::channel::NAME).to_string()))
             .child(components::tombol(p, "izin-trash", t!("Open Settings"), true).on_click(|_, _, cx| cx.open_url(IZIN_AUTOMATION)))
     }
 
@@ -59,7 +59,7 @@ impl Jendela {
         if kerja == Some(Kerja::KosongkanTrash) {
             return Some(bilah.child(self.tombol_berjalan(p, "mengosongkan", sebutan(Kerja::KosongkanTrash))));
         }
-        let tombol = components::tombol_isi(p, "kosongkan", t!("Empty"), p.merah, bisa);
+        let tombol = components::tombol_isi(p, "kosongkan", t!("Empty Trash…"), p.merah, bisa);
         Some(bilah.child(components::berangka(tombol, isi.len(), rgba(components::DI_ATAS_WARNA)).when(bisa, |d| {
             d.on_click(cx.listener(move |s, _, _, cx| s.buka_dialog(Dialog::KosongkanTrash(isi.clone()), cx)))
         })))
@@ -70,7 +70,7 @@ impl Jendela {
             judul: t!("Empty the Trash? {0}", ringkas(isi)),
             ket: t!("This removes the files from disk. They cannot be restored."),
             badan: vec![],
-            tombol: t!("Empty"),
+            tombol: t!("Empty Trash…"),
             batal: Some(t!("Cancel")),
             bahaya: true,
         }

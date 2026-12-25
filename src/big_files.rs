@@ -15,7 +15,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// Dilewati: Trash dan Stash punya halaman sendiri.
-const PUNYA_HALAMAN: [&str; 2] = [".Trash", ".togok"];
+const PUNYA_HALAMAN: [&str; 3] = [".Trash", ".togok", ".togok-dev"];
 /// Jumlah folder awal yang dibagi ke beberapa thread.
 const BIBIT: usize = 200;
 

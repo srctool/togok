@@ -1,5 +1,5 @@
 //! Riwayat seperti commit: setiap pembersihan, pemulihan, dan penghapusan tercatat di
-//! `~/.togok/history.jsonl`. Satu baris per item; baris dengan `id` yang sama adalah satu tindakan.
+//! `history.jsonl` dalam profil aktif. Satu baris per item; baris dengan `id` yang sama adalah satu tindakan.
 //! File hanya ditambah, atau dikosongkan seluruhnya atas permintaan pengguna.
 use crate::quarantine::Isi;
 use crate::rules::Config;
@@ -94,7 +94,7 @@ impl Tindakan {
 }
 
 pub fn file(cfg: &Config) -> PathBuf {
-    cfg.home.join(".togok/history.jsonl")
+    cfg.home.join(crate::channel::DATA_DIR).join("history.jsonl")
 }
 
 /// Pencatat untuk satu tindakan. Dibuka sebelum ada yang disentuh: kalau riwayat tidak bisa

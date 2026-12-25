@@ -49,7 +49,7 @@ impl Jendela {
     pub(in crate::ui) fn dialog_butuh_root(&self, p: &Palet, jumlah: usize, perintah: &str) -> IsiDialog {
         IsiDialog {
             judul: t!("Needs root: {0} in system folders", item(jumlah)),
-            ket: t!("macOS only lets an administrator move these. Copy the command, read it, then run it in Terminal. The list updates when you come back."),
+            ket: t!("macOS only lets an administrator move these. Copy the command, read it, then run it in Terminal. Later defers only this system step. Work on user files continues separately."),
             badan: vec![self.kotak_perintah(p, perintah)],
             tombol: t!("Copy command"),
             batal: Some(t!("Later")),
@@ -60,7 +60,7 @@ impl Jendela {
     pub(in crate::ui) fn dialog_perintah(&self, p: &Palet, perintah: &str) -> IsiDialog {
         IsiDialog {
             judul: t!("Command copied"),
-            ket: t!("Togok never runs it for you. Read it, then paste it in Terminal. Files are moved to /Users/Shared/togok-root, not deleted, except broken shortcuts."),
+            ket: t!("Togok never runs it for you. Read it, then paste it in Terminal. Files are moved to {0}, not deleted, except broken shortcuts.", crate::channel::ROOT_DIR),
             badan: vec![self.kotak_perintah(p, perintah)],
             tombol: t!("OK"),
             batal: None,

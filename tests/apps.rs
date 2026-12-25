@@ -326,3 +326,14 @@ fn ikon_diambil_dari_icns() {
         assert_eq!(semua.iter().find(|a| a.nama == *n).unwrap().ikon.as_deref(), harap.as_ref(), "{n}");
     }
 }
+
+#[test]
+fn kedua_versi_togok_tidak_ditawarkan_untuk_dihapus() {
+    let r = Rumah::baru();
+    let c = r.cfg();
+    for (nama, id) in [("Togok", "local.togok"), ("Togok Dev", "local.togok.dev")] {
+        let app = pasang(&r, &format!("{nama}.app"), id, nama);
+        assert!(!togok::apps::bundel_sah(&app, &c));
+    }
+    assert!(aplikasi(&c).is_empty());
+}

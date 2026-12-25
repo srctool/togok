@@ -685,6 +685,9 @@ impl Pusat {
 
     /// Jalankan satu langkah pembaruan di latar. False jika sekarang belum boleh.
     fn langkah(self: &Arc<Self>, boleh: impl Fn(&Keadaan) -> bool, selama: Tahap, f: impl FnOnce(&Pusat) -> Result<Tahap, Teks> + Send + 'static) -> bool {
+        if !crate::channel::PRODUCTION && self.cfg.sumber.app.is_none() {
+            return false;
+        }
         let semula = self.ubah(|k| {
             boleh(k).then(|| {
                 k.pembaruan.galat = None;

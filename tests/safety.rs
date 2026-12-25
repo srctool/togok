@@ -56,7 +56,7 @@ fn folder_penting_ditolak_di_semua_kategori() {
     let c = r.cfg();
     let mut semua: Vec<PathBuf> = ["", "Development", "Library", "Library/Caches", "Library/Application Support", ".gradle",
         "Library/Developer/Xcode/DerivedData", "Documents", "Desktop", "Library/Keychains", ".ssh", ".ssh/kunci", ".gnupg",
-        ".aws", ".claude", ".togok", ".togok/stash", "Library/Mobile Documents/x",
+        ".aws", ".claude", ".togok", ".togok/stash", ".togok-dev", ".togok-dev/stash", "Library/Mobile Documents/x",
         "Library/Application Support/MobileSync/Backup", ".cargo", ".config", ".local/share"]
         .iter().map(|x| r.home.join(x)).collect();
     for p in &semua {
@@ -190,7 +190,7 @@ fn catatan_dan_lokasi_tanpa_aturan_ditolak() {
 #[test]
 fn aturan_tidak_bisa_membuka_folder_penting() {
     let r = Rumah::baru();
-    let f = r.home.join(".togok/rules/x.toml");
+    let f = r.home.join(togok::channel::DATA_DIR).join("rules/x.toml");
     let lokasi = |p: &str| format!("[[location]]\npath = \"{p}\"\nlevel = \"safe\"\nreason = \"x\"\n");
     for p in ["~/.ssh", "~/.ssh/*", "~/*", "~/Documents", "~/Documents/x", "~/Library", "~/.config", "~/.togok/stash",
         "/etc", "~/../x", "~/x/../.ssh", "~/", "Documents"] {

@@ -8,8 +8,6 @@ const JEDA_MENU: f32 = 10.;
 
 /// Cukup untuk tombol yang paling tinggi.
 const TINGGI_KAKI: f32 = 46.;
-/// Cukup untuk keterangan versi yang paling panjang, supaya tombol di kirinya tidak ikut bergeser.
-const LEBAR_VERSI: f32 = 165.;
 
 /// Letak menu ke-`i` di dalam daftarnya.
 fn letak_menu(i: usize) -> f32 {
@@ -49,11 +47,11 @@ impl Jendela {
         });
         let terpakai = if total > 0 { 1. - kosong as f32 / total as f32 } else { 0. };
         let garis = |lebar: f32, warna: u32| div().w(px(lebar)).h(px(2.5)).rounded_full().bg(rgb(warna));
-        let logo = div().flex_none().size(px(24.)).rounded(px(6.)).bg(rgb(0x3f6fe0)).flex().flex_col().justify_center().gap(px(2.5)).pl(px(4.5))
+        let logo = div().flex_none().size(px(24.)).rounded(px(6.)).bg(if crate::channel::PRODUCTION { rgb(0x3f6fe0) } else { rgb(0x7653cc) }).flex().flex_col().justify_center().gap(px(2.5)).pl(px(4.5))
             .child(garis(15., 0xffffff)).child(garis(10., 0xd9e2fa)).child(garis(5.5, 0xaec1f3));
         let merek = div().flex_none().flex().items_center().gap_2().px_2().pb_3().child(logo).child(
-            div().child(div().text_size(px(13.5)).line_height(px(16.)).font_weight(FontWeight::BOLD).child("Togok"))
-                .child(div().text_size(px(10.)).line_height(px(13.)).text_color(p.redup).child(t!("Keep your Mac light").to_string())),
+            div().child(div().text_size(px(13.5)).line_height(px(16.)).font_weight(FontWeight::BOLD).child(crate::channel::NAME))
+                .child(div().text_size(px(10.)).line_height(px(13.)).text_color(p.redup).child(if crate::channel::PRODUCTION { t!("Keep your Mac light") } else { t!("Local build") }.to_string())),
         );
         div().flex_none().w(px(158.)).h_full().flex().flex_col().gap(px(2.)).pt(px(38.)).pb_4().px_2().bg(p.sisi).border_r_1().border_color(p.garis)
             .child(merek)
@@ -64,6 +62,7 @@ impl Jendela {
                 div().flex_none().px_2().flex().flex_col().gap_1().text_size(px(11.)).text_color(p.redup)
                     .children(kerja.map(|j| self.sedang(p, "berjalan", sebutan(j)).pb_1()))
                     .child(t!("{0} free", ukuran_ui(kosong)).to_string())
+                    .child(t!("{0}% used", (terpakai * 100.).round() as usize).to_string())
                     .child(components::batang(p, terpakai, if terpakai > 0.9 { p.kuning } else { p.biru })),
             )
     }
@@ -86,21 +85,31 @@ impl Jendela {
                         .child(format!("‹  {}", t!("Back"))),
                 )
             })
-            .child(motion::masuk(("judul", self.layar.nomor()), self.arah, div().font_weight(FontWeight::SEMIBOLD).child(judul.to_string())))
+            .child(motion::masuk(("judul", self.layar.nomor()), self.arah, div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(judul.to_string())))
     }
 }
 
 impl Jendela {
-    /// Footer di semua halaman. Tingginya dan tempat versinya tetap, apa pun isinya.
+    /// Footer di semua halaman. Tingginya tetap, apa pun isinya.
     pub(super) fn kaki(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
         div().flex_none().h(px(TINGGI_KAKI)).overflow_hidden().flex().items_center().gap_3().px_6().border_t_1().border_color(p.garis)
             .child(self.bilah(p, cx).unwrap_or_else(|| div().flex_1()))
-            .child(div().flex_none().w(px(LEBAR_VERSI)).flex().justify_end().child(self.versi_kini(p, cx)))
     }
 
     /// Yang bisa dilakukan di halaman yang sedang terbuka, jika ada.
     fn bilah(&self, p: &Palet, cx: &mut Context<Self>) -> Option<Div> {
         match self.layar {
+            Layar::Utama => {
+                let kerja = self.kerja();
+                let sibuk = kerja.is_some();
+                let teks = kerja.map(sebutan).unwrap_or_else(|| t!("Stash is reversible. Only deletion frees disk space."));
+                Some(components::bilah(p, teks).when(!sibuk, |d| d.child(
+                    components::tombol(p, "pindai", t!("Scan again"), true).on_click(cx.listener(|s, _, _, cx| {
+                        s.selesai = false;
+                        s.mulai(|x| x.pindai(), cx);
+                    }))
+                )))
+            }
             Layar::Developer | Layar::Jenis(_) | Layar::Rincian(_) | Layar::Besar => self.bilah_item(p, cx),
             Layar::Aplikasi => self.bilah_aplikasi(p, cx),
             Layar::Karantina => self.bilah_karantina(p, cx),

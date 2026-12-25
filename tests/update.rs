@@ -90,7 +90,7 @@ impl Uji {
                 let _ = s.write_all(&isi);
             }
         });
-        let sumber = Sumber { api: format!("{alamat}/latest"), rilis: format!("{alamat}/releases"), versi: "0.1.0".into(), app: Some(app.clone()), kerja: r.home.join(".togok/update") };
+        let sumber = Sumber { api: format!("{alamat}/latest"), rilis: format!("{alamat}/releases"), versi: "0.1.0".into(), app: Some(app.clone()), kerja: r.home.join(togok::channel::DATA_DIR).join("update") };
         Self { r, sumber, app, halaman, alamat }
     }
 
@@ -299,7 +299,7 @@ fn yang_tidak_bisa_diganti_diberi_tahu_sebelum_mengunduh() {
 #[test]
 fn setelan_disimpan_tanpa_menghapus_yang_lain() {
     let r = Rumah::baru();
-    tulis(r.home.join(".togok/settings.json"), r#"{"big_file_mb": 250}"#); // ditulis oleh versi lama
+    tulis(r.home.join(togok::channel::DATA_DIR).join("settings.json"), r#"{"big_file_mb": 250}"#); // ditulis oleh versi lama
     let s = r.cfg().setelan;
     assert!(s.periksa_otomatis());
     s.atur_periksa_otomatis(false).unwrap();

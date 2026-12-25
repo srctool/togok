@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 /// Kunci, data pribadi, dan data aplikasi inti: ditolak beserta seluruh isinya.
 const RAHASIA: &[&str] = &[
-    ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".Trash", ".togok", ".claude",
+    ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".Trash", ".togok", ".togok-dev", ".claude",
     ".codex", ".zsh_sessions", ".oh-my-zsh", ".cups", ".git", "Desktop", "Documents", "Downloads", "Movies", "Music",
     "Pictures", "Public", "Applications", "Library/Keychains", "Library/Mail", "Library/Messages",
     "Library/Mobile Documents", "Library/CloudStorage", "Library/Calendars", "Library/Contacts", "Library/Accounts",

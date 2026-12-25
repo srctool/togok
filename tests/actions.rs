@@ -52,8 +52,8 @@ fn karantina_buatan_versi_python_terbaca() {
 fn stash_di_folder_lama_ikut_pindah() {
     let r = Rumah::baru();
     let c = r.cfg();
-    let (lama, baru) = (r.home.join(".togok/karantina"), c.karantina());
-    assert_eq!(baru, r.home.join(".togok/stash"));
+    let (lama, baru) = (r.home.join(togok::channel::DATA_DIR).join("karantina"), c.karantina());
+    assert_eq!(baru, r.home.join(togok::channel::DATA_DIR).join("stash"));
     pindahkan_folder_lama(&c).unwrap();
     assert!(!baru.exists(), "tidak ada yang perlu dipindah");
 

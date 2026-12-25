@@ -1,4 +1,5 @@
 //! Mengenali data milik aplikasi atau perintah yang sudah tidak terpasang.
+use crate::channel::ROOT_DIR as WADAH_ROOT;
 use crate::exclude::Kecuali;
 use crate::language::Teks;
 use crate::rules::{Cek, Config};
@@ -267,7 +268,7 @@ pub fn perintah<'a>(isi: impl IntoIterator<Item = &'a IsiRoot>) -> Option<String
     (!langkah.is_empty()).then(|| hentikan.into_iter().chain([langkah.join(" && ")]).collect::<Vec<_>>().join("; "))
 }
 
-const WADAH_ROOT: &str = "/Users/Shared/togok-root";
+
 /// Biasanya dipasang oleh kantor; menghapusnya bisa memutus akses kerja.
 const MILIK_KANTOR: [&str; 9] = ["paloalto", "globalprotect", "crowdstrike", "jamf", "sentinel", "zscaler", "cisco", "fortinet", "sophos"];
 

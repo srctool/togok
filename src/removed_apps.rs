@@ -50,7 +50,7 @@ fn pernah_dipasang(cfg: &Config, apps: &AplikasiTerpasang) -> Vec<Pernah> {
         let nama = d.get("displayName").and_then(|x| x.as_string()).unwrap_or("").replace('\u{200e}', "");
         for id in d.get("packageIdentifiers").and_then(|x| x.as_array()).into_iter().flatten().filter_map(|x| x.as_string()) {
             let id = id.to_lowercase();
-            if id.split('.').count() >= 3 && !milik_apple(&id) && !apps.punya(&nama, &id) && !hasil.iter().any(|h| h.id == id) {
+            if id.split('.').count() >= 3 && !id_dilindungi(&id) && !apps.punya(&nama, &id) && !hasil.iter().any(|h| h.id == id) {
                 hasil.push(Pernah { nama: nama.clone(), id });
             }
         }
@@ -120,7 +120,7 @@ fn kelompok(cfg: &Config, apps: &AplikasiTerpasang, pernah: &[Pernah]) -> Vec<Ap
             let asli = label(&penuh);
             let id = asli.to_lowercase();
             let b: Vec<&str> = id.split('.').collect();
-            if b.len() < 3 || !AWALAN.contains(&b[0]) || milik_apple(&id) || bukan(&id) {
+            if b.len() < 3 || !AWALAN.contains(&b[0]) || id_dilindungi(&id) || bukan(&id) {
                 continue;
             }
             let kunci = if apps.kenal(&id) || apps.mirip(&id) {

@@ -1,6 +1,6 @@
 //! Daftar Exclude: folder dan file pilihan pengguna yang tidak dipindai dan tidak pernah dipindah.
 //!
-//! Disimpan di `~/.togok/exclude`, satu path per baris. Baris kosong dan baris `#` dibiarkan.
+//! Disimpan di file `exclude` dalam profil aktif, satu path per baris. Baris kosong dan baris `#` dibiarkan.
 //! File yang tidak bisa dibaca dianggap kesalahan, bukan daftar kosong.
 use crate::language::Teks;
 use crate::t;
@@ -25,7 +25,7 @@ pub struct Kecuali {
 
 impl Kecuali {
     pub fn muat(home: &Path) -> Result<Self, String> {
-        let k = Self { home: home.to_path_buf(), file: home.join(".togok/exclude"), isi: RwLock::default() };
+        let k = Self { home: home.to_path_buf(), file: home.join(crate::channel::DATA_DIR).join("exclude"), isi: RwLock::default() };
         k.baca_ulang()?;
         Ok(k)
     }

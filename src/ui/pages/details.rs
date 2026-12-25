@@ -5,7 +5,7 @@ use super::*;
 const IZIN_DISK: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
 
 impl Jendela {
-    pub(in crate::ui) fn rincian(&self, p: &Palet, warna: Rgba, cx: &mut Context<Self>) -> Div {
+    pub(in crate::ui) fn rincian(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
         let k = self.pusat.lihat();
         let mut isi: Vec<(&Id, &Item)> = k.items.iter().filter(|(id, i)| self.tampil(**id, i)).collect();
         if isi.is_empty() {
@@ -35,6 +35,7 @@ impl Jendela {
             let (id, bisa, lokasi, sorot) = (*id, i.bisa(), i.path.clone(), p.sorot);
             let dicentang = if self.dipilih.contains(&id) { "✓" } else { "" };
             let ket = if i.terakhir.is_empty() || i.diabaikan || i.terkunci { i.alasan.to_string() } else { format!("{} ({})", i.alasan, i.terakhir) };
+            let folder = self.layar == Layar::Besar && i.folder;
             d = d.child(
                 div().id(("item", id as usize)).group(BARIS).flex().items_center().gap_3().px_3().py(px(5.)).rounded_lg()
                     .when(bisa, |d| {
@@ -45,9 +46,10 @@ impl Jendela {
                             s.pilihan_berubah(cx);
                         }))
                     })
-                    .child(div().flex_none().size(px(15.)).when(bisa, |d| d.child(components::kotak(p, warna, dicentang))))
+                    .child(div().flex_none().size(px(15.)).when(bisa, |d| d.child(components::kotak(p, dicentang))))
                     .child(
                         div().flex_1().min_w_0().text_sm().text_color(p.redup)
+                            .when(folder, |d| d.child(div().text_color(p.kuning).font_weight(FontWeight::SEMIBOLD).child(t!("Entire folder").to_string())))
                             .child(components::path(p, self.pusat.cfg.singkat(&i.path)))
                             .child(div().text_size(px(11.)).when(i.berisiko, |d| d.text_color(p.galat)).child(ket))
                             .children(match (&i.dipakai, k.tertahan.get(&id)) {
@@ -78,11 +80,15 @@ impl Jendela {
         if !k.items.iter().any(|(id, i)| self.tampil(*id, i) && i.bisa()) {
             return None;
         }
-        let (ids, ukuran): (Vec<Id>, Vec<u64>) = k.items.iter().filter(|(id, i)| self.tampil(**id, i) && self.dipilih.contains(id)).map(|(id, i)| (*id, i.ukuran)).unzip();
+        let (ids, ukuran): (Vec<Id>, Vec<u64>) = k.items.iter().filter(|(id, i)| self.tampil(**id, i) && i.bisa() && self.dipilih.contains(id)).map(|(id, i)| (*id, i.ukuran)).unzip();
+        let folder = ids.iter().filter(|id| k.items[id].folder).count();
         drop(k);
         let kerja = self.kerja();
         let bisa = !ids.is_empty() && kerja.is_none();
         let teks = if ids.is_empty() { t!("Nothing selected on this page") } else { t!("{0} selected on this page, {1}", item(ids.len()), ukuran_ui(ukuran.iter().sum())) };
+        let teks = if self.layar == Layar::Besar && folder > 0 {
+            t!("Files: {0} · Entire folders: {1} · {2} selected", ids.len() - folder, folder, ukuran_ui(ukuran.iter().sum()))
+        } else { teks };
         // hanya yang terlihat di halaman ini, bukan pilihan di halaman lain
         let bilah = components::bilah(p, teks);
         if kerja == Some(Kerja::Bersihkan) {

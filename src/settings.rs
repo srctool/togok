@@ -1,4 +1,4 @@
-//! Pengaturan yang diubah dari halaman Settings, disimpan di `~/.togok/settings.json`.
+//! Pengaturan yang diubah dari halaman Settings, disimpan di `settings.json` dalam profil aktif.
 //! Terpisah dari `config.toml`, yang ditulis tangan dan tidak pernah diubah oleh togok.
 use crate::language::Teks;
 use crate::t;
@@ -33,7 +33,7 @@ pub struct Setelan {
 
 impl Setelan {
     pub fn muat(home: &Path) -> Result<Self, String> {
-        let file = home.join(".togok/settings.json");
+        let file = home.join(crate::channel::DATA_DIR).join("settings.json");
         let salah = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
         let isi = match fs::read(&file) {
             Ok(b) => serde_json::from_slice(&b).map_err(|e| salah(&e))?,

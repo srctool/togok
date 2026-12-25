@@ -78,7 +78,8 @@ struct Jendela {
     /// Yang tampil di Big files, dihitung sekali setiap datanya berubah.
     di_besar: HashSet<Id>,
     /// Ukuran terpilih per grup.
-    terpilih: [f32; N],
+    terpilih: [u64; N],
+    jumlah_pilihan: usize,
     disorot: Option<usize>,
     /// Dari mana isi halaman ini masuk.
     arah: (f32, f32),
@@ -88,6 +89,9 @@ struct Jendela {
     posisi: HashMap<usize, Point<Pixels>>,
     gulir_dialog: Gulir,
     fokus: FocusHandle,
+    fokus_batal: FocusHandle,
+    fokus_lanjut: FocusHandle,
+    fokus_sebelum_dialog: Option<FocusHandle>,
 }
 
 impl Jendela {
@@ -125,7 +129,7 @@ impl Jendela {
             }
         })
         .detach();
-        if pusat.cfg.mac_asli {
+        if crate::channel::PRODUCTION && pusat.cfg.mac_asli {
             pusat.cfg.sumber.bereskan(); // sisa unduhan yang tidak jadi dipasang
             let p = pusat.clone();
             cx.spawn(async move |_, cx| {
@@ -166,7 +170,8 @@ impl Jendela {
             ikon: HashMap::new(),
             versi: 0,
             di_besar: HashSet::new(),
-            terpilih: [0.; N],
+            terpilih: [0; N],
+            jumlah_pilihan: 0,
             disorot: None,
             arah: (0., 0.),
             keyboard: false,
@@ -174,6 +179,9 @@ impl Jendela {
             posisi: HashMap::new(),
             gulir_dialog: Gulir::default(),
             fokus,
+            fokus_batal: cx.focus_handle(),
+            fokus_lanjut: cx.focus_handle(),
+            fokus_sebelum_dialog: None,
         }
     }
 
@@ -216,16 +224,14 @@ impl Jendela {
 
     /// Hitung ulang ukuran terpilih per grup.
     fn hitung(&mut self, k: &Keadaan) {
-        let pilih: Vec<&Item> = self.dipilih.iter().filter_map(|i| k.items.get(i)).collect();
-        let proyek: Vec<&Item> = pilih.iter().copied().filter(|i| i.kategori == Kategori::Project).collect();
-        let mut baru = [0.; N];
-        for i in &pilih {
-            // isi proyek yang ikut terpilih utuh jangan dihitung dua kali
-            if i.kategori != Kategori::Project && proyek.iter().any(|p| di_dalam(&i.path, &p.path)) {
-                continue;
-            }
+        let pilihan = self.dipilih.iter().filter_map(|id| k.items.get(id))
+            .filter(|i| grup(i).is_some() && i.bisa());
+        let mut baru = [0; N];
+        self.jumlah_pilihan = 0;
+        for i in sasaran_utama(pilihan) {
             if let Some(g) = grup(i) {
-                baru[g] += i.ukuran as f32;
+                baru[g] += i.ukuran;
+                self.jumlah_pilihan += 1;
             }
         }
         self.terpilih = baru;
@@ -326,16 +332,49 @@ impl Jendela {
     }
 }
 
+/// Sama seperti buang_anak pada eksekusi, tanpa menyalin seluruh item
+/// atau membandingkan semua pasangan pada setiap pembaruan pemindaian.
+fn sasaran_utama<'a>(pilih: impl Iterator<Item = &'a Item>) -> Vec<&'a Item> {
+    let daftar: Vec<_> = pilih.map(|i| (i, PathBuf::from(i.path.to_string_lossy().to_lowercase()))).collect();
+    let jalur: HashSet<_> = daftar.iter().map(|(_, path)| path.as_path()).collect();
+    daftar.iter().filter(|(_, path)| !path.ancestors().skip(1).any(|p| jalur.contains(p)))
+        .map(|(i, _)| *i).collect()
+}
+
+#[cfg(test)]
+mod uji_pilihan {
+    use super::{Item, Kategori, Level, sasaran_utama};
+    #[test]
+    fn jumlah_dan_ukuran_sesuai_eksekusi() {
+        let mut items = Vec::new();
+        for (nama, ukuran) in [("/demo/Project", 100), ("/demo/project/build", 20), ("/demo/project-b", 7)] {
+            let mut i = Item::baru(Kategori::Project, nama.into(), Level::Tinjau, "");
+            i.ukuran = ukuran;
+            items.push(i);
+        }
+        let pilih = sasaran_utama(items.iter());
+        assert_eq!(pilih.len(), 2);
+        assert_eq!(pilih.iter().map(|i| i.ukuran).sum::<u64>(), 107);
+        assert_eq!(pilih.len(), crate::scan::buang_anak(items.clone()).len());
+    }
+}
+
 impl Render for Jendela {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.dialog.is_some() && self.fokus_sebelum_dialog.is_none() {
+            self.fokus_sebelum_dialog = Some(window.focused(cx).unwrap_or_else(|| self.fokus.clone()));
+            self.fokus_dialog(window);
+        } else if self.dialog.is_none() {
+            if let Some(sebelum) = self.fokus_sebelum_dialog.take() {
+                sebelum.focus(window);
+            }
+        }
         let p = Palet { keyboard: self.keyboard, ..palet(window) };
         let gulir = |d: Div| self.gulir.bungkus(&p, div().id(("isi", self.layar.nomor())).px(px(12.)).pb_4().child(d)).size_full();
         let isi = match self.layar {
             Layar::Utama => self.utama(&p, cx).size_full(),
             Layar::Developer => gulir(self.developer(&p, cx)),
-            Layar::Jenis(_) => gulir(self.rincian(&p, rgb(GRUP[DEVELOPER].warna), cx)),
-            Layar::Rincian(g) => gulir(self.rincian(&p, rgb(GRUP[g].warna), cx)),
-            Layar::Info => gulir(self.rincian(&p, p.redup, cx)),
+            Layar::Jenis(_) | Layar::Rincian(_) | Layar::Info => gulir(self.rincian(&p, cx)),
             Layar::Karantina => gulir(self.karantina(&p, cx)),
             Layar::Besar => gulir(self.besar(&p, cx)),
             Layar::Sampah => gulir(self.sampah(&p, cx)),
@@ -355,12 +394,12 @@ impl Render for Jendela {
             }))
             .on_action(cx.listener(|s, _: &Berikutnya, w, cx| {
                 s.keyboard = true;
-                w.focus_next();
+                if s.dialog.is_some() { s.fokus_dialog(w); } else { w.focus_next(); }
                 cx.notify();
             }))
             .on_action(cx.listener(|s, _: &Sebelumnya, w, cx| {
                 s.keyboard = true;
-                w.focus_prev();
+                if s.dialog.is_some() { s.fokus_dialog(w); } else { w.focus_prev(); }
                 cx.notify();
             }))
             .capture_any_mouse_down(cx.listener(|s, _, _, cx| {
@@ -396,7 +435,7 @@ fn opsi(cx: &App, lebar: f32, tinggi: f32) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(lebar), px(tinggi)), cx))),
         window_min_size: Some(size(px(800.), px(480.))),
-        titlebar: Some(TitlebarOptions { title: Some("Togok".into()), appears_transparent: true, traffic_light_position: None }),
+        titlebar: Some(TitlebarOptions { title: Some(crate::channel::NAME.into()), appears_transparent: true, traffic_light_position: None }),
         ..Default::default()
     }
 }
@@ -415,7 +454,7 @@ fn umum(cx: &mut App) {
         KeyBinding::new("tab", Berikutnya, None),
         KeyBinding::new("shift-tab", Sebelumnya, None),
     ]);
-    cx.set_menus(vec![Menu { name: "Togok".into(), items: vec![MenuItem::action(t!("Quit"), Keluar)] }]);
+    cx.set_menus(vec![Menu { name: crate::channel::NAME.into(), items: vec![MenuItem::action(t!("Quit"), Keluar)] }]);
     cx.on_window_closed(|cx| {
         if cx.windows().is_empty() {
             cx.quit();

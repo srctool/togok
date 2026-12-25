@@ -6,7 +6,7 @@ impl Jendela {
         let k = self.pusat.lihat();
         let (kerja, sudah) = (k.kerja.as_ref().map(|k| k.0), k.sudah_pindai);
         let sibuk = kerja.is_some();
-        let n = self.dipilih.iter().filter(|id| k.items.get(id).is_some_and(|i| grup(i).is_some())).count();
+        let n = self.jumlah_pilihan;
         let hasil = k.hasil.as_ref().filter(|(j, _)| self.selesai && *j == Kerja::Bersihkan).map(|(_, h)| h.clone());
         let baris = self.baris_grup(p, &k, cx);
         let info: u64 = k.items.values().filter(|i| i.kategori == Kategori::Note).map(|i| i.ukuran).sum();
@@ -18,21 +18,22 @@ impl Jendela {
                 .hover(move |s| s.text_color(terang)).fokus(p, move |s| s.text_color(terang)).child(format!("{teks}  ›"))
         };
 
-        let total: f32 = self.terpilih.iter().sum();
-        let bisa = total > 0. && !sibuk;
-        let bawah = div().flex().flex_col().items_center().gap_2().min_h(px(84.));
+        let bisa = n > 0 && !sibuk;
+        let bawah = div().flex_none().flex().flex_col().items_center().gap_2().min_h(px(34.));
         let bawah = match hasil {
             Some(h) if !sibuk => {
                 let judul = judul_hasil(Kerja::Bersihkan, &h).unwrap_or_default();
-                bawah.child(div().max_w(px(210.)).text_center().text_sm().text_color(p.redup).child(if h.jumlah > 0 { t!("Disk space is freed once you delete the stash.").to_string() } else { judul }))
+                bawah.child(div().max_w(px(210.)).text_center().text_sm().text_color(p.redup).child(if h.jumlah > 0 && h.gagal.is_none() && h.lewat.is_empty() { t!("Ready to restore or delete.").to_string() } else { judul }))
                     .child(
                         div().flex().gap_2()
                             .when(h.jumlah > 0, |d| {
-                                d.child(components::tombol(p, "tinjau", t!("Review changes"), true).on_click(cx.listener(|s, _, _, cx| {
+                                d.child(components::tombol(p, "tinjau", t!("History"), true).on_click(cx.listener(|s, _, _, cx| {
                                     let n = s.pusat.lihat().riwayat.len();
                                     s.buka(if n > 0 { Layar::Tindakan(n - 1) } else { Layar::Riwayat }, cx);
                                 })))
                             })
+                            .when(h.jumlah > 0, |d| d.child(components::tombol(p, "lihat-stash", t!("Open Stash"), true)
+                                .on_click(cx.listener(|s, _, _, cx| s.buka(Layar::Karantina, cx)))))
                             .child(components::tombol(p, "selesai", t!("Done"), true).on_click(cx.listener(|s, _, _, cx| {
                                 s.selesai = false;
                                 cx.notify();
@@ -44,29 +45,22 @@ impl Jendela {
                 .child(if kerja == Some(Kerja::Bersihkan) {
                     self.tombol_berjalan(p, "menyimpan", sebutan(Kerja::Bersihkan)).into_any_element()
                 } else {
-                    components::berangka(components::tombol_isi(p, "bersihkan", t!("Stash"), p.biru, bisa).px(px(20.)), n, rgba(components::DI_ATAS_WARNA)).when(bisa, |d| {
+                    components::berangka(components::tombol_isi(p, "bersihkan", t!("Move to Stash"), p.biru, bisa).px(px(20.)), n, rgba(components::DI_ATAS_WARNA)).when(bisa, |d| {
                     d.on_click(cx.listener(|s, _, _, cx| {
                         // pilihan di Big files tidak terlihat di sini, jadi tidak ikut
                         let ids = {
                             let k = s.pusat.lihat();
-                            s.dipilih.iter().copied().filter(|id| k.items.get(id).is_some_and(|i| grup(i).is_some())).collect()
+                            s.dipilih.iter().copied().filter(|id| k.items.get(id).is_some_and(|i| grup(i).is_some() && i.bisa())).collect()
                         };
                         (s.selesai, s.disorot) = (true, None);
                         s.mulai(|x| x.bersihkan(ids), cx);
                     }))
                     }).into_any_element()
-                })
-                .child(div().max_w(px(190.)).text_center().text_size(px(11.)).text_color(p.redup).child(t!("You can restore it from Stash").to_string()))
-                .when(!sibuk, |d| {
-                    d.child(components::tombol(p, "pindai", t!("Scan again"), true).on_click(cx.listener(|s, _, _, cx| {
-                        s.selesai = false;
-                        s.mulai(|x| x.pindai(), cx);
-                    })))
                 }),
         };
 
         div().flex_1().min_h_0().flex().items_center().gap_8().px_6().pb_5()
-            .child(div().flex_none().w(px(225.)).flex().flex_col().items_center().gap_4().child(self.cincin(p)).child(bawah))
+            .child(div().id("hasil-utama").flex_none().w(px(225.)).max_h_full().overflow_y_scroll().flex().flex_col().items_center().gap_4().child(self.cincin(p)).child(bawah))
             .child(
                 self.gulir.bungkus(p, div().id("daftar").flex().flex_col().gap_1()
                     .children(baris)
@@ -74,7 +68,7 @@ impl Jendela {
                         d.child(tautan("info", t!("{0} more is managed by its own apps", ukuran_ui(info))).mt_2().on_click(cx.listener(|s, _, _, cx| s.buka(Layar::Info, cx))))
                     })
                     .when(abai > 0, |d| {
-                        let teks = if abai == 1 { t!("1 ignored") } else { t!("{0} ignored", abai) };
+                        let teks = if abai == 1 { t!("1 excluded") } else { t!("{0} excluded", abai) };
                         d.child(tautan("abai", teks).on_click(cx.listener(|s, _, _, cx| s.buka(Layar::Setelan, cx))))
                     })).flex_1().min_w_0().max_h_full(),
             )
@@ -84,9 +78,11 @@ impl Jendela {
         let k = self.pusat.lihat();
         let sibuk = k.kerja.as_ref().map(|(j, s)| (*j, s.clone()));
         let hasil = k.hasil.as_ref().filter(|(j, _)| self.selesai && *j == Kerja::Bersihkan).map(|(_, h)| (h.jumlah, h.ukuran));
+        let parsial = k.hasil.as_ref().is_some_and(|(_, h)| !h.lewat.is_empty() || h.gagal.is_some());
+        let selesai = if parsial { p.kuning } else { p.hijau };
         drop(k);
         let (terpilih, disorot) = (self.terpilih, self.disorot);
-        let total: f32 = terpilih.iter().sum();
+        let total: u64 = terpilih.iter().sum();
         // hanya digambar dari nol saat pertama kali; sekembalinya dari halaman lain langsung penuh
         let pertama = !self.posisi.contains_key(&Layar::Utama.nomor());
         let (jalur, biru) = (p.jalur, p.biru);
@@ -95,10 +91,10 @@ impl Jendela {
         let gambar = if sibuk.is_some() {
             self.berulang("putar", Duration::from_millis(1400), gambar, move |d, t| d.child(components::anel(vec![(t, t + 0.22, biru, 8.)], jalur, 8.)))
         } else if hasil.is_some_and(|h| h.0 > 0) {
-            motion::bergerak("selesai", Some([0.]), [1.], motion::TENANG, move |[t]| gambar.child(components::anel(vec![(0., t, rgb(0x3fae6a), 8.)], jalur, 8.))).into_any_element()
+            motion::bergerak("selesai", Some([0.]), [1.], motion::TENANG, move |[t]| gambar.child(components::anel(vec![(0., t, selesai, 8.)], jalur, 8.))).into_any_element()
         } else {
             // cincinnya digambar sampai penuh, dan surut jika semua pilihan dilepas
-            let ukuran: [f32; N + 1] = std::array::from_fn(|i| if i < N { terpilih[i] } else if total > 0. { 1. } else { 0. });
+            let ukuran: [f32; N + 1] = std::array::from_fn(|i| if i < N { terpilih[i] as f32 } else if total > 0 { 1. } else { 0. });
             let sorot: [f32; N] = std::array::from_fn(|i| if disorot == Some(i) { 1. } else { 0. });
             motion::bergerak("cincin", pertama.then_some([0.; N + 1]), ukuran, motion::TENANG, move |ukuran| {
                 motion::bergerak("sorot", None, sorot, motion::CEPAT, move |sorot| gambar.child(components::anel(busur_grup(&ukuran, &sorot), jalur, 8.)))
@@ -107,19 +103,14 @@ impl Jendela {
         };
 
         let besar = |s: String| div().text_size(px(25.)).line_height(px(30.)).font_weight(FontWeight::BOLD).child(s);
-        // angkanya menghitung naik atau turun, juga saat berpindah ke ukuran satu grup
-        let (tujuan, lama) = match disorot.filter(|_| sibuk.is_none()) {
-            Some(g) => (terpilih[g], motion::CEPAT),
-            None => (total, motion::TENANG),
-        };
-        let angka = motion::bergerak("angka", pertama.then_some([0.]), [tujuan], lama, move |[u]| besar(ukuran_ui(u as u64)));
+        // Hover hanya menyorot busur. Angka selalu sesuai sasaran tombol.
+        let angka = besar(ukuran_ui(total));
         let ket = |s: String| div().max_w(px(130.)).text_center().text_size(px(11.)).text_color(p.redup).child(s);
         let tengah = div().absolute().inset_0().flex().flex_col().items_center().justify_center().gap_1();
-        let tengah = match (&sibuk, hasil, disorot) {
+        let tengah = match (&sibuk, hasil) {
             (Some((Kerja::Pindai, s)), ..) => tengah.child(angka).child(ket(s.to_string())),
             (Some((_, s)), ..) => tengah.child(ket(s.to_string())),
-            (None, Some((n, u)), _) if n > 0 => tengah.child(besar(ukuran_ui(u))).child(ket(t!("in the stash").to_string())),
-            (None, _, Some(g)) => tengah.child(angka).child(ket(GRUP[g].judul().to_string())),
+            (None, Some((n, u))) if n > 0 => tengah.child(besar(ukuran_ui(u))).child(ket(t!("{0} moved to Stash", item(n)).to_string())),
             _ => tengah.child(angka).child(ket(t!("selected").to_string())),
         };
         div().relative().flex_none().size(px(180.)).child(gambar).child(tengah).into_any_element()
@@ -134,15 +125,14 @@ impl Jendela {
             let dipakai = di_grup().filter(|(_, i)| i.dipakai.is_some()).count();
             let total: u64 = isi.iter().map(|(_, i)| i.ukuran).sum();
             let n = isi.iter().filter(|(id, _)| self.dipilih.contains(id)).count();
-            let ada = !isi.is_empty() || dipakai > 0 || di_grup().any(|(_, i)| i.terkunci);
-            let ket = match (!isi.is_empty(), n, k.sudah_pindai) {
-                (false, ..) if dipakai > 0 => t!("{0} in use, quit the apps first", dipakai).to_string(),
-                (false, _, true) => t!("Nothing to clean").to_string(),
-                (false, _, false) => Teks::kunci(grup.ket, vec![]).to_string(),
-                (true, 0, _) => t!("{0}, review before selecting", item(isi.len())).to_string(),
-                (true, n, _) if dipakai > 0 => t!("{0} of {1} selected, {2} in use", n, item(isi.len()), dipakai).to_string(),
-                (true, n, _) => t!("{0} of {1} selected", n, item(isi.len())).to_string(),
-            };
+            let terkunci = di_grup().filter(|(_, i)| i.terkunci).count();
+            let aman = isi.iter().filter(|(_, i)| i.level == Level::Aman).count();
+            let ada = !isi.is_empty() || dipakai > 0 || terkunci > 0;
+            let mut ket = status_grup(grup, isi.len(), n, aman, dipakai, terkunci, k.sudah_pindai);
+            let dicentang: u64 = isi.iter().filter(|(id, _)| self.dipilih.contains(id)).map(|(_, i)| i.ukuran).sum();
+            if dicentang > self.terpilih[g] {
+                ket.push_str(&t!(" · {0} included elsewhere", ukuran_ui(dicentang - self.terpilih[g])).to_string());
+            }
             let (warna, sorot) = (rgb(grup.warna), p.sorot);
             let tujuan = if g == DEVELOPER { Layar::Developer } else { Layar::Rincian(g) };
             let tanda = if n == 0 { "" } else if n == isi.len() { "✓" } else { "–" };
@@ -151,13 +141,17 @@ impl Jendela {
                 .when(ada, |d| {
                     d.cursor_pointer().tab_index(0).hover(move |s| s.bg(sorot)).fokus(p, move |s| s.bg(sorot))
                         .on_hover(cx.listener(move |s, masuk: &bool, _, cx| {
-                            s.disorot = if *masuk && s.terpilih[g] > 0. { Some(g) } else { s.disorot.filter(|x| *x != g) };
+                            s.disorot = if *masuk && s.terpilih[g] > 0 { Some(g) } else { s.disorot.filter(|x| *x != g) };
                             cx.notify();
                         }))
                         .on_click(cx.listener(move |s, _, _, cx| s.buka(tujuan, cx)))
                 })
                 .child(
-                    div().id(("centang", g)).p_1().child(components::kotak(p, warna, tanda)).when(ada, |d| {
+                    div().id(("centang", g)).p_1()
+                    .when(n > 0 || aman > 0, |d| d.child(components::kotak(p, tanda)))
+                    .when(n == 0 && aman == 0, |d| d.child(div().size(px(15.)).flex().items_center().justify_center()
+                        .child(div().size(px(7.)).rounded_full().bg(if ada { p.redup } else { p.jalur }))))
+                    .when(n > 0 || aman > 0, |d| d.tab_index(0).fokus(p, move |s| s.bg(sorot))).when(n > 0 || aman > 0, |d| {
                         d.on_click(cx.listener(move |s, _, _, cx| {
                             cx.stop_propagation();
                             s.centang(|i| self::grup(i) == Some(g), tujuan, cx);
@@ -167,10 +161,14 @@ impl Jendela {
                 .child(
                     div().flex_1().min_w_0()
                         .child(div().font_weight(FontWeight::MEDIUM).child(grup.judul().to_string()))
-                        .child(div().text_size(px(11.)).text_color(p.redup).child(ket)),
+                        .child(div().text_size(px(12.)).text_color(if terkunci > 0 { p.kuning } else { p.redup }).child(ket)),
                 )
                 .when(!ada && memindai, |d| d.child(self.ukuran_menyusul(p, ("grup-menyusul", g))))
-                .when(ada, |d| d.when(total > 0, |d| d.child(components::ukuran(total))).child(components::panah(p, false)));
+                .when(ada, |d| d.when(total > 0, |d| d.child(div().flex_none().flex().flex_col().items_end()
+                    .child(div().flex().items_center().gap_1()
+                        .when(self.terpilih[g] > 0, |d| d.child(div().size(px(7.)).rounded_full().bg(warna)))
+                        .child(components::ukuran(self.terpilih[g])))
+                    .child(div().text_size(px(11.)).text_color(p.redup).child(t!("of {0}", ukuran_ui(total)).to_string())))).child(components::panah(p, false)));
             hasil.push(baris.into_any_element());
         }
         hasil
@@ -188,4 +186,32 @@ fn busur_grup(ukuran: &[f32; N + 1], sorot: &[f32; N]) -> Vec<(f32, f32, Rgba, f
         awal += ukuran[i] / total * ukuran[N];
         (mulai, awal, Rgba { a: 1. - 0.67 * (ada - sorot[i]).max(0.), ..rgb(GRUP[i].warna) }, 8. + 3. * sorot[i])
     }).collect()
+}
+
+fn status_grup(grup: &Grup, jumlah: usize, n: usize, aman: usize, dipakai: usize, terkunci: usize, selesai: bool) -> String {
+    let mut bagian = Vec::new();
+    if n > 0 {
+        bagian.push(t!("{0} of {1} selected", n, item(jumlah)));
+    } else if aman > 0 {
+        bagian.push(t!("0 selected · {0} safe to select", aman));
+    } else if jumlah > 0 {
+        bagian.push(t!("Review {0}", item(jumlah)));
+    }
+    if dipakai > 0 { bagian.push(t!("{0} in use", dipakai)); }
+    if terkunci > 0 { bagian.push(t!("{0} blocked by macOS", terkunci)); }
+    if bagian.is_empty() {
+        return if selesai { t!("Nothing to clean") } else { Teks::kunci(grup.ket, vec![]) }.to_string();
+    }
+    Teks::gabung(bagian, " · ").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{status_grup, GRUP};
+    #[test]
+    fn status_tidak_menyembunyikan_hambatan() {
+        assert_eq!(status_grup(&GRUP[0], 0, 0, 0, 0, 2, true), "2 blocked by macOS");
+        let s = status_grup(&GRUP[0], 2, 0, 1, 3, 1, true);
+        assert!(s.contains("safe to select") && s.contains("in use") && s.contains("blocked"));
+    }
 }

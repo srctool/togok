@@ -57,16 +57,16 @@ pub(super) fn berangka(tombol: Stateful<Div>, n: usize, latar: Rgba) -> Stateful
     tombol.flex().items_center().gap(px(6.)).when(n > 0, |d| d.child(angka.child(n.to_string())))
 }
 
-/// Bulatan centang. Isinya membesar dari tengah saat dipilih; induknya harus punya id sendiri.
-pub(super) fn kotak(p: &Palet, warna: Rgba, isi: &'static str) -> impl IntoElement {
-    let redup = p.redup;
+/// Kotak centang. Isinya membesar dari tengah saat dipilih; induknya harus punya id sendiri.
+pub(super) fn kotak(p: &Palet, isi: &'static str) -> impl IntoElement {
+    let (redup, warna) = (p.redup, p.biru);
     bergerak("kotak", None, [if isi.is_empty() { 0. } else { 1. }], CEPAT, move |[t]| {
         let besar = 15. * (0.4 + 0.6 * t);
         let tepi = (13. - besar) / 2.; // dihitung dari dalam garis tepi
-        div().relative().flex_none().size(px(15.)).rounded_full().border_1().border_color(if t > 0.5 { warna } else { redup }).when(t > 0., |d| {
+        div().relative().flex_none().size(px(15.)).rounded(px(4.)).border_1().border_color(if t > 0.5 { warna } else { redup }).when(t > 0., |d| {
             d.child(
-                div().absolute().left(px(tepi)).top(px(tepi)).size(px(besar)).rounded_full().bg(warna).opacity(t).flex().items_center().justify_center()
-                    .text_size(px(9.)).text_color(white()).font_weight(FontWeight::BOLD).child(isi),
+                div().absolute().left(px(tepi)).top(px(tepi)).size(px(besar)).rounded(px(4.)).bg(warna).opacity(t).flex().items_center().justify_center()
+                    .text_size(px(11.)).text_color(white()).font_weight(FontWeight::BOLD).child(isi),
             )
         })
     })
@@ -104,7 +104,7 @@ pub(super) fn kosong(p: &Palet, teks: Teks) -> Div {
 }
 
 pub(super) fn batang(p: &Palet, isi: f32, warna: Rgba) -> Div {
-    let isi = bergerak("batang", Some([0.]), [isi.clamp(0.02, 1.)], TENANG, move |[t]| div().h_full().rounded_full().bg(warna).w(relative(t)));
+    let isi = bergerak("batang", Some([0.]), [isi.clamp(0., 1.)], TENANG, move |[t]| div().h_full().rounded_full().bg(warna).w(relative(t)));
     div().w_full().h(px(3.)).rounded_full().bg(p.jalur).child(isi)
 }
 
@@ -150,14 +150,14 @@ pub(super) fn anel(busur: Vec<(f32, f32, Rgba, f32)>, jalur: Rgba, tebal_jalur: 
     .size_full()
 }
 
-/// "~1.2 GB" kuning untuk yang dikarantina, "+" hijau untuk yang dipulihkan, "-" merah untuk yang dihapus.
+/// Ukuran item, bukan perubahan ruang kosong.
 pub(super) fn selisih(p: &Palet, aksi: Aksi, ukuran: u64) -> (String, Rgba) {
     let warna = match aksi {
         Aksi::Stash | Aksi::Uninstall => p.kuning,
         Aksi::Restore => p.hijau,
         Aksi::Delete | Aksi::Empty => p.galat,
     };
-    (format!("{}{}", aksi.tanda(), ukuran_ui(ukuran)), warna)
+    (ukuran_ui(ukuran), warna)
 }
 
 /// Isi footer milik satu halaman: keterangan sebaris di kiri, tombol ditambahkan di kanannya.

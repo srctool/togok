@@ -132,7 +132,7 @@ pub fn bundel_sah(p: &Path, cfg: &Config) -> bool {
     p.extension().is_some_and(|x| x == "app")
         && !p.starts_with("/System")
         && (di(p.parent()) || di(p.parent().and_then(Path::parent)))
-        && info_bundel(p).is_some_and(|i| !milik_apple(&i.0))
+        && info_bundel(p).is_some_and(|i| !id_dilindungi(&i.0))
 }
 
 /// Satu file pengaturan bernama bundle ID. Satu-satunya isi Library/Preferences yang boleh dipindah.
@@ -141,7 +141,7 @@ pub fn pengaturan_sah(p: &Path, cfg: &Config) -> bool {
     [PENGATURAN, PER_MESIN].iter().any(|d| p.parent() == Some(&cfg.home.join(d)))
         && n.ends_with(".plist")
         && n.split('.').count() >= 4
-        && !milik_apple(&n)
+        && !id_dilindungi(&n)
         && fs::symlink_metadata(p).is_ok_and(|m| m.is_file())
 }
 
@@ -163,9 +163,10 @@ pub fn data_sah(p: &Path, cfg: &Config) -> bool {
         || cfg.aturan.aplikasi.iter().flat_map(|a| &a.data).any(|d| cfg.cari(d).iter().any(|x| x == p))
 }
 
-pub(crate) fn milik_apple(id: &str) -> bool {
+pub(crate) fn id_dilindungi(id: &str) -> bool {
     let id = id.to_lowercase();
     id.starts_with("com.apple.") || id.starts_with("group.com.apple.")
+        || id == crate::channel::PROD_ID || id.strip_prefix(crate::channel::PROD_ID).is_some_and(|s| s.starts_with('.'))
 }
 
 /// True jika `n` adalah ID itu sendiri atau turunannya, misalnya "com.a.b.savedState".
@@ -236,7 +237,7 @@ pub fn pemilik_data(cfg: &Config) -> Vec<Pemilik> {
 
 /// Folder cache ini milik satu aplikasi yang masih terpasang, dan bukan milik macOS.
 pub fn cache_sah(p: &Path, cfg: &Config) -> bool {
-    !p.components().any(|c| milik_apple(&c.as_os_str().to_string_lossy())) && pemilik_data(cfg).iter().any(|m| m.data == p)
+    !p.components().any(|c| id_dilindungi(&c.as_os_str().to_string_lossy())) && pemilik_data(cfg).iter().any(|m| m.data == p)
 }
 
 /// Periksa ulang apa saja milik satu aplikasi yang masih ada, juga setelah bundelnya hilang.
@@ -257,7 +258,7 @@ fn bundel(cfg: &Config) -> Vec<Aplikasi> {
         let Some((id, mut nama_lain)) = info_bundel(&p) else { continue };
         // folder tersembunyi di /Applications adalah sisa updater, bukan aplikasi
         let tersembunyi = p.parent().is_some_and(|i| nama(i).starts_with('.'));
-        if meta.is_symlink() || tersembunyi || milik_apple(&id) || di_dalam(&program, &nyata(&p)) {
+        if meta.is_symlink() || tersembunyi || id_dilindungi(&id) || di_dalam(&program, &nyata(&p)) {
             continue;
         }
         let judul = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();

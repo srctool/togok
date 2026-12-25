@@ -19,7 +19,6 @@ impl Jendela {
             let (teks, warna) = components::selisih(p, t.aksi, t.ukuran());
             d = d.child(
                 components::baris_tipis(p, ("tindakan", n)).on_click(cx.listener(move |s, _, _, cx| s.buka(Layar::Tindakan(n), cx)))
-                    .child(div().flex_none().font_family("Menlo").text_size(px(11.)).text_color(p.biru).child(t.id.clone()))
                     .child(div().flex_1().min_w_0().truncate().child(t.judul()))
                     .child(div().flex_none().text_size(px(11.)).text_color(p.redup).child(jam[jam.len().saturating_sub(5)..].to_string()))
                     .child(div().flex_none().w(px(66.)).text_right().text_color(warna).child(teks))

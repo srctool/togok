@@ -54,7 +54,7 @@ impl Rumah {
         let home = fs::canonicalize(t.path()).unwrap().join("home");
         let dev = home.join("Development");
         fs::create_dir_all(&dev).unwrap();
-        tulis(home.join(".togok/config.toml"), CONFIG);
+        tulis(home.join(togok::channel::DATA_DIR).join("config.toml"), CONFIG);
         Self { _t: t, home, dev }
     }
 

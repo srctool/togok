@@ -39,7 +39,7 @@ Togok runs on macOS 12 or later, on Apple silicon and Intel.
 
 ### Updates
 
-Your version is at the bottom right of the window. Togok looks for a new one on GitHub Releases when it opens and once a
+Your version is in **Settings**. Togok looks for a new one on GitHub Releases when it opens and once a
 day. When there is one, it is announced in the same place and in the sidebar, and both lead to Settings:
 
 1. **Download** fetches the new version and checks its checksum, its signature, and that it starts on your Mac.
@@ -57,8 +57,28 @@ git clone https://github.com/srctool/togok.git
 cd togok
 ./build-app.sh
 ./togok.sh --init
-open Togok.app
+open "Togok Dev.app"
 ```
+
+### Local and release builds
+
+| | Local development | GitHub release |
+|---|---|---|
+| App | `Togok Dev.app` (purple) | `Togok.app` (blue) |
+| macOS identifier | `local.togok.dev` | `local.togok` |
+| Data | `~/.togok-dev/` | `~/.togok/` |
+| Manually moved system files | `/Users/Shared/togok-dev-root` | `/Users/Shared/togok-root` |
+| GitHub updates | Off | Available in Settings |
+
+`./build-app.sh`, `Togok.command`, `./togok.sh` and ordinary Cargo builds (including `--release`) use the development profile.
+Run `./togok.sh --version` to check the profile. Each profile has its own config, rules, exclusions, settings, history and Stash.
+Existing data from older builds stays with the release profile. Configure active projects separately for development.
+
+**Both builds operate on the same Mac.** Files, apps and Finder Trash are shared. Restore items with the build that stashed them.
+For tests, use a disposable home with sample files. macOS may request permission for each app separately.
+
+`./scripts/package-macos.sh` enables the `production` feature, builds in a temporary staging folder, and writes a ZIP to `dist/`.
+It never installs or replaces either app. Only enable that feature when deliberately testing the release profile.
 
 ## What it finds
 
@@ -100,7 +120,7 @@ go to the Trash in Finder first; **Stash data** then takes the rest.
 - It compares the installed apps with the bundle IDs in `~/Library` and with the macOS install history.
 - A folder with a plain name, such as `LibreOffice`, is listed only when there is proof that an app made it.
 - When in doubt, for example when the same vendor still has an app here, the data is not listed.
-- Nothing is selected for you, and data that changed in the last 14 days is not part of *Select all*.
+- Nothing is selected for you, and data that changed in the last 14 days is not part of *Select recommended*.
 - What an app left in system folders is part of the same row, marked *needs root*.
 
 <img src="docs/images/apps.png" width="800" alt="Apps page, Removed tab: eight removed apps with the data they left behind, three of them selected">
@@ -122,12 +142,13 @@ Every file of 1024 MB or more in your home folder. You can change the size in Se
 - **App leftovers**: unknown folders of 5 MB or more, for you to judge.
 - **Old projects**: whole project folders you no longer work on. Projects with uncommitted, unpushed, or git-ignored local
   files are marked in red, because after a permanent delete there is no other copy.
-- **Trash**: what you moved to the Trash in Finder. **Empty** deletes exactly the items you see. Togok asks Finder for the
+- **Finder Trash**: what you moved to the Trash in Finder. **Empty Trash…** deletes exactly the items you see. Togok asks Finder for the
   list, so macOS asks you to allow that once.
 
 ## Undo and history
 
 Everything you stash stays in **Stash** until you restore or delete it, one item at a time or all together.
+Select the items first, or use **Select all**. With nothing selected, both bulk actions are disabled.
 
 <img src="docs/images/stash.png" width="800" alt="Stash page: twelve stashed items from two days, four of them selected to restore or delete">
 
@@ -148,7 +169,7 @@ restored, `-` is deleted. **Clear** removes the records only; the stash stays as
 
 ## Terminal
 
-The same scan works without the window. `togok.sh` is in the source folder; with a downloaded app, use
+The same scan works without the window. `togok.sh` is in the source folder; it targets Togok Dev. For the GitHub release, use
 `/Applications/Togok.app/Contents/MacOS/togok` instead.
 
 ```bash
@@ -157,6 +178,7 @@ The same scan works without the window. `togok.sh` is in the source folder; with
 
 | Command | What it does |
 |---|---|
+| `--version` | show version, bundle ID and data folder |
 | `--ui` | open the app window |
 | `--preview` | list and summary, changes nothing |
 | `--scan` | find candidates; `--json` for JSON |
@@ -224,7 +246,7 @@ The tests use a temporary home folder and never touch your files.
 | `src/state.rs` | the state shared with the window |
 | `src/ui/` | the window (GPUI), one file per page in `src/ui/pages/` |
 
-The screenshots show sample data.
+The screenshots show sample data from an earlier build.
 
 ### Release a new version
 
@@ -237,6 +259,10 @@ GitHub Actions runs the tests on every push to `main`. A version tag also builds
 git tag v0.1.0
 git push origin main v0.1.0
 ```
+
+The macOS test and build jobs use the Intel pool by default and still produce a universal binary.
+Set the repository Actions variable `TOGOK_MACOS_RUNNER` to `macos-26` to use the Arm pool instead.
+If a tag already has an empty GitHub release, the publish job uploads the verified files without replacing release notes or existing assets.
 
 The release stops if the tag and `Cargo.toml` differ, or if a test fails. A version such as `0.1.0-beta.1` becomes a
 pre-release, which installed copies do not offer as an update. To try the build without publishing, run the **Release** workflow by hand from the Actions tab.

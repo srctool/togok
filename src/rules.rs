@@ -1,4 +1,4 @@
-//! Aturan pindai umum (folder rules) dan config per komputer (~/.togok/config.toml).
+//! Aturan pindai umum (folder rules) dan config per komputer (profil Togok: config.toml).
 //!
 //! Nama kolom di file TOML berbahasa Inggris; nama lama berbahasa Indonesia tetap terbaca (`alias`).
 //!
@@ -477,7 +477,12 @@ impl Config {
 
     pub fn muat_dari(home: &Path) -> Result<Self, String> {
         let home = nyata(home);
-        let file_config = home.join(".togok/config.toml");
+        let prod = nyata(&home.join(".togok"));
+        let dev = nyata(&home.join(".togok-dev"));
+        if di_dalam(&dev, &prod) || di_dalam(&prod, &dev) {
+            return Err("Togok and Togok Dev must have separate data folders".into());
+        }
+        let file_config = home.join(crate::channel::DATA_DIR).join("config.toml");
         let (c, ada_config) = match fs::read_to_string(&file_config) {
             Ok(t) => (baca::<ConfigMentah>(&t, &file_config.to_string_lossy())?, true),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (ConfigMentah::default(), false),
@@ -490,7 +495,7 @@ impl Config {
             a.periksa(&home, n)?;
             aturan.tambah(a);
         }
-        let mut tambahan: Vec<_> = fs::read_dir(home.join(".togok/rules"))
+        let mut tambahan: Vec<_> = fs::read_dir(home.join(crate::channel::DATA_DIR).join("rules"))
             .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "toml")).collect())
             .unwrap_or_default();
         tambahan.sort();
@@ -513,6 +518,9 @@ impl Config {
             s => buka(&home, s).ok_or(t!("dev_root must start with ~/ or /: {0}", s).to_string())?,
         };
         let dev_root = nyata(&dev_root);
+        if di_dalam(&dev_root, &prod) || di_dalam(&dev_root, &dev) {
+            return Err("dev_root cannot be inside Togok data".into());
+        }
         if di_dalam(&home, &dev_root) {
             return Err(t!("dev_root cannot be the home folder or its parent").to_string());
         }
@@ -568,7 +576,7 @@ impl Config {
     }
 
     pub fn karantina(&self) -> PathBuf {
-        self.home.join(".togok/stash")
+        self.home.join(crate::channel::DATA_DIR).join("stash")
     }
 
     pub fn singkat(&self, p: &Path) -> String {
@@ -623,8 +631,8 @@ impl Config {
             return Err(t!("config already exists: {0}", self.singkat(&self.file_config)).to_string());
         }
         let gagal = |e: std::io::Error| e.to_string();
-        fs::create_dir_all(self.home.join(".togok/rules")).map_err(gagal)?;
-        let isi = CONTOH.replace("{{dev_root}}", &self.singkat(&self.dev_root));
+        fs::create_dir_all(self.home.join(crate::channel::DATA_DIR).join("rules")).map_err(gagal)?;
+        let isi = CONTOH.replace("{{data_dir}}", crate::channel::DATA_DIR).replace("{{dev_root}}", &self.singkat(&self.dev_root));
         fs::write(&self.file_config, isi).map_err(gagal)?;
         Ok(self.file_config.clone())
     }

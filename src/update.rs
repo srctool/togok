@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 const REPO: &str = "srctool/togok";
-const BUNDLE_ID: &str = "local.togok";
+use crate::channel::PROD_ID as BUNDLE_ID;
 /// Jauh di atas ukuran wajar, supaya unduhan yang salah tidak memenuhi disk.
 const TERBESAR: u64 = 300 << 20;
 
@@ -90,8 +90,8 @@ impl Sumber {
             api: format!("https://api.github.com/repos/{REPO}/releases/latest"),
             rilis: format!("https://github.com/{REPO}/releases"),
             versi: env!("CARGO_PKG_VERSION").into(),
-            app,
-            kerja: home.join(".togok/update"),
+            app: app.filter(|_| crate::channel::PRODUCTION),
+            kerja: home.join(crate::channel::DATA_DIR).join("update"),
         }
     }
 

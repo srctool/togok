@@ -27,7 +27,7 @@ impl Jendela {
             }));
         }
         if self.layar == Layar::Utama {
-            let ket = t!("No config yet, so your active projects are unknown and build output is not selected for you. Create one with: ./togok.sh --init").to_string();
+            let ket = t!("No config yet, so your active projects are unknown and build output is not selected for you. Run Togok with --init to set up active projects.").to_string();
             return (!self.pusat.cfg.ada_config).then(|| kotak().text_color(p.redup).child(ket));
         }
         let k = self.pusat.lihat();

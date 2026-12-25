@@ -25,6 +25,15 @@ pub(super) struct IsiDialog {
 }
 
 impl Jendela {
+    /// Tab dan Shift-Tab hanya berputar di antara tombol dialog.
+    pub(super) fn fokus_dialog(&self, w: &mut Window) {
+        if matches!(self.dialog, Some(Dialog::PerintahTersalin(_))) || self.fokus_batal.is_focused(w) {
+            self.fokus_lanjut.focus(w);
+        } else {
+            self.fokus_batal.focus(w);
+        }
+    }
+
     pub(super) fn buka_dialog(&mut self, d: Dialog, cx: &mut Context<Self>) {
         self.gulir_dialog.ke_atas();
         self.dialog = Some(d);
@@ -66,11 +75,11 @@ impl Jendela {
             .child(
                 div().flex().items_center().justify_end().gap_3()
                     .when_some(isi.batal, |d, teks| {
-                        d.child(components::tombol(p, "batal", teks, true).on_click(cx.listener(|s, _, _, cx| {
+                        d.child(components::tombol(p, "batal", teks, true).track_focus(&self.fokus_batal).on_click(cx.listener(|s, _, _, cx| {
                             s.tutup_dialog(cx);
                         })))
                     })
-                    .child(components::tombol_isi(p, "lanjut", isi.tombol, if isi.bahaya { p.merah } else { p.biru }, true).on_click(cx.listener(|s, _, _, cx| {
+                    .child(components::tombol_isi(p, "lanjut", isi.tombol, if isi.bahaya { p.merah } else { p.biru }, true).track_focus(&self.fokus_lanjut).on_click(cx.listener(|s, _, _, cx| {
                         if let Some(d) = s.tutup_dialog(cx) {
                             s.setujui(d, cx);
                         }

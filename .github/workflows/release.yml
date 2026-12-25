@@ -37,7 +37,8 @@ jobs:
         include:
           # To add Windows or Linux: a runner, its Rust targets, and a script that puts the files in dist/.
           - platform: macOS
-            runner: macos-26
+            # Switch both jobs together if one hosted runner pool is saturated.
+            runner: ${{ vars.TOGOK_MACOS_RUNNER == 'macos-26' && 'macos-26' || 'macos-26-intel' }}
             targets: aarch64-apple-darwin x86_64-apple-darwin
             package: ./scripts/package-macos.sh
     runs-on: ${{ matrix.runner }}
@@ -95,4 +96,9 @@ jobs:
           } > notes.md
           options=()
           case "$version" in *-*) options+=(--prerelease) ;; esac
+          # A tag created from GitHub Releases may already have an empty release.
+          if gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets | length' | grep -qx 0; then
+            gh release upload "$GITHUB_REF_NAME" dist/*
+            exit 0
+          fi
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Togok $version" --notes-file notes.md "${options[@]}"
