@@ -1,6 +1,6 @@
 //! Pertanyaan ke git. Semuanya hanya membaca.
-use crate::aturan::Config;
-use crate::bahasa::Teks;
+use crate::language::Teks;
+use crate::rules::Config;
 use crate::t;
 use crate::util::*;
 use regex::Regex;

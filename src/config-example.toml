@@ -1,0 +1,26 @@
+# togok config for this computer. The general rules are built into the app (see: togok --rules).
+
+# The folder that holds all your projects.
+dev_root = "{{dev_root}}"
+
+# Projects you still work on, relative to dev_root. They are never offered for cleaning,
+# except their build folders when you use --include-active.
+# Example: active = ["work", "github/yourname/app"]
+active = []
+
+# Other folders that must never be touched.
+protected = []
+
+# Smallest size to show, in MB.
+min_mb = 20
+
+# Built-in rules to turn off: a build folder name or the path of a location.
+# Example: disable = [".turbo", "~/.cache/huggingface"]
+disable = []
+
+# Extra rules for this computer only. Same format as the files in the rules folder.
+# You can also put them in ~/.togok/rules/ as .toml files.
+# [[location]]
+# path = "~/.cache/work-tool"
+# level = "review"          # safe, or review
+# reason = "work tool cache"

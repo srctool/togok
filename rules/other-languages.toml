@@ -1,0 +1,72 @@
+# PHP, Rust, Java, Go, Elixir
+[[artifact]]
+name = "vendor"
+group = "PHP"
+markers = ["composer.json"]
+needs = ["composer.lock"]
+if_missing = "no composer.lock"
+review_without_git = true
+search_inside = true
+
+[[artifact]]
+name = "target"
+group = "Rust"
+markers = ["Cargo.toml"]
+review_without_git = true
+search_inside = true
+active = true
+active_reason = "Rust build output; the next build starts from scratch"
+processes = ["=cargo", "=rustc"]
+
+[[artifact]]
+name = "target"
+group = "Java"
+markers = ["pom.xml"]
+review_without_git = true
+search_inside = true
+
+[[artifact]]
+name = "_build"
+group = "Elixir"
+markers = ["mix.exs"]
+
+[[location]]
+path = "~/.cargo/registry/src"
+group = "Rust"
+level = "safe"
+reason = "unpacked Rust packages, rebuilt from the cache"
+processes = ["=cargo", "=rustc"]
+
+[[location]]
+path = "~/.cargo/registry/cache"
+group = "Rust"
+level = "review"
+reason = "Rust package downloads; downloaded again on the next build"
+processes = ["=cargo", "=rustc"]
+
+[[location]]
+path = "~/Library/Caches/go-build"
+group = "Go"
+level = "safe"
+reason = "Go build cache"
+processes = ["=go"]
+
+[[location]]
+path = "~/go/pkg/mod"
+group = "Go"
+level = "review"
+reason = "Go modules; downloaded again on the next build"
+processes = ["=go", "=gopls"]
+
+[[location]]
+path = "~/Library/Caches/composer"
+group = "PHP"
+level = "safe"
+reason = "Composer cache"
+
+[[location]]
+path = "~/.m2/repository"
+group = "Java"
+level = "review"
+reason = "Maven packages; ones you installed locally (mvn install) are removed too"
+processes = ["org.codehaus.plexus", "GradleDaemon"]

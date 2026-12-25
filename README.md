@@ -16,7 +16,7 @@ build output of old projects, tool caches, big files, and data of apps you no lo
 ## How it works
 
 1. **Scan** only reads the disk.
-2. **Stash** moves what you chose to `~/.togok/karantina`, like `git stash`. Disk space is not freed yet, and everything can be restored.
+2. **Stash** moves what you chose to `~/.togok/stash`, like `git stash`. Disk space is not freed yet, and everything can be restored.
 3. **Delete** removes stashed items from the disk and frees the space. It always asks first, and there is no way back.
 
 Items marked *safe* are rebuilt automatically and are selected for you. Items that *need review* are never selected for you.
@@ -28,11 +28,11 @@ There is no download yet, so build it from source. You need macOS, Rust 1.99 or 
 ```bash
 git clone https://github.com/srctool/togok.git
 cd togok
-./buat-app.sh
+./build-app.sh
 ./togok.sh --init
 ```
 
-`--init` creates `~/.togok/config.toml`. List the projects you still work on there, under `aktif`, and open the app:
+`--init` creates `~/.togok/config.toml`. List the projects you still work on there, under `active`, and open the app:
 
 ```bash
 open Togok.app
@@ -140,26 +140,26 @@ What Togok looks for is written in `rules/*.toml` and built into the app. Rules 
 `~/.togok/config.toml` or `~/.togok/rules/*.toml`, in the same format:
 
 ```toml
-[[lokasi]]                    # a fixed location
+[[location]]                  # a fixed location
 path = "~/.cache/some-tool"
-level = "aman"                # aman = safe, tinjau = needs review
-alasan = "some-tool cache"
-hari = 30                     # optional: only if nothing in it changed for 30 days
+level = "safe"                # safe, or review
+reason = "some-tool cache"
+unchanged_days = 30           # optional: only if nothing in it changed for 30 days
 
-[[artefak]]                   # a build folder inside projects
-nama = "out"
-jenis = "SomeTool"            # group on the Developer page
-penanda = ["some-tool.json"]  # must exist next to it
+[[artifact]]                  # a build folder inside projects
+name = "out"
+group = "SomeTool"            # group on the Developer page
+markers = ["some-tool.json"]  # one of these must exist next to it
 ```
 
 | File | What it holds |
 |---|---|
-| `rules/aplikasi.toml` | extra data folders per app |
-| `rules/alat.toml` | `nama_aplikasi`: app folders with a plain name; `bukan_sisa`: names that are not apps |
-| `rules/berkas.toml` | file types and packages for Big files |
+| `rules/apps.toml` | extra data folders per app |
+| `rules/tools.toml` | `app_names`: app folders with a plain name; `not_apps`: names that are not apps |
+| `rules/files.toml` | file types and packages for Big files |
 | other files | caches and build folders per language or tool |
 
-Rules only decide what is offered. The safety checks in `src/aman.rs` always have the last word.
+Rules only decide what is offered. The safety checks in `src/safety.rs` always have the last word.
 
 ## Development
 
@@ -171,13 +171,14 @@ The tests use a temporary home folder and never touch your files.
 
 | Path | What it does |
 |---|---|
-| `src/aman.rs` | safety checks |
-| `src/pindai.rs`, `src/besar.rs` | the scanner and big files |
-| `src/aplikasi.rs`, `src/bekas.rs`, `src/sisa.rs` | installed apps, removed apps, and what they left behind |
-| `src/karantina.rs`, `src/riwayat.rs` | stash, restore, delete, and the history |
-| `src/sampah.rs`, `src/kecuali.rs`, `src/setelan.rs` | Trash, Exclude, and settings |
+| `src/safety.rs` | safety checks before anything is moved |
+| `src/rules.rs` | the rules and the config |
+| `src/scan.rs`, `src/big_files.rs` | the scanner and big files |
+| `src/apps.rs`, `src/removed_apps.rs`, `src/leftovers.rs` | installed apps, removed apps, and what they left behind |
+| `src/quarantine.rs`, `src/history.rs` | stash, restore, delete, and the history |
+| `src/trash.rs`, `src/exclude.rs`, `src/settings.rs` | Trash, Exclude, and settings |
 | `src/terminal.rs` | the terminal commands |
-| `src/pusat.rs` | the state shared with the window |
-| `src/ui/` | the window (GPUI), one file per page in `src/ui/halaman/` |
+| `src/state.rs` | the state shared with the window |
+| `src/ui/` | the window (GPUI), one file per page in `src/ui/pages/` |
 
 The screenshots show sample data.

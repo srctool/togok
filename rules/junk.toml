@@ -1,89 +1,89 @@
-# Log dan cache web di folder data aplikasi. Aplikasi yang sedang terbuka tidak pernah disentuh.
-# Editor yang sudah dikenal ditulis lebih dulu; pola umum di bawahnya hanya untuk aplikasi lain.
-[[lokasi]]
+# Logs and web caches in app data folders. Apps that are open are never touched.
+# Known editors come first; the general patterns below are for all other apps.
+[[location]]
 path = "~/Library/Application Support/Cursor/logs"
-kategori = "junk"
-level = "aman"
-alasan = "Cursor logs"
-proses = ["Cursor.app/Contents/MacOS"]
+category = "junk"
+level = "safe"
+reason = "Cursor logs"
+processes = ["Cursor.app/Contents/MacOS"]
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Application Support/Cursor/CachedData"
-kategori = "junk"
-level = "aman"
-alasan = "Cursor code cache"
-proses = ["Cursor.app/Contents/MacOS"]
+category = "junk"
+level = "safe"
+reason = "Cursor code cache"
+processes = ["Cursor.app/Contents/MacOS"]
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Application Support/Code/logs"
-kategori = "junk"
-level = "aman"
-alasan = "VS Code logs"
-proses = ["Visual Studio Code.app/Contents/MacOS"]
+category = "junk"
+level = "safe"
+reason = "VS Code logs"
+processes = ["Visual Studio Code.app/Contents/MacOS"]
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Application Support/Code/CachedData"
-kategori = "junk"
-level = "aman"
-alasan = "VS Code code cache"
-proses = ["Visual Studio Code.app/Contents/MacOS"]
+category = "junk"
+level = "safe"
+reason = "VS Code code cache"
+processes = ["Visual Studio Code.app/Contents/MacOS"]
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Application Support/*/Cache"
-kategori = "junk"
-level = "aman"
-alasan = "web cache, the app downloads it again"
-cek = "chromium"   # hanya jika di sebelahnya ada "Code Cache"
+category = "junk"
+level = "safe"
+reason = "web cache, the app downloads it again"
+check = "chromium"   # only if there is a "Code Cache" next to it
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Application Support/*/Partitions/*/Cache"
-kategori = "junk"
-level = "aman"
-alasan = "web cache, the app downloads it again"
-cek = "chromium"
+category = "junk"
+level = "safe"
+reason = "web cache, the app downloads it again"
+check = "chromium"
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Application Support/*/Code Cache"
-kategori = "junk"
-level = "aman"
-alasan = "compiled web code, rebuilt by the app"
+category = "junk"
+level = "safe"
+reason = "compiled web code, rebuilt by the app"
 
-# sebagian aplikasi menyimpan log percakapan, jadi pola umum untuk log perlu dilihat dulu
-[[lokasi]]
+# some apps keep chat logs, so logs found by a general pattern need a look first
+[[location]]
 path = "~/Library/Application Support/*/logs"
-kategori = "junk"
-level = "tinjau"
-alasan = "app logs, only needed to look into a problem"
+category = "junk"
+level = "review"
+reason = "app logs, only needed to look into a problem"
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Application Support/*/*/logs"
-kategori = "junk"
-level = "tinjau"
-alasan = "app logs, only needed to look into a problem"
+category = "junk"
+level = "review"
+reason = "app logs, only needed to look into a problem"
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Application Support/*/Cache.noindex"
-kategori = "junk"
-level = "aman"
-alasan = "web cache, the app downloads it again"
-cek = "chromium"
+category = "junk"
+level = "safe"
+reason = "web cache, the app downloads it again"
+check = "chromium"
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Application Support/Google/GoogleUpdater/crx_cache"
-kategori = "junk"
-level = "aman"
-alasan = "Google Updater downloads, fetched again when needed"
+category = "junk"
+level = "safe"
+reason = "Google Updater downloads, fetched again when needed"
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Application Support/stremio-server/stremio-cache"
-kategori = "junk"
-level = "tinjau"
-alasan = "Stremio video cache, downloaded again when you watch"
-proses = ["Stremio.app/Contents/MacOS"]
+category = "junk"
+level = "review"
+reason = "Stremio video cache, downloaded again when you watch"
+processes = ["Stremio.app/Contents/MacOS"]
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Application Support/VoiceStudio/runtime/.uv-cache"
-kategori = "junk"
-level = "tinjau"
-alasan = "VoiceStudio package cache, downloaded again if it reinstalls its engine"
-proses = ["VoiceStudio.app/Contents/MacOS"]
+category = "junk"
+level = "review"
+reason = "VoiceStudio package cache, downloaded again if it reinstalls its engine"
+processes = ["VoiceStudio.app/Contents/MacOS"]

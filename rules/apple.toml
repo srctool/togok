@@ -1,46 +1,46 @@
-# Xcode, Swift, dan CocoaPods
-jenis = "Xcode and Swift"   # kelompoknya di halaman Developer
+# Xcode, Swift, and CocoaPods
+group = "Xcode and Swift"   # its group on the Developer page
 
-[[artefak]]
-nama = "Pods"
-penanda = ["Podfile"]
+[[artifact]]
+name = "Pods"
+markers = ["Podfile"]
 
-[[artefak]]
-nama = ".build"
-penanda = ["Package.swift"]
-aktif = true
-alasan_aktif = "Swift build output; the next build starts from scratch"
-proses = ["xcodebuild", "=swift-build"]
+[[artifact]]
+name = ".build"
+markers = ["Package.swift"]
+active = true
+active_reason = "Swift build output; the next build starts from scratch"
+processes = ["xcodebuild", "=swift-build"]
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Developer/Xcode/DerivedData/*"
-kategori = "xcode"
-level = "aman"
-alasan = "Xcode index and build output"
-cek = "derived-data"   # sebutkan jika proyek asalnya sudah tidak ada
-proses = ["Xcode.app/Contents/MacOS/Xcode", "xcodebuild"]
+category = "xcode"
+level = "safe"
+reason = "Xcode index and build output"
+check = "derived-data"   # say so when its project no longer exists
+processes = ["Xcode.app/Contents/MacOS/Xcode", "xcodebuild"]
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Developer/Xcode/Archives/*/*.xcarchive"
-kategori = "xcode"
-level = "tinjau"
-alasan = "release archive with dSYMs; remove only if the dSYMs are already uploaded"
-proses = ["Xcode.app/Contents/MacOS/Xcode", "xcodebuild"]
+category = "xcode"
+level = "review"
+reason = "release archive with dSYMs; remove only if the dSYMs are already uploaded"
+processes = ["Xcode.app/Contents/MacOS/Xcode", "xcodebuild"]
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Developer/Xcode/* DeviceSupport/*"
-kategori = "xcode"
-level = "tinjau"
-alasan = "device debug symbols; copied again when a device with that version is connected"
-proses = ["Xcode.app/Contents/MacOS/Xcode", "xcodebuild"]
+category = "xcode"
+level = "review"
+reason = "device debug symbols; copied again when a device with that version is connected"
+processes = ["Xcode.app/Contents/MacOS/Xcode", "xcodebuild"]
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Caches/org.swift.swiftpm"
-level = "aman"
-alasan = "Swift package cache, downloaded again by Xcode"
-proses = ["Xcode.app/Contents/MacOS/Xcode", "xcodebuild"]
+level = "safe"
+reason = "Swift package cache, downloaded again by Xcode"
+processes = ["Xcode.app/Contents/MacOS/Xcode", "xcodebuild"]
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Caches/CocoaPods"
-level = "aman"
-alasan = "CocoaPods cache"
+level = "safe"
+reason = "CocoaPods cache"

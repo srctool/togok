@@ -1,13 +1,13 @@
 //! Perintah terminal.
-use crate::aturan::{Config, Kategori, Level, di_bundel};
-use crate::aplikasi::{self, Aplikasi};
-use crate::bekas;
-use crate::besar;
-use crate::karantina::{self, Isi, jenis_isi};
-use crate::pindai::{Item, buang_anak, pindai_semua};
-use crate::pusat::item;
-use crate::riwayat::{self, Pencatat};
-use crate::sisa;
+use crate::apps::{self, Aplikasi};
+use crate::big_files;
+use crate::history::{self, Pencatat};
+use crate::leftovers;
+use crate::quarantine::{self, Isi, jenis_isi};
+use crate::removed_apps;
+use crate::rules::{Config, Kategori, Level, di_bundel};
+use crate::scan::{Item, buang_anak, pindai_semua};
+use crate::state::item;
 use crate::util::*;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, IsTerminal, Write};
@@ -150,7 +150,8 @@ pub fn utama(args: Vec<String>) -> i32 {
     if o.aksi == Aksi::Menu && di_bundel() && !std::io::stdin().is_terminal() {
         o.aksi = Aksi::Ui; // dibuka dari Finder
     }
-    let cfg = match Config::muat() {
+    let muat = || Config::muat().and_then(|c| quarantine::pindahkan_folder_lama(&c).map(|_| c).map_err(|e| format!("could not move the old stash folder: {e}")));
+    let cfg = match muat() {
         Ok(c) => c,
         Err(e) if o.aksi == Aksi::Ui => return crate::ui::tampilkan_kesalahan(e),
         Err(e) => return gagal(1, &e),
@@ -308,7 +309,7 @@ fn pindai(cfg: &Config, o: &Opsi) -> Result<Vec<Item>, String> {
 
 /// Daftar lengkap, tidak mengubah apa pun: isi karantina, lalu kandidat berikutnya.
 fn preview(cfg: &Config) -> Result<(), String> {
-    let sesi = karantina::daftar(cfg);
+    let sesi = quarantine::daftar(cfg);
     println!("{}", warna("WILL BE PERMANENTLY DELETED by './togok.sh --delete' (stash)", TEBAL));
     if sesi.is_empty() {
         println!("\n  The stash is empty.");
@@ -413,7 +414,7 @@ fn bersihkan(cfg: &Config, o: &Opsi) -> Result<(), String> {
         println!("Cancelled.");
         return Ok(());
     }
-    let h = karantina::pindahkan(&dipilih, cfg).map_err(|e| e.to_string())?;
+    let h = quarantine::pindahkan(&dipilih, cfg).map_err(|e| e.to_string())?;
     for (i, sebab) in &h.dilewati {
         println!("  skipped: {} ({sebab})", cfg.singkat(&i.path));
     }
@@ -426,7 +427,7 @@ fn bersihkan(cfg: &Config, o: &Opsi) -> Result<(), String> {
 
 fn karantina_aksi(cfg: &Config, hapus: bool) -> Result<(), String> {
     butuh_terminal()?;
-    let sesi = karantina::daftar(cfg);
+    let sesi = quarantine::daftar(cfg);
     if sesi.is_empty() {
         println!("The stash is empty.");
         return Ok(());
@@ -450,10 +451,10 @@ fn karantina_aksi(cfg: &Config, hapus: bool) -> Result<(), String> {
         }
     };
     if !hapus {
-        let mut catat = Pencatat::mulai(cfg, riwayat::Aksi::Restore).map_err(|e| e.to_string())?;
+        let mut catat = Pencatat::mulai(cfg, history::Aksi::Restore).map_err(|e| e.to_string())?;
         let mut n = 0;
         for p in dipilih {
-            let (pulih, lewat) = karantina::pulihkan(p, None, cfg, &mut catat).map_err(|e| e.to_string())?;
+            let (pulih, lewat) = quarantine::pulihkan(p, None, cfg, &mut catat).map_err(|e| e.to_string())?;
             n += pulih.len();
             for (a, s) in lewat {
                 println!("  skipped: {} ({s})", cfg.singkat(&a));
@@ -469,10 +470,10 @@ fn karantina_aksi(cfg: &Config, hapus: bool) -> Result<(), String> {
         println!("Cancelled.");
         return Ok(());
     }
-    let mut catat = Pencatat::mulai(cfg, riwayat::Aksi::Delete).map_err(|e| e.to_string())?;
+    let mut catat = Pencatat::mulai(cfg, history::Aksi::Delete).map_err(|e| e.to_string())?;
     let awal = disk(&cfg.home).1;
     for p in dipilih {
-        karantina::hapus(p, None, cfg, &mut catat).map_err(|e| e.to_string())?;
+        quarantine::hapus(p, None, cfg, &mut catat).map_err(|e| e.to_string())?;
     }
     println!("Done. Free space: {} -> {}", manusia(awal), manusia(disk(&cfg.home).1));
     Ok(())
@@ -481,7 +482,7 @@ fn karantina_aksi(cfg: &Config, hapus: bool) -> Result<(), String> {
 /// Hanya daftar; uninstall ada di jendela aplikasi, tempat isinya bisa ditinjau dulu.
 fn apps(cfg: &Config) -> Result<(), String> {
     info("Measuring apps");
-    let semua = aplikasi::daftar(cfg).into_iter().chain(bekas::hilang(cfg, &bekas::root(cfg))).collect();
+    let semua = apps::daftar(cfg).into_iter().chain(removed_apps::hilang(cfg, &removed_apps::root(cfg))).collect();
     let mut semua = paralel(semua, |mut a: Aplikasi| {
         a.ukur();
         a
@@ -500,7 +501,7 @@ fn apps(cfg: &Config) -> Result<(), String> {
 
 fn besar(cfg: &Config) {
     info("Looking for big files");
-    let mut semua = besar::cari(cfg);
+    let mut semua = big_files::cari(cfg);
     info("");
     semua.sort_by_key(|i| std::cmp::Reverse(i.ukuran));
     for i in &semua {
@@ -536,7 +537,7 @@ fn cetak_aplikasi(cfg: &Config, a: &Aplikasi) {
 
 /// Seperti `git log --stat`, yang terbaru dulu.
 fn log(cfg: &Config) -> Result<(), String> {
-    let semua = riwayat::baca(cfg);
+    let semua = history::baca(cfg);
     if semua.is_empty() {
         println!("No history yet.");
     }
@@ -553,7 +554,7 @@ fn log(cfg: &Config) -> Result<(), String> {
 }
 
 fn root(cfg: &Config) -> Result<(), String> {
-    let hasil = bekas::root(cfg);
+    let hasil = removed_apps::root(cfg);
     println!("\nLOCATIONS THAT NEED ROOT (togok never runs sudo)\n");
     if hasil.is_empty() {
         println!("No app leftovers found.");
@@ -567,12 +568,12 @@ fn root(cfg: &Config) -> Result<(), String> {
         if let Some(c) = &r.catatan {
             println!("  {}", warna(&c.to_string(), KUNING));
         }
-        if let Some(x) = sisa::perintah(&r.isi) {
+        if let Some(x) = leftovers::perintah(&r.isi) {
             println!("  Command: {x}");
         }
         println!();
     }
-    if hasil.iter().any(|r| sisa::perintah(&r.isi).is_some()) {
+    if hasil.iter().any(|r| leftovers::perintah(&r.isi).is_some()) {
         println!("The mv commands move files to /Users/Shared/togok-root, so you can still put them back.");
     }
     Ok(())
@@ -594,7 +595,7 @@ fn aturan(cfg: &Config) -> Result<(), String> {
     for l in &cfg.aturan.lokasi {
         println!("  {}  {:<8} {}", warna(&format!("{:<7}", l.level.teks()), warna_level(l.level)), l.kategori.kode(), l.path);
     }
-    println!("\nTurn a rule off with 'matikan' in the config. Add rules as .toml files in ~/.togok/rules/");
+    println!("\nTurn a rule off with 'disable' in the config. Add rules as .toml files in ~/.togok/rules/");
     Ok(())
 }
 

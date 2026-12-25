@@ -1,0 +1,51 @@
+# Used by the Big files page.
+
+[files]
+# folders managed by one app that look like one file in Finder; nothing is ever taken out of them
+packages = [
+    "app", "bundle", "framework", "photoslibrary", "photolibrary", "migratedphotolibrary", "aplibrary", "musiclibrary",
+    "tvlibrary", "imovielibrary", "theater", "fcpbundle", "logicx", "band", "sparsebundle", "backupbundle",
+    "xcodeproj", "xcworkspace", "rtfd",
+]
+# the same, but listed and stashed as one item
+whole = ["dSYM", "xcarchive", "pvm", "vmwarevm", "utm"]
+
+[[files.type]]
+name = "Video"
+extensions = ["mov", "mp4", "mkv", "avi", "m4v", "webm", "wmv", "mpg", "mpeg", "ts", "mxf", "braw", "r3d"]
+
+[[files.type]]
+name = "Disk image or installer"
+extensions = ["dmg", "iso", "img", "pkg", "ipsw", "xip", "msi", "exe"]
+
+[[files.type]]
+name = "Archive"
+extensions = ["zip", "tar", "gz", "tgz", "bz2", "xz", "zst", "7z", "rar", "jar"]
+
+[[files.type]]
+name = "Virtual machine"
+extensions = ["pvm", "vmwarevm", "utm", "vdi", "vmdk", "qcow2", "vhd", "vhdx", "raw", "hdd"]
+
+[[files.type]]
+name = "Database or dump"
+extensions = ["sql", "sqlite", "sqlite3", "db", "dump", "bak", "mdb", "csv", "parquet"]
+
+[[files.type]]
+name = "AI model"
+extensions = ["gguf", "safetensors", "ckpt", "pt", "pth", "onnx", "bin"]
+
+[[files.type]]
+name = "App package"
+extensions = ["apk", "aab", "ipa"]
+
+[[files.type]]
+name = "Debug symbols"
+extensions = ["dSYM"]
+
+[[files.type]]
+name = "Xcode archive, needed to read crash reports of that release"
+extensions = ["xcarchive"]
+
+[[files.type]]
+name = "Audio"
+extensions = ["wav", "aif", "aiff", "flac"]

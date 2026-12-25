@@ -1,112 +1,112 @@
-# JavaScript dan TypeScript
-jenis = "JavaScript"   # kelompoknya di halaman Developer
+# JavaScript and TypeScript
+group = "JavaScript"   # its group on the Developer page
 
-[[artefak]]
-nama = "node_modules"
-penanda = ["package.json"]
-butuh = ["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"]
-butuh_sampai_akar = true   # monorepo: lockfile boleh ada di folder induk
-jika_tanpa = "no lockfile"
+[[artifact]]
+name = "node_modules"
+markers = ["package.json"]
+needs = ["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"]
+needs_in_parents = true   # monorepo: the lockfile may be in a parent folder
+if_missing = "no lockfile"
 
-[[artefak]]
-nama = ".next"
-penanda = ["package.json"]
-aktif = true
-alasan_aktif = "build output; the next build starts from scratch"
+[[artifact]]
+name = ".next"
+markers = ["package.json"]
+active = true
+active_reason = "build output; the next build starts from scratch"
 
-[[artefak]]
-nama = ".open-next"
-penanda = ["package.json"]
-aktif = true
-alasan_aktif = "build output; the next build starts from scratch"
+[[artifact]]
+name = ".open-next"
+markers = ["package.json"]
+active = true
+active_reason = "build output; the next build starts from scratch"
 
-[[artefak]]
-nama = ".nuxt"
-penanda = ["package.json"]
-aktif = true
-alasan_aktif = "build output; the next build starts from scratch"
+[[artifact]]
+name = ".nuxt"
+markers = ["package.json"]
+active = true
+active_reason = "build output; the next build starts from scratch"
 
-[[artefak]]
-nama = ".output"
-penanda = ["package.json"]
-aktif = true
-alasan_aktif = "build output; the next build starts from scratch"
+[[artifact]]
+name = ".output"
+markers = ["package.json"]
+active = true
+active_reason = "build output; the next build starts from scratch"
 
-[[artefak]]
-nama = ".turbo"
-penanda = ["package.json"]
-aktif = true
-alasan_aktif = "build output; the next build starts from scratch"
+[[artifact]]
+name = ".turbo"
+markers = ["package.json"]
+active = true
+active_reason = "build output; the next build starts from scratch"
 
-[[artefak]]
-nama = ".nx"
-penanda = ["package.json"]
-aktif = true
-alasan_aktif = "build output; the next build starts from scratch"
+[[artifact]]
+name = ".nx"
+markers = ["package.json"]
+active = true
+active_reason = "build output; the next build starts from scratch"
 
-[[artefak]]
-nama = ".svelte-kit"
-penanda = ["package.json"]
-aktif = true
-alasan_aktif = "build output; the next build starts from scratch"
+[[artifact]]
+name = ".svelte-kit"
+markers = ["package.json"]
+active = true
+active_reason = "build output; the next build starts from scratch"
 
-[[artefak]]
-nama = ".parcel-cache"
-penanda = ["package.json"]
-aktif = true
-alasan_aktif = "build output; the next build starts from scratch"
+[[artifact]]
+name = ".parcel-cache"
+markers = ["package.json"]
+active = true
+active_reason = "build output; the next build starts from scratch"
 
-[[artefak]]
-nama = ".angular"
-penanda = ["angular.json"]
-aktif = true
-alasan_aktif = "build output; the next build starts from scratch"
+[[artifact]]
+name = ".angular"
+markers = ["angular.json"]
+active = true
+active_reason = "build output; the next build starts from scratch"
 
-[[artefak]]
-nama = "dist"
-penanda = ["package.json"]
-ragu_tanpa_git = true
-telusuri = true
+[[artifact]]
+name = "dist"
+markers = ["package.json"]
+review_without_git = true
+search_inside = true
 
-[[lokasi]]
+[[location]]
 path = "~/.npm/_cacache"
-level = "aman"
-alasan = "npm cache, downloaded again when needed"
-proses = ["=npm", "npm-cli.js"]
+level = "safe"
+reason = "npm cache, downloaded again when needed"
+processes = ["=npm", "npm-cli.js"]
 
-[[lokasi]]
+[[location]]
 path = "~/.npm/_npx"
-level = "tinjau"
-alasan = "packages that were run through npx"
-proses = ["=npx", "/_npx/"]
+level = "review"
+reason = "packages that were run through npx"
+processes = ["=npx", "/_npx/"]
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Caches/Yarn"
-level = "aman"
-alasan = "Yarn cache"
-proses = ["yarn.js"]
+level = "safe"
+reason = "Yarn cache"
+processes = ["yarn.js"]
 
-[[lokasi]]
+[[location]]
 path = "~/.bun/install/cache"
-level = "aman"
-alasan = "Bun package cache"
-proses = ["=bun"]
+level = "safe"
+reason = "Bun package cache"
+processes = ["=bun"]
 
-[[lokasi]]
+[[location]]
 path = "~/.cache/puppeteer"
-level = "tinjau"
-alasan = "Chrome for Puppeteer, downloaded again on the next install"
+level = "review"
+reason = "Chrome for Puppeteer, downloaded again on the next install"
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Caches/ms-playwright"
-level = "tinjau"
-alasan = "browsers for Playwright; reinstall with npx playwright install"
+level = "review"
+reason = "browsers for Playwright; reinstall with npx playwright install"
 
-[[lokasi]]
+[[location]]
 path = "~/Library/Caches/Cypress"
-level = "tinjau"
-alasan = "Cypress app; reinstall with npx cypress install"
+level = "review"
+reason = "Cypress app; reinstall with npx cypress install"
 
-[[catatan]]
+[[note]]
 path = "~/Library/pnpm"
-alasan = "pnpm store and global tools. Clean it with: pnpm store prune"
+reason = "pnpm store and global tools. Clean it with: pnpm store prune"

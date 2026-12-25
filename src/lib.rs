@@ -2,21 +2,21 @@
 //!
 //! Bawaannya hanya memindai. Item yang dibersihkan dipindah ke karantina dan bisa dipulihkan;
 //! ruang disk baru kembali setelah isi karantina dihapus permanen.
-pub mod aman;
-pub mod aplikasi;
-pub mod aturan;
-pub mod bahasa;
-pub mod bekas;
-pub mod besar;
+pub mod apps;
+pub mod big_files;
+pub mod exclude;
 pub mod git;
-pub mod karantina;
-pub mod kecuali;
-pub mod pindai;
-pub mod pusat;
-pub mod riwayat;
-pub mod sampah;
-pub mod setelan;
-pub mod sisa;
+pub mod history;
+pub mod language;
+pub mod leftovers;
+pub mod quarantine;
+pub mod removed_apps;
+pub mod rules;
+pub mod safety;
+pub mod scan;
+pub mod settings;
+pub mod state;
 pub mod terminal;
+pub mod trash;
 pub mod ui;
 pub mod util;

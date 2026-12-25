@@ -1,0 +1,412 @@
+//! Pemindai. Hanya membaca disk; tidak ada yang dipindah di sini.
+use crate::git::{self, Status};
+use crate::language::Teks;
+use crate::leftovers;
+use crate::rules::*;
+use crate::safety::{terlarang, worktree_dilindungi};
+use crate::t;
+use crate::util::*;
+use std::collections::{BTreeSet, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub kategori: Kategori,
+    pub path: PathBuf,
+    pub level: Level,
+    pub alasan: Teks,
+    pub ukuran: u64,
+    pub terakhir: String,
+    pub proses: Vec<String>,
+    /// Jenis proyek (Flutter, Android, ...); kosong jika bukan milik satu jenis.
+    pub jenis: String,
+    /// Berisi pekerjaan yang belum ada di remote; kalau dihapus permanen, tidak ada salinannya.
+    pub berisiko: bool,
+    /// Ada di daftar Exclude: hanya disebut, tidak diukur.
+    pub diabaikan: bool,
+}
+
+impl Item {
+    pub fn baru(kategori: Kategori, path: PathBuf, level: Level, alasan: impl Into<Teks>) -> Self {
+        let terakhir = tanggal_ubah(&path);
+        Self { kategori, path, level, alasan: alasan.into(), ukuran: 0, terakhir, proses: vec![], jenis: String::new(), berisiko: false, diabaikan: false }
+    }
+
+    /// Tandai jika path-nya ada di daftar Exclude. True jika kena.
+    pub fn abaikan(&mut self, cfg: &Config) -> bool {
+        let Some(s) = cfg.kecuali.alasan(&self.path) else { return false };
+        (self.level, self.alasan, self.ukuran, self.berisiko, self.diabaikan) = (Level::Catatan, s, 0, false, true);
+        true
+    }
+
+    fn berjenis(mut self, j: &str) -> Self {
+        self.jenis = j.to_string();
+        self
+    }
+    fn dengan_proses(mut self, p: &[String]) -> Self {
+        self.proses = p.to_vec();
+        self
+    }
+}
+
+fn isi_ukuran(items: Vec<Item>, cfg: &Config) -> Vec<Item> {
+    paralel(items, |mut i| {
+        if !i.abaikan(cfg) {
+            i.ukuran = ukur(&i.path).0;
+        }
+        i
+    })
+}
+
+/// (level, alasan) untuk folder artefak, atau None jika tidak boleh disentuh.
+pub fn nilai_artefak(folder: &Path, cfg: &Config) -> Option<(Level, Teks)> {
+    if !fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()) {
+        return None;
+    }
+    let (aturan, induk) = (cfg.aturan.artefak_untuk(folder)?, folder.parent()?);
+    let git = git::status(folder);
+    if git == Status::Terlacak {
+        return None;
+    }
+    let mut ragu: Vec<Teks> = Vec::new();
+    if git == Status::BelumDiabaikan {
+        ragu.push(t!("not in .gitignore"));
+    }
+    if git == Status::TanpaGit && aturan.ragu_tanpa_git {
+        ragu.push(t!("project without git"));
+    }
+    if folder.join(".git").exists() {
+        ragu.push(t!("contains its own git repository"));
+    }
+    if !aturan.butuh.is_empty() {
+        let cukup = induk
+            .ancestors()
+            .take_while(|p| di_dalam(p, &cfg.dev_root))
+            .take(if aturan.butuh_sampai_akar { usize::MAX } else { 1 })
+            .any(|p| ada(p, &aturan.butuh));
+        if !cukup {
+            ragu.push(if aturan.jika_tanpa.is_empty() { t!("no {0}", aturan.butuh.join("/")) } else { Teks::kunci(aturan.jika_tanpa.clone(), vec![]) });
+        }
+    }
+    if !cfg.ada_config {
+        ragu.push(t!("no config yet, so active projects are unknown"));
+    }
+    Some(if ragu.is_empty() { (Level::Aman, t!("can be rebuilt")) } else { (Level::Tinjau, Teks::gabung(ragu, "; ")) })
+}
+
+/// Satu kali jalan di dev_root: kumpulkan folder artefak dan repo git.
+fn cari_dev(cfg: &Config) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let (mut artefak, mut repo) = (Vec::new(), Vec::new());
+    jelajah(&cfg.dev_root, |akar, dirs, files| {
+        if cfg.dilindungi.iter().any(|l| di_dalam(akar, l)) || cfg.kecuali.memuat(akar) {
+            return vec![];
+        }
+        if dirs.iter().chain(files).any(|x| x == ".git") {
+            repo.push(akar.to_path_buf());
+        }
+        let mut lanjut = Vec::new();
+        for d in dirs {
+            if d == ".git" {
+                continue;
+            }
+            if cfg.aturan.nama_artefak(&d) {
+                let p = akar.join(&d);
+                let telusuri = cfg.aturan.artefak.iter().any(|a| a.nama == d && a.telusuri);
+                // folder bernama umum seperti 'build' bisa saja kode biasa: tetap dimasuki jika bukan artefak
+                if !telusuri || nilai_artefak(&p, cfg).is_some() {
+                    artefak.push(p);
+                    continue;
+                }
+            }
+            lanjut.push(d);
+        }
+        lanjut
+    });
+    (artefak, repo)
+}
+
+fn pindai_dev(cfg: &Config, artefak: Vec<PathBuf>) -> Vec<Item> {
+    let mut items: Vec<Item> = paralel(artefak, |a| {
+        let jenis = cfg.aturan.artefak_untuk(&a).map_or(JENIS_LAIN, |x| &x.jenis);
+        nilai_artefak(&a, cfg).map(|(level, alasan)| Item::baru(Kategori::Dev, a.clone(), level, alasan).berjenis(jenis))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    for t in &cfg.dev_tambahan {
+        let p = cfg.dev_root.join(&t.path);
+        if p.is_dir() && !items.iter().any(|i| i.path == p) && git::status(&p) != Status::Terlacak {
+            let jenis = if t.jenis.is_empty() { JENIS_LAIN } else { &t.jenis };
+            items.push(Item::baru(Kategori::Dev, p, Level::Tinjau, Teks::kunci(t.alasan.clone(), vec![])).berjenis(jenis));
+        }
+    }
+    isi_ukuran(items, cfg)
+}
+
+fn pindai_aktif(cfg: &Config) -> Vec<Item> {
+    let mut items = Vec::new();
+    for akar_aktif in &cfg.aktif {
+        jelajah(akar_aktif, |akar, dirs, _| {
+            if cfg.kecuali.memuat(akar) {
+                return vec![];
+            }
+            let mut lanjut = Vec::new();
+            for d in dirs {
+                if d == ".git" || cfg.lewati.contains(&d) {
+                    continue;
+                }
+                let p = akar.join(&d);
+                match cfg.aturan.artefak.iter().find(|a| (a.aktif || !a.telusuri) && a.cocok(&p)) {
+                    Some(a) => {
+                        if git::status(&p) == Status::Diabaikan {
+                            // yang bukan hasil build, misalnya node_modules, hanya disebut
+                            let (level, alasan) = if a.aktif {
+                                (Level::Tinjau, Teks::kunci(a.alasan_aktif.clone(), vec![]))
+                            } else {
+                                (Level::Catatan, t!("dependencies of an active project, never removed"))
+                            };
+                            items.push(Item::baru(Kategori::Active, p, level, alasan).dengan_proses(&a.proses).berjenis(&a.jenis));
+                        }
+                    }
+                    None if cfg.aturan.artefak.iter().any(|a| a.nama == d && !a.telusuri) => {}
+                    None => lanjut.push(d),
+                }
+            }
+            lanjut
+        });
+    }
+    isi_ukuran(items, cfg)
+}
+
+fn pindai_proyek(cfg: &Config, repo: &[PathBuf]) -> Vec<Item> {
+    let atas = repo.iter().filter(|r| !repo.iter().any(|x| x != *r && di_dalam(r, x))).collect();
+    let batas = sekarang() - cfg.umur_proyek_hari * 86400;
+    paralel(atas, |r: &PathBuf| {
+        let akhir = git::commit_terakhir(r);
+        if akhir > batas {
+            return None;
+        }
+        let mut i = Item::baru(Kategori::Project, r.clone(), Level::Tinjau, "");
+        if i.abaikan(cfg) {
+            return Some(i);
+        }
+        let u = ukur(r).0;
+        if u < cfg.min_mb * MB {
+            return None;
+        }
+        let mut m = Vec::new();
+        for x in repo.iter().filter(|x| di_dalam(x, r)) {
+            m.extend(git::masalah(x, cfg).into_iter().map(|y| if x == r { y } else { Teks::gabung(vec![nama(x).into(), y], ": ") }));
+        }
+        m.truncate(3);
+        let berisiko = !m.is_empty();
+        i.alasan = if berisiko {
+            t!("exists only on this Mac: {0}", Teks::gabung(m, "; "))
+        } else {
+            t!("everything is pushed; make sure the remote is still reachable")
+        };
+        i.berisiko = berisiko;
+        (i.ukuran, i.terakhir) = (u, tanggal(akhir));
+        Some(i)
+    })
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// System image yang dipakai emulator, relatif terhadap folder SDK.
+fn image_avd(cfg: &Config) -> HashSet<String> {
+    let mut hasil = HashSet::new();
+    for ini in cfg.cari("~/.android/avd/*.avd/config.ini") {
+        for b in fs::read_to_string(ini).unwrap_or_default().lines() {
+            if let Some((k, v)) = b.split_once('=')
+                && k.trim() == "image.sysdir.1"
+            {
+                hasil.insert(v.trim().trim_matches('/').to_lowercase());
+            }
+        }
+    }
+    hasil
+}
+
+/// Versi NDK yang disebut Flutter terpasang atau file Gradle proyek aktif.
+fn ndk_dibutuhkan(cfg: &Config) -> HashSet<String> {
+    let ekor = "packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt";
+    let mut berkas = cfg.cari(&format!("~/fvm/versions/*/{ekor}"));
+    berkas.push(Path::new("/opt/homebrew/share/flutter").join(ekor));
+    for f in &cfg.path_perintah {
+        if let Ok(asli) = fs::canonicalize(f.join("flutter"))
+            && let Some(sdk) = asli.parent().and_then(Path::parent)
+        {
+            berkas.push(sdk.join(ekor));
+        }
+    }
+    for akar_aktif in &cfg.aktif {
+        jelajah(akar_aktif, |akar, dirs, files| {
+            berkas.extend(files.iter().filter(|f| *f == "build.gradle" || *f == "build.gradle.kts").map(|f| akar.join(f)));
+            dirs.into_iter().filter(|d| d != ".git" && !cfg.aturan.nama_artefak(d) && !cfg.lewati.contains(d)).collect()
+        });
+    }
+    let pola = regex::Regex::new(r#"ndkVersion[^\n"']*["']([\d.]+)["']"#).expect("regex tetap");
+    berkas
+        .iter()
+        .filter_map(|b| fs::read(b).ok())
+        .flat_map(|b| pola.captures_iter(&String::from_utf8_lossy(&b)).map(|c| c[1].to_string()).collect::<Vec<_>>())
+        .collect()
+}
+
+/// Versi Flutter yang dipakai proyek aktif, proyek yang dikenal fvm, atau dijadikan bawaan.
+fn fvm_dipakai(cfg: &Config) -> HashSet<String> {
+    let json = |p: &Path| fs::read(p).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).unwrap_or_default();
+    let mut proyek: Vec<PathBuf> = json(&cfg.di("~/fvm/projects.json"))["projects"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).map(PathBuf::from).collect();
+    for akar_aktif in &cfg.aktif {
+        jelajah(akar_aktif, |akar, dirs, files| {
+            if files.iter().any(|f| f == ".fvmrc") || dirs.iter().any(|d| d == ".fvm") {
+                proyek.push(akar.to_path_buf());
+            }
+            dirs.into_iter().filter(|d| d != ".git" && !cfg.aturan.nama_artefak(d) && !cfg.lewati.contains(d)).collect()
+        });
+    }
+    let bawaan = fs::read_link(cfg.di("~/fvm/default")).ok().map(|p| nama(&p));
+    let disebut = proyek.iter().flat_map(|p| [(".fvmrc", "flutter"), (".fvm/fvm_config.json", "flutterSdkVersion")].map(|(f, k)| json(&p.join(f))[k].as_str().map(String::from)));
+    disebut.flatten().chain(bawaan).collect()
+}
+
+fn pindai_lokasi(cfg: &Config, kategori: Kategori) -> Vec<Item> {
+    let aturan: Vec<&Lokasi> = cfg.aturan.lokasi.iter().filter(|l| l.kategori == kategori).collect();
+    let butuh = |c: Cek| aturan.iter().any(|l| l.cek == Some(c));
+    let avd = if butuh(Cek::Avd) { image_avd(cfg) } else { HashSet::new() };
+    let ndk = if butuh(Cek::Ndk) { ndk_dibutuhkan(cfg) } else { HashSet::new() };
+    let fvm = if butuh(Cek::Fvm) { fvm_dipakai(cfg) } else { HashSet::new() };
+    let (mut items, mut sudah) = (Vec::new(), BTreeSet::new());
+    for l in aturan {
+        for p in cfg.cari(&l.path) {
+            if !fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) || terlarang(&cfg.home, &p).is_some() || !sudah.insert(p.clone()) {
+                continue;
+            }
+            let mut alasan = Teks::kunci(l.alasan.clone(), vec![]);
+            match l.cek {
+                Some(Cek::Avd) => {
+                    let ekor = p.to_string_lossy().to_lowercase();
+                    let ekor = ekor.split_once("/sdk/").map_or("", |x| x.1).to_string() + "/";
+                    if avd.iter().any(|x| format!("{x}/").starts_with(&ekor)) {
+                        continue;
+                    }
+                }
+                Some(Cek::Chromium) if !p.with_file_name("Code Cache").is_dir() => continue,
+                Some(Cek::Ndk) if ndk.contains(&nama(&p)) => continue,
+                Some(Cek::Fvm) if fvm.contains(&nama(&p)) => continue,
+                Some(Cek::DerivedData) => {
+                    let ws = plist::Value::from_file(p.join("info.plist")).ok().and_then(|v| {
+                        v.as_dictionary()?.get("WorkspacePath")?.as_string().map(PathBuf::from)
+                    });
+                    if let Some(ws) = ws.filter(|w| !w.exists()) {
+                        alasan = t!("its project no longer exists: {0}", cfg.singkat(&ws));
+                    }
+                }
+                _ => {}
+            }
+            items.push((Item::baru(kategori, p, l.level, alasan).dengan_proses(&l.proses).berjenis(&l.jenis), l.hari));
+        }
+    }
+    let terukur = paralel(items, |(mut i, hari)| {
+        if i.abaikan(cfg) {
+            return Some(i);
+        }
+        let (ukuran, diubah) = ukur(&i.path);
+        i.ukuran = ukuran;
+        (hari == 0 || (sekarang() - diubah) / 86400 >= hari).then_some(i)
+    });
+    terukur.into_iter().flatten().collect()
+}
+
+fn pindai_catatan(cfg: &Config) -> Vec<Item> {
+    let ada = cfg.aturan.catatan.iter().flat_map(|c| cfg.cari(&c.path).into_iter().map(move |p| (p, c)));
+    isi_ukuran(ada.map(|(p, c)| Item::baru(Kategori::Note, p, Level::Catatan, Teks::kunci(c.alasan.clone(), vec![])).berjenis(&c.jenis)).collect(), cfg)
+}
+
+pub fn pindai_sisa(cfg: &Config, apps: &leftovers::AplikasiTerpasang) -> Vec<Item> {
+    let calon = leftovers::calon(apps, cfg);
+    let kini = sekarang();
+    let mut items: Vec<Item> = paralel(calon, |(p, mut alasan)| {
+        let mut i = Item::baru(Kategori::Leftover, p.clone(), Level::Tinjau, "");
+        if i.abaikan(cfg) {
+            return Some(i);
+        }
+        let (u, m) = ukur(&p);
+        if m == 0 || u < 5 * MB {
+            return None;
+        }
+        let (hari, mut level) = ((kini - m) / 86400, Level::Tinjau);
+        if hari < cfg.umur_masih_dipakai_hari {
+            if u < cfg.sisa_catatan_mb * MB {
+                return None;
+            }
+            level = Level::Catatan;
+            alasan = t!("{0}, but its contents changed {1} days ago, so something still uses it", alasan, hari);
+        } else if hari < cfg.umur_sisa_app_hari {
+            alasan = t!("{0}; last changed {1} days ago, make sure it is not in use", alasan, hari);
+        } else {
+            alasan = t!("{0}; may contain personal data", alasan);
+        }
+        if level == Level::Tinjau
+            && let Some(w) = worktree_dilindungi(&p, cfg)
+        {
+            (level, alasan) = (Level::Catatan, t!("contains a worktree of a protected project: {0}", cfg.singkat(&w)));
+        }
+        (i.level, i.alasan, i.ukuran, i.terakhir) = (level, alasan, u, tanggal(m));
+        Some(i)
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    for pl in cfg.cari("~/Library/LaunchAgents/*.plist") {
+        if let Some(t) = leftovers::target_plist(&pl).filter(|t| t.starts_with('/') && !Path::new(t).exists()) {
+            let alasan = t!("runs at login, but its program no longer exists: {0}", t);
+            let mut i = Item::baru(Kategori::Leftover, pl, Level::Tinjau, alasan);
+            if !i.abaikan(cfg) {
+                i.ukuran = fs::metadata(&i.path).map_or(0, |m| m.len());
+            }
+            items.push(i);
+        }
+    }
+    items
+}
+
+/// Pindai kategori yang diminta, urut per kategori lalu terbesar dulu.
+pub fn pindai_semua(cfg: &Config, kategori: &[Kategori], min_mb: u64, kabar: &dyn Fn(Teks)) -> Vec<Item> {
+    let mut items = Vec::new();
+    let minta = |k| kategori.contains(&k);
+    if minta(Kategori::Dev) || minta(Kategori::Project) {
+        kabar(t!("Scanning projects"));
+        let (artefak, repo) = cari_dev(cfg);
+        if minta(Kategori::Dev) {
+            items.extend(pindai_dev(cfg, artefak));
+        }
+        if minta(Kategori::Project) {
+            items.extend(pindai_proyek(cfg, &repo));
+        }
+    }
+    for k in Kategori::SEMUA {
+        if !minta(k) || matches!(k, Kategori::Dev | Kategori::Project) {
+            continue;
+        }
+        kabar(t!("Scanning {0}", k.judul()));
+        items.extend(match k {
+            Kategori::Active => pindai_aktif(cfg),
+            Kategori::Leftover => pindai_sisa(cfg, &leftovers::AplikasiTerpasang::baru(&cfg.folder_aplikasi)),
+            Kategori::Note => pindai_catatan(cfg),
+            _ => pindai_lokasi(cfg, k),
+        });
+    }
+    items.retain(|i| i.diabaikan || i.ukuran >= min_mb * MB || i.kategori == Kategori::Leftover);
+    items.sort_by(|a, b| a.kategori.cmp(&b.kategori).then(b.ukuran.cmp(&a.ukuran)));
+    items
+}
+
+/// Jika sebuah folder dan isinya sama-sama dipilih, cukup folder induknya.
+pub fn buang_anak(items: Vec<Item>) -> Vec<Item> {
+    let semua: Vec<PathBuf> = items.iter().map(|i| i.path.clone()).collect();
+    items.into_iter().filter(|i| !semua.iter().any(|j| *j != i.path && di_dalam(&i.path, j))).collect()
+}

@@ -1,0 +1,25 @@
+# App data that cannot be recognised by its bundle ID or name.
+# Used by the Apps page, and only when the app with that ID is installed.
+[[app]]
+id = "com.westbridge.stremio5-mac"
+data = ["~/Library/Application Support/stremio-server"]
+
+[[app]]
+id = "com.voicestudio.desktop" # models and generated audio, under its old name
+data = ["~/Library/Application Support/OmniVoice"]
+
+[[app]]
+id = "com.google.android.studio"
+data = ["~/Library/Application Support/Google/AndroidStudio*", "~/Library/Caches/Google/AndroidStudio*", "~/Library/Logs/Google/AndroidStudio*"]
+
+[[app]]
+id = "com.microsoft.VSCode"
+data = ["~/.vscode/extensions"]
+
+[[app]]
+id = "com.todesktop.230313mzl4w4u92" # Cursor
+data = ["~/.cursor/extensions"]
+
+[[app]]
+id = "org.jkiss.dbeaver.core.product"
+data = ["~/Library/DBeaverData"]

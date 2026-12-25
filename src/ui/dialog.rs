@@ -56,12 +56,12 @@ impl Jendela {
             .child(
                 div().flex().items_center().justify_end().gap_3()
                     .when_some(isi.batal, |d, teks| {
-                        d.child(komponen::tombol(p, "batal", teks, true).on_click(cx.listener(|s, _, _, cx| {
+                        d.child(components::tombol(p, "batal", teks, true).on_click(cx.listener(|s, _, _, cx| {
                             s.dialog = None;
                             cx.notify();
                         })))
                     })
-                    .child(komponen::tombol_isi(p, "lanjut", isi.tombol, if isi.bahaya { p.merah } else { p.biru }, true).on_click(cx.listener(|s, _, _, cx| {
+                    .child(components::tombol_isi(p, "lanjut", isi.tombol, if isi.bahaya { p.merah } else { p.biru }, true).on_click(cx.listener(|s, _, _, cx| {
                         if let Some(d) = s.dialog.take() {
                             s.setujui(d, cx);
                         }

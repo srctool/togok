@@ -1,0 +1,70 @@
+# Editors, Homebrew, AI models, and other tools
+[[location]]
+path = "~/Library/Caches/Homebrew"
+level = "safe"
+reason = "Homebrew downloads"
+
+[[location]]
+path = "~/.cache/trunk"
+level = "safe"
+reason = "Trunk (linter) cache"
+
+[[location]]
+path = "~/Library/Application Support/Code/CachedExtensionVSIXs"
+level = "safe"
+reason = "installers of VS Code extensions that are already installed"
+processes = ["Visual Studio Code.app/Contents/MacOS"]
+
+[[location]]
+path = "~/Library/Caches/JetBrains"
+level = "review"
+reason = "JetBrains IDE indexes; the IDE indexes every project again"
+processes = ["IntelliJ IDEA", "WebStorm.app", "PyCharm", "GoLand.app", "PhpStorm.app", "RustRover.app", "CLion.app"]
+
+[[location]]
+path = "~/.cache/huggingface"
+level = "review"
+reason = "AI models; many GB to download again if still used"
+
+[[location]]
+path = "~/.cache/whisper"
+level = "review"
+reason = "Whisper models; downloaded again if still used"
+
+[[location]]
+path = "~/.local/share/opencode/snapshot/*"
+level = "review"
+reason = "OpenCode snapshot, only used to undo its edits from back then"
+unchanged_days = 30   # newer ones may still be needed for undo
+
+[[note]]
+path = "~/.ollama/models"
+reason = "Ollama models. Remove one with: ollama rm <name>"
+
+[[note]]
+path = "~/Library/Application Support/Cursor/User/globalStorage/state.vscdb"
+reason = "Cursor database with your chat history. Delete old chats inside Cursor, not this file"
+
+[[note]]
+path = "~/Library/Application Support/Claude/vm_bundles"
+reason = "Claude app virtual machine, managed by the app"
+
+[leftover]
+# what is in these folders is compared with the installed apps
+apps = ["~/Library/Application Support", "~/Library/Caches", "~/Library/Containers", "~/Library/Group Containers", "~/Library/HTTPStorages", "~/Library/WebKit", "~/Library/Logs"]
+# what is in these folders, and the dot folders in home, is compared with apps and terminal commands
+commands = ["~/.local/share", "~/.config"]
+# data folders named after the app instead of its bundle ID, with nothing typical inside
+app_names = [
+    "LibreOffice", "OpenOffice", "OpenOffice.org", "NeoOffice", "Archi", "Audacity", "Blender", "FileZilla", "Firefox", "GIMP", "HTTPie", "Inkscape",
+    "MuseScore", "minecraft", "obs-studio", "qBittorrent", "RealVNC", "Scratch", "Steam", "Sublime Text", "Sublime Text 3", "TeamViewer",
+    "Telegram Desktop", "Thunderbird", "Transmission", "Tunnelblick", "uTorrent", "zoom.us",
+]
+# folder names that belong to another program (opentui is used by OpenCode)
+not_apps = [
+    "opentui",
+    "Electron", # every Electron app that is run from source
+    # libraries and tools that keep settings under their own name, not apps you can remove
+    "org.python", "org.sparkle-project", "com.breakpad", "com.firebase", "com.crashlytics", "com.tcltk", "org.codehaus",
+    "net.java", "com.google.keystone", "com.google.googleupdater", "com.android", "com.jetbrains.jbr", "org.chromium", "org.swift", "org.cups", "com.plausiblelabs", "com.segment",
+]
