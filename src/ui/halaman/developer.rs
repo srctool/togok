@@ -13,7 +13,8 @@ impl Jendela {
             }
         }
         if baris.is_empty() {
-            return komponen::kosong(p, if k.sudah_pindai { t!("Nothing to clean") } else { t!("Looking for build folders and caches...") });
+            // yang sedang diperiksa disebut di kotak pesan
+            return if k.memindai() { self.daftar_bayangan(p) } else { komponen::kosong(p, t!("Nothing to clean")) };
         }
         baris.sort_by_key(|b| std::cmp::Reverse(b.1));
         let (terbesar, warna, sorot) = (baris[0].1.max(1), rgb(GRUP[DEVELOPER].warna), p.sorot);

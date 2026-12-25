@@ -31,6 +31,12 @@ path = "~/.cache/whisper"
 level = "tinjau"
 alasan = "Whisper models; downloaded again if still used"
 
+[[lokasi]]
+path = "~/.local/share/opencode/snapshot/*"
+level = "tinjau"
+alasan = "OpenCode snapshot, only used to undo its edits from back then"
+hari = 30   # yang lebih baru mungkin masih dipakai untuk undo
+
 [[catatan]]
 path = "~/.ollama/models"
 alasan = "Ollama models. Remove one with: ollama rm <name>"

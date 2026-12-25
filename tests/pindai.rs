@@ -270,3 +270,20 @@ fn flutter_yang_dipakai_tidak_muncul() {
     std::os::unix::fs::symlink(r.home.join("fvm/versions/5.0"), r.home.join("fvm/default")).unwrap();
     assert_eq!(kunci(&pindai(&r.cfg(), Cache), "~/fvm/versions/"), ["1.0"]);
 }
+
+#[test]
+fn lokasi_dengan_batas_umur_hanya_yang_lama() {
+    let r = Rumah::baru();
+    let di = |n: &str| r.home.join(".local/share/opencode/snapshot").join(n);
+    umur(&tulis(di("lama/objects/a"), "x"), 40);
+    umur(&tulis(di("campur/objects/a"), "x"), 40);
+    tulis(di("campur/objects/b"), "x");
+    let c = r.cfg();
+    let h = pindai(&c, Cache);
+    assert_eq!(kunci(&h, "~/.local/share/opencode/snapshot/"), ["lama"]);
+    let i = &h["~/.local/share/opencode/snapshot/lama"];
+    assert_eq!((i.level, alasan_tolak(i, &c)), (Level::Tinjau, None));
+    // dipakai lagi setelah dipindai
+    tulis(di("lama/objects/b"), "x");
+    assert_eq!(alasan_tolak(i, &c).unwrap().to_string(), "changed 0 days ago, may still be needed");
+}

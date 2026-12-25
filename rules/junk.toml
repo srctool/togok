@@ -60,3 +60,30 @@ path = "~/Library/Application Support/*/*/logs"
 kategori = "junk"
 level = "tinjau"
 alasan = "app logs, only needed to look into a problem"
+
+[[lokasi]]
+path = "~/Library/Application Support/*/Cache.noindex"
+kategori = "junk"
+level = "aman"
+alasan = "web cache, the app downloads it again"
+cek = "chromium"
+
+[[lokasi]]
+path = "~/Library/Application Support/Google/GoogleUpdater/crx_cache"
+kategori = "junk"
+level = "aman"
+alasan = "Google Updater downloads, fetched again when needed"
+
+[[lokasi]]
+path = "~/Library/Application Support/stremio-server/stremio-cache"
+kategori = "junk"
+level = "tinjau"
+alasan = "Stremio video cache, downloaded again when you watch"
+proses = ["Stremio.app/Contents/MacOS"]
+
+[[lokasi]]
+path = "~/Library/Application Support/VoiceStudio/runtime/.uv-cache"
+kategori = "junk"
+level = "tinjau"
+alasan = "VoiceStudio package cache, downloaded again if it reinstalls its engine"
+proses = ["VoiceStudio.app/Contents/MacOS"]

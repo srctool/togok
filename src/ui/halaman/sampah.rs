@@ -16,9 +16,10 @@ fn ringkas(benda: &[Benda]) -> Teks {
 
 impl Jendela {
     pub(in crate::ui) fn sampah(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
+        let melihat = self.pusat.melihat_sampah();
         let k = self.pusat.lihat();
         let isi = match &k.sampah {
-            None => return komponen::kosong(p, t!("Looking in the Trash...")),
+            None => return self.memuat(p, t!("Looking in the Trash...")),
             Some(Err(Galat::Dilarang)) => return Self::sampah_tertutup(p),
             Some(Err(Galat::Lain(s))) => return komponen::kosong(p, t!("The Trash could not be opened: {0}", s.clone())),
             Some(Ok(isi)) if isi.is_empty() => return komponen::kosong(p, t!("The Trash is empty.")),
@@ -28,7 +29,11 @@ impl Jendela {
             .child(
                 div().flex().items_center().gap_3().px_3().pb_1().text_size(px(11.)).text_color(p.redup)
                     .child(div().flex_1().child(t!("Everything you moved to the Trash in Finder.").to_string()))
-                    .child(komponen::tautan(p, "segarkan-trash", t!("Refresh")).on_click(cx.listener(|s, _, _, _| s.pusat.muat_sampah()))),
+                    .child(if melihat {
+                        self.pemutar(p, "melihat-trash")
+                    } else {
+                        komponen::tautan(p, "segarkan-trash", t!("Refresh")).on_click(cx.listener(|s, _, _, _| s.pusat.muat_sampah())).into_any_element()
+                    }),
             )
             .children(isi.iter().map(|b| {
                 div().flex_none().flex().items_center().gap_3().h(px(26.)).px_3()
@@ -49,8 +54,13 @@ impl Jendela {
 
     pub(in crate::ui) fn bilah_sampah(&self, p: &Palet, cx: &mut Context<Self>) -> Option<Div> {
         let isi = self.pusat.lihat().sampah.clone()?.ok().filter(|b| !b.is_empty())?;
-        let bisa = !self.sibuk();
-        Some(komponen::bilah(p, ringkas(&isi)).child(komponen::tombol_isi(p, "kosongkan", t!("Empty"), p.merah, bisa).when(bisa, |d| {
+        let kerja = self.kerja();
+        let (bilah, bisa) = (komponen::bilah(p, ringkas(&isi)), kerja.is_none());
+        if kerja == Some(Kerja::KosongkanTrash) {
+            return Some(bilah.child(self.tombol_berjalan(p, "mengosongkan", sebutan(Kerja::KosongkanTrash))));
+        }
+        let tombol = komponen::tombol_isi(p, "kosongkan", t!("Empty"), p.merah, bisa);
+        Some(bilah.child(komponen::berangka(tombol, isi.len(), rgba(komponen::DI_ATAS_WARNA)).when(bisa, |d| {
             d.on_click(cx.listener(move |s, _, _, cx| s.buka_dialog(Dialog::KosongkanTrash(isi.clone()), cx)))
         })))
     }
@@ -61,6 +71,7 @@ impl Jendela {
             ket: t!("This removes the files from disk. They cannot be restored."),
             badan: vec![],
             tombol: t!("Empty"),
+            batal: Some(t!("Cancel")),
             bahaya: true,
         }
     }

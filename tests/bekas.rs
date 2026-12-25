@@ -7,7 +7,8 @@ use togok::aturan::Config;
 use togok::bekas;
 use togok::pusat::Pusat;
 use togok::riwayat::Aksi;
-use togok::sisa;
+use togok::sisa::{self, Cara, IsiRoot, SisaRoot};
+use togok::t;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -203,4 +204,49 @@ fn folder_yang_dinamai_menurut_aplikasinya_ikut_ditemukan() {
     for i in v.iter().flat_map(|a| a.items()) {
         assert_eq!(alasan_tolak(&i, &c), None, "{}", i.path.display());
     }
+}
+
+fn akar(nama: &str, isi: &[(&str, Cara)]) -> SisaRoot {
+    let isi = isi.iter().map(|(p, cara)| IsiRoot { path: p.to_string(), jenis: t!("system-wide app data"), ukuran: 10, cara: *cara }).collect();
+    SisaRoot { nama: nama.into(), isi, catatan: None }
+}
+
+#[test]
+fn sisa_yang_butuh_root_masuk_daftar_aplikasinya() {
+    let r = Rumah::baru();
+    data(&r, &["Preferences/com.kopisusu.app.plist", "Preferences/com.uno.app.plist"]);
+    pernah(&r, &[("Teh Botol", "com.tehbotol.app")]);
+    let root = [
+        akar("Kopisusu", &[("/Library/LaunchDaemons/com.kopisusu.d.plist", Cara::HentikanLaluPindah)]),
+        akar("Tehbotol", &[("/Library/Tehbotol", Cara::Pindah)]),
+        akar("Uno", &[("/Library/Application Support/Uno", Cara::Pindah)]), // nama pendek harus persis sama
+        akar("Unotuk", &[("/Library/Application Support/Unotuk", Cara::Pindah)]),
+        akar("Kunci", &[("/Library/Security/SecurityAgentPlugins/Kunci.bundle", Cara::Tidak)]),
+        akar("/usr/local/bin", &[("/usr/local/bin/putus", Cara::Hapus)]),
+    ];
+    let mut v = bekas::hilang(&r.cfg(), &root);
+    v.iter_mut().for_each(|a| a.ukur());
+    let ringkas: Vec<_> = v.iter().map(|a| (a.nama.as_str(), a.data.len(), a.isi_root().count(), a.bisa_dibereskan())).collect();
+    assert_eq!(ringkas, [("Kopisusu", 1, 1, true), ("Kunci", 0, 1, false), ("Teh Botol", 0, 1, true), ("Uno", 1, 1, true), ("Unotuk", 0, 1, true)]);
+    assert!(v.iter().all(|a| a.total() >= 10));
+    // togok sendiri hanya memindah milik pengguna
+    let pindah: Vec<_> = v.iter().flat_map(|a| a.items()).map(|i| i.path).collect();
+    assert!(pindah.len() == 2 && pindah.iter().all(|p| p.starts_with(&r.home)), "{pindah:?}");
+}
+
+#[test]
+fn satu_perintah_untuk_semua_sisa_yang_dipilih() {
+    let dua = [
+        akar("A", &[("/Library/LaunchDaemons/com.a.d.plist", Cara::HentikanLaluPindah), ("/Library/Caches/Sama", Cara::Pindah), ("/Library/Security/x.bundle", Cara::Tidak)]),
+        akar("B", &[("/Library/Application Support/Sama", Cara::Pindah), ("/Library/Caches/It's", Cara::Pindah), ("/usr/local/bin/putus", Cara::Hapus)]),
+    ];
+    let x = sisa::perintah(dua.iter().flat_map(|r| &r.isi)).unwrap();
+    let w = "/Users/Shared/togok-root/Library";
+    assert_eq!(x, format!("sudo launchctl bootout system /Library/LaunchDaemons/com.a.d.plist; \
+        sudo mkdir -p '{w}/Application Support' {w}/Caches {w}/LaunchDaemons && \
+        sudo mv -n '/Library/Application Support/Sama' '{w}/Application Support' && \
+        sudo mv -n /Library/Caches/Sama '/Library/Caches/It'\"'\"'s' {w}/Caches && \
+        sudo mv -n /Library/LaunchDaemons/com.a.d.plist {w}/LaunchDaemons && \
+        sudo rm /usr/local/bin/putus"));
+    assert_eq!(sisa::perintah(&akar("C", &[("/Library/Security/x.bundle", Cara::Tidak)]).isi), None);
 }

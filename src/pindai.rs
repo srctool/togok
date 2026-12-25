@@ -307,10 +307,18 @@ fn pindai_lokasi(cfg: &Config, kategori: Kategori) -> Vec<Item> {
                 }
                 _ => {}
             }
-            items.push(Item::baru(kategori, p, l.level, alasan).dengan_proses(&l.proses).berjenis(&l.jenis));
+            items.push((Item::baru(kategori, p, l.level, alasan).dengan_proses(&l.proses).berjenis(&l.jenis), l.hari));
         }
     }
-    isi_ukuran(items, cfg)
+    let terukur = paralel(items, |(mut i, hari)| {
+        if i.abaikan(cfg) {
+            return Some(i);
+        }
+        let (ukuran, diubah) = ukur(&i.path);
+        i.ukuran = ukuran;
+        (hari == 0 || (sekarang() - diubah) / 86400 >= hari).then_some(i)
+    });
+    terukur.into_iter().flatten().collect()
 }
 
 fn pindai_catatan(cfg: &Config) -> Vec<Item> {

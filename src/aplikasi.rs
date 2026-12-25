@@ -7,7 +7,7 @@ use crate::aman;
 use crate::aturan::{Config, Kategori, Level};
 use crate::bahasa::Teks;
 use crate::pindai::Item;
-use crate::sisa::{bundel_di, info_bundel, norm, perintah_dengan_lokasi, subfolder, target_plist};
+use crate::sisa::{Cara, IsiRoot, SisaRoot, bundel_di, info_bundel, norm, perintah_dengan_lokasi, subfolder, target_plist};
 use crate::t;
 use crate::util::*;
 use std::collections::BTreeMap;
@@ -34,6 +34,8 @@ pub struct Aplikasi {
     pub ukuran: u64,
     pub data: Vec<(PathBuf, u64)>,
     pub ditahan: Vec<(PathBuf, Teks)>,
+    /// Sisanya di folder sistem. Ikut dipilih, tetapi dipindah lewat perintah yang disalin pengguna.
+    pub root: Vec<SisaRoot>,
     /// Alasan bundelnya tidak bisa dipindah oleh togok.
     pub kunci: Option<Teks>,
     pub catatan: Option<Teks>,
@@ -48,7 +50,35 @@ pub struct Aplikasi {
 
 impl Aplikasi {
     pub fn total(&self) -> u64 {
-        self.ukuran + self.data.iter().map(|d| d.1).sum::<u64>()
+        self.ukuran + self.data.iter().map(|d| d.1).sum::<u64>() + self.ukuran_root()
+    }
+
+    pub fn ukuran_root(&self) -> u64 {
+        self.root.iter().map(SisaRoot::ukuran).sum()
+    }
+
+    pub fn isi_root(&self) -> impl Iterator<Item = &IsiRoot> {
+        self.root.iter().flat_map(|r| &r.isi)
+    }
+
+    /// Sebagian sisanya bisa dipindah, tetapi hanya lewat perintah.
+    pub fn butuh_root(&self) -> bool {
+        self.isi_root().any(|i| i.cara != Cara::Tidak)
+    }
+
+    /// Ada data yang bisa dibereskan, oleh togok sendiri atau lewat perintah.
+    pub fn bisa_dibereskan(&self) -> bool {
+        !self.data.is_empty() || self.butuh_root()
+    }
+
+    /// Tidak ada apa pun lagi yang perlu ditampilkan.
+    pub fn bersih(&self) -> bool {
+        self.data.is_empty() && self.ditahan.is_empty() && self.root.is_empty()
+    }
+
+    /// Semua yang perlu dibaca sebelum memilihnya.
+    pub fn peringatan(&self) -> impl Iterator<Item = &Teks> {
+        self.kunci.iter().chain(&self.catatan).chain(self.root.iter().filter_map(|r| r.catatan.as_ref()))
     }
 
     pub fn ukur(&mut self) {

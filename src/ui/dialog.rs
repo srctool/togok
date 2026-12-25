@@ -7,6 +7,8 @@ pub(super) enum Dialog {
     HapusRiwayat,
     /// Hanya memberi tahu.
     PerintahTersalin(String),
+    /// (jumlah, perintah) untuk sisa di folder sistem yang ikut dipilih di Apps.
+    ButuhRoot(usize, String),
 }
 
 /// Isi dialog, disusun oleh halaman yang memintanya.
@@ -15,12 +17,15 @@ pub(super) struct IsiDialog {
     pub(super) ket: Teks,
     pub(super) badan: Vec<AnyElement>,
     pub(super) tombol: Teks,
-    /// Ada yang akan terhapus, jadi bisa dibatalkan.
+    /// Tulisan tombol untuk menutup tanpa melakukan apa-apa; None jika dialognya hanya memberi tahu.
+    pub(super) batal: Option<Teks>,
+    /// Ada yang akan terhapus.
     pub(super) bahaya: bool,
 }
 
 impl Jendela {
     pub(super) fn buka_dialog(&mut self, d: Dialog, cx: &mut Context<Self>) {
+        self.gulir_dialog.ke_atas();
         self.dialog = Some(d);
         cx.notify();
     }
@@ -32,6 +37,7 @@ impl Jendela {
             Dialog::KosongkanTrash(x) => self.mulai(|p| p.kosongkan_sampah(x), cx),
             Dialog::HapusRiwayat => self.mulai(|p| p.hapus_riwayat(), cx),
             Dialog::PerintahTersalin(_) => cx.notify(),
+            Dialog::ButuhRoot(_, x) => self.salin_perintah(x, cx),
         }
     }
 
@@ -41,6 +47,7 @@ impl Jendela {
             Dialog::KosongkanTrash(x) => self.dialog_sampah(x),
             Dialog::HapusRiwayat => self.dialog_riwayat(),
             Dialog::PerintahTersalin(x) => self.dialog_perintah(p, x),
+            Dialog::ButuhRoot(n, x) => self.dialog_butuh_root(p, *n, x),
         };
         let kartu = div().occlude().w(px(380.)).flex().flex_col().gap_3().p_4().rounded_xl().bg(p.kartu).border_1().border_color(p.garis).shadow_lg()
             .child(div().font_weight(FontWeight::BOLD).child(isi.judul.to_string()))
@@ -48,8 +55,8 @@ impl Jendela {
             .children(isi.badan)
             .child(
                 div().flex().items_center().justify_end().gap_3()
-                    .when(isi.bahaya, |d| {
-                        d.child(komponen::tombol(p, "batal", t!("Cancel"), true).on_click(cx.listener(|s, _, _, cx| {
+                    .when_some(isi.batal, |d, teks| {
+                        d.child(komponen::tombol(p, "batal", teks, true).on_click(cx.listener(|s, _, _, cx| {
                             s.dialog = None;
                             cx.notify();
                         })))

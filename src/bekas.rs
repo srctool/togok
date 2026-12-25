@@ -6,7 +6,7 @@
 //! ikut hanya jika ada buktinya: ciri aplikasi Electron, atau namanya tercatat di rules.
 use crate::aplikasi::*;
 use crate::aturan::Config;
-use crate::sisa::{self, AWALAN, AplikasiTerpasang, SisaRoot, UMUM, norm, perintah_dengan_lokasi, subfolder};
+use crate::sisa::{self, AWALAN, AplikasiTerpasang, Cara, SisaRoot, UMUM, norm, perintah_dengan_lokasi, subfolder};
 use crate::t;
 use crate::util::*;
 use std::collections::{BTreeMap, HashSet};
@@ -95,7 +95,7 @@ fn sekerabat(a: &str, b: &str) -> bool {
 
 /// Tambahkan data yang hanya cocok namanya. Dipakai baru-baru ini berarti bisa jadi milik alat lain.
 fn tambah_bernama(a: &mut Aplikasi, p: &Path, cfg: &Config) {
-    let hari = (sekarang() - ukur(p).1) / 86400;
+    let hari = umur_hari(p);
     let baru = (hari < BARU_HARI).then(|| t!("changed {0} days ago, may belong to something else", hari));
     match baru.or_else(|| tertahan(p, cfg)) {
         Some(s) => a.ditahan.push((p.to_path_buf(), s)),
@@ -219,22 +219,23 @@ pub fn root(cfg: &Config) -> Vec<SisaRoot> {
 }
 
 /// Aplikasi yang sudah tidak ada tetapi datanya masih tersisa. Ukurannya belum dihitung.
-/// Yang tersisa di folder sistem hanya disebut, karena memindahkannya butuh root.
+/// Sisa di folder sistem ikut aplikasinya, dan yang tidak dikenali punya barisnya sendiri.
 pub fn hilang(cfg: &Config, root: &[SisaRoot]) -> Vec<Aplikasi> {
     let apps = AplikasiTerpasang::baru(&cfg.folder_aplikasi);
     let pernah = pernah_dipasang(cfg, &apps);
     let mut hasil = kelompok(cfg, &apps, &pernah);
-    for r in root {
+    // symlink putus di /usr/local/bin bukan milik satu aplikasi, jadi tetap di halaman Needs root saja
+    for r in root.iter().filter(|r| r.isi.iter().any(|i| i.cara != Cara::Hapus)) {
         let n = norm(&r.nama);
-        let cocok = |nama: &str, id: &str| [norm(nama), norm(pembuat(id))].iter().any(|x| x.len() >= 5 && n.starts_with(x.as_str()));
-        let x = hasil.iter().position(|a| cocok(&a.nama, &a.id)).or_else(|| {
-            let x = pernah.iter().find(|x| cocok(&x.nama, &x.id))?;
-            hasil.push(bekas(cfg, x.nama.clone(), &vendor(&x.id), x.id.clone()));
-            Some(hasil.len() - 1)
+        let cocok = |nama: &str, id: &str| [norm(nama), norm(pembuat(id))].iter().any(|x| *x == n || (x.len() >= 5 && n.starts_with(x.as_str())));
+        let x = hasil.iter().position(|a| cocok(&a.nama, &a.id)).unwrap_or_else(|| {
+            hasil.push(match pernah.iter().find(|x| cocok(&x.nama, &x.id)) {
+                Some(x) => bekas(cfg, x.nama.clone(), &vendor(&x.id), x.id.clone()),
+                None => bekas(cfg, r.nama.clone(), &n, r.nama.clone()),
+            });
+            hasil.len() - 1
         });
-        if let Some(x) = x {
-            hasil[x].ditahan.extend(r.isi.iter().map(|(p, _)| (PathBuf::from(p), t!("needs root"))));
-        }
+        hasil[x].root.push(r.clone());
     }
     hasil.sort_by_key(|a| a.nama.to_lowercase());
     hasil

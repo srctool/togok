@@ -1,62 +1,121 @@
+<div align="center">
+
+<img src="docs/images/icon.png" width="96" alt="">
+
 # Togok
 
-Finds and removes what you no longer need on a Mac used for development: build output of old
-projects, tool caches, Xcode and Android leftovers, and data of apps you no longer have.
+**Keep your Mac light**
 
-Open `Togok.app`, or use the terminal:
+Finds and removes what you no longer need on a Mac used for development:<br>
+build output of old projects, tool caches, big files, and data of apps you no longer have.
 
-```bash
-./togok.sh --preview
-```
+<img src="docs/images/overview.png" width="800" alt="Overview page: 38.7 GB selected in 26 items, grouped into Developer, Caches, Logs and junk, App leftovers, and Old projects">
+
+</div>
 
 ## How it works
 
 1. **Scan** only reads the disk.
-2. **Stash** moves the items you chose to `~/.togok/karantina`, like `git stash`. Disk space is not freed yet, and everything can be restored.
+2. **Stash** moves what you chose to `~/.togok/karantina`, like `git stash`. Disk space is not freed yet, and everything can be restored.
 3. **Delete** removes stashed items from the disk and frees the space. It always asks first, and there is no way back.
 
-Every step is recorded in **History** (`--log`), like commits: an id, a title, and the full list of paths.
-`~` is stashed, `+` is restored, `-` is deleted. The file is `~/.togok/history.jsonl`. **Clear** removes the records only;
-everything in the stash can still be restored.
+Items marked *safe* are rebuilt automatically and are selected for you. Items that *need review* are never selected for you.
 
-Items marked *safe* are rebuilt automatically and are selected for you. Items that *need review* are
-never selected for you. Old projects with uncommitted, unpushed, or git-ignored local files are marked in red:
-you can still choose them, but after a permanent delete there is no other copy.
+## Install
 
-**Apps > Installed** lists every app with its data. Uninstall moves the app to the stash together with its caches, logs,
-crash reports, settings, and containers, so you can still undo it. Then it checks again and shows what is still there and
-why: data that another app or a terminal command also uses, data locked by macOS, or files that need root.
-Apps owned by root have to go to the Trash in Finder first; then *Stash data* takes the rest.
-Extra data folders per app are listed in `rules/aplikasi.toml`.
+There is no download yet, so build it from source. You need macOS, Rust 1.99 or later, and the Xcode command line tools.
 
-**Apps > Removed** lists apps that are gone but left data behind. It compares the installed apps with the bundle IDs in
-`~/Library` and with the macOS install history. A folder with a plain name, such as `LibreOffice`, is listed when there is
-proof that an app made it: it looks like an Electron app, or its name is under `nama_aplikasi` in `rules/alat.toml`.
-Other unknown folders of 5 MB or more are on **App leftovers**, for you to judge. When in doubt, for example when the same vendor still has an app here, the
-data is not listed. Nothing is selected for you, and data that changed in the last 14 days is not part of *Select all*.
-Names that are not apps, such as shared libraries, are listed under `bukan_sisa` in `rules/alat.toml`.
+```bash
+git clone https://github.com/srctool/togok.git
+cd togok
+./buat-app.sh
+./togok.sh --init
+```
 
-**Developer** groups build folders, package caches, and SDKs by project type (Flutter, Android, JavaScript, ...).
-The type comes from `jenis` in the rule files. Build output of active projects is listed but never selected for you;
-their dependencies, such as `node_modules`, are only listed. **Logs and junk** covers app logs and web caches, and
-skips apps that are open.
+`--init` creates `~/.togok/config.toml`. List the projects you still work on there, under `aktif`, and open the app:
 
-**Big files** lists every file of 1024 MB or more in your home folder; change the size in Settings. Only your own files can
-be stashed. App data, files in active projects, and files tracked by git are listed so you know about them. Debug
-symbols (`.dSYM`), Xcode archives, and virtual machines count as one item. Libraries such as Photos are skipped, and so are
-build folders, which are on the Developer page together with the APKs, dSYMs, and `libflutter.so` inside them.
+```bash
+open Togok.app
+```
 
-**Trash** shows what you moved to the Trash in Finder, and **Empty** deletes exactly the items you see. macOS does not let
-apps read the Trash, so Togok asks Finder. Allow that once when macOS asks.
+> [!NOTE]
+> Togok is not signed with an Apple Developer ID. A `Togok.app` that you build yourself opens normally. One that came from
+> another Mac is blocked the first time: open it once, then choose **Open Anyway** in System Settings > Privacy & Security.
 
-**Settings > Exclude** holds folders and files that Togok leaves alone: they are not scanned, stashed, or uninstalled, and
-the scan shows them as *ignored*. You can also point at an item in any list and choose **Exclude**, then **Undo** or
-**Include** to take it back. The list is `~/.togok/exclude`, one path per line.
+## What it finds
 
-Togok never runs `sudo`. *Needs root* explains what is left in system folders, and the terminal icon copies the command for
-you to run. It moves the files to `/Users/Shared/togok-root`, so you can still take them back.
+### Developer
 
-## Commands
+Build folders, package caches, and SDKs, grouped by project type such as Flutter, Android, or JavaScript.
+
+- Build output of active projects is listed but never selected for you.
+- Dependencies of active projects, such as `node_modules`, are only listed.
+
+<img src="docs/images/developer.png" width="800" alt="Developer page: Android, Xcode and Swift, Flutter, JavaScript, Rust, Python, and Go, each with its size">
+
+### Apps
+
+**Installed** lists every app with its data. Uninstall moves the app to the stash together with its caches, logs, crash
+reports, settings, and containers. Then it checks again and shows what is still there and why. Apps owned by root have to
+go to the Trash in Finder first; **Stash data** then takes the rest.
+
+**Removed** lists apps that are gone but left data behind.
+
+- It compares the installed apps with the bundle IDs in `~/Library` and with the macOS install history.
+- A folder with a plain name, such as `LibreOffice`, is listed only when there is proof that an app made it.
+- When in doubt, for example when the same vendor still has an app here, the data is not listed.
+- Nothing is selected for you, and data that changed in the last 14 days is not part of *Select all*.
+- What an app left in system folders is part of the same row, marked *needs root*.
+
+<img src="docs/images/apps.png" width="800" alt="Apps page, Removed tab: eight removed apps with the data they left behind, three of them selected">
+
+### Big files
+
+Every file of 1024 MB or more in your home folder. You can change the size in Settings.
+
+- Your own files can be stashed one by one.
+- A file inside a folder that the scan already offers, such as the Gradle cache, is shown as that folder.
+- Other app data, files in active projects, and files tracked by git are listed, but cannot be selected.
+- Debug symbols (`.dSYM`), Xcode archives, and virtual machines count as one item.
+
+<img src="docs/images/big-files.png" width="800" alt="Big files page: caches that are safe to stash first, then files that need your review">
+
+### And also
+
+- **Logs and junk**: app logs and web caches. Apps that are open are skipped.
+- **App leftovers**: unknown folders of 5 MB or more, for you to judge.
+- **Old projects**: whole project folders you no longer work on. Projects with uncommitted, unpushed, or git-ignored local
+  files are marked in red, because after a permanent delete there is no other copy.
+- **Trash**: what you moved to the Trash in Finder. **Empty** deletes exactly the items you see. Togok asks Finder for the
+  list, so macOS asks you to allow that once.
+
+## Undo and history
+
+Everything you stash stays in **Stash** until you restore or delete it, one item at a time or all together.
+
+<img src="docs/images/stash.png" width="800" alt="Stash page: twelve stashed items from two days, four of them selected to restore or delete">
+
+Every step is recorded in **History**, like commits: an id, a title, and the full list of paths. `~` is stashed, `+` is
+restored, `-` is deleted. **Clear** removes the records only; the stash stays as it is.
+
+<img src="docs/images/history.png" width="800" alt="History page: stash, restore, and delete steps with an id, title, time, and size">
+
+## Safety
+
+- Folders with keys, settings, or personal data are blocked in the code, so a mistake in a rule cannot open them.
+- Active projects are protected. Only their build folders are offered, and you have to choose them yourself.
+- **Settings > Exclude** holds folders and files that Togok leaves alone. You can also point at an item in any list and
+  choose **Exclude**. The list is `~/.togok/exclude`, one path per line.
+- Togok never runs `sudo`. **Needs root** explains what is left in system folders, and its terminal icon copies the command
+  for you to run. It moves the files to the same path under `/Users/Shared/togok-root`, so you can still take them back.
+
+## Terminal
+
+The same scan works without the window:
+
+```bash
+./togok.sh --preview
+```
 
 | Command | What it does |
 |---|---|
@@ -75,26 +134,9 @@ you to run. It moves the files to `/Users/Shared/togok-root`, so you can still t
 
 `--scan` and `--clean` also take `--category`, `--min-size`, and `--include-active`.
 
-## Install
-
-Build it from source. This needs Rust 1.99 or later and the Xcode command line tools.
-
-```bash
-./buat-app.sh
-```
-
-```bash
-./togok.sh --init
-```
-
-Then list the projects you still work on under `aktif` in `~/.togok/config.toml`.
-
-A `Togok.app` that was downloaded instead of built on the same Mac is blocked the first time, because it is not signed with an
-Apple Developer ID. Open it once, then choose **Open Anyway** in System Settings > Privacy & Security.
-
 ## Rules
 
-General rules are in `rules/*.toml` and are built into the app. Rules for one computer go in
+What Togok looks for is written in `rules/*.toml` and built into the app. Rules for one computer go in
 `~/.togok/config.toml` or `~/.togok/rules/*.toml`, in the same format:
 
 ```toml
@@ -102,15 +144,22 @@ General rules are in `rules/*.toml` and are built into the app. Rules for one co
 path = "~/.cache/some-tool"
 level = "aman"                # aman = safe, tinjau = needs review
 alasan = "some-tool cache"
+hari = 30                     # optional: only if nothing in it changed for 30 days
 
 [[artefak]]                   # a build folder inside projects
 nama = "out"
-jenis = "SomeTool"             # group on the Developer page
+jenis = "SomeTool"            # group on the Developer page
 penanda = ["some-tool.json"]  # must exist next to it
 ```
 
-Rules only decide what is offered. Folders with keys, settings, or personal data are blocked in
-`src/aman.rs`, so a mistake in a rule cannot open them.
+| File | What it holds |
+|---|---|
+| `rules/aplikasi.toml` | extra data folders per app |
+| `rules/alat.toml` | `nama_aplikasi`: app folders with a plain name; `bukan_sisa`: names that are not apps |
+| `rules/berkas.toml` | file types and packages for Big files |
+| other files | caches and build folders per language or tool |
+
+Rules only decide what is offered. The safety checks in `src/aman.rs` always have the last word.
 
 ## Development
 
@@ -118,8 +167,17 @@ Rules only decide what is offered. Folders with keys, settings, or personal data
 cargo test
 ```
 
-The tests use a temporary home folder. `src/aman.rs` holds the safety checks, `src/pindai.rs` the scanner,
-`src/karantina.rs` moving, restoring, and deleting, `src/aplikasi.rs` installed apps, `src/bekas.rs` removed apps,
-`src/besar.rs` big files, `src/sampah.rs` the Trash, `src/kecuali.rs` the Exclude list, `src/setelan.rs` the settings,
-`src/riwayat.rs` the history, and `src/pusat.rs` the state shared with the window. The window (GPUI) is in `src/ui/`, with
-one file per page in `src/ui/halaman/`.
+The tests use a temporary home folder and never touch your files.
+
+| Path | What it does |
+|---|---|
+| `src/aman.rs` | safety checks |
+| `src/pindai.rs`, `src/besar.rs` | the scanner and big files |
+| `src/aplikasi.rs`, `src/bekas.rs`, `src/sisa.rs` | installed apps, removed apps, and what they left behind |
+| `src/karantina.rs`, `src/riwayat.rs` | stash, restore, delete, and the history |
+| `src/sampah.rs`, `src/kecuali.rs`, `src/setelan.rs` | Trash, Exclude, and settings |
+| `src/terminal.rs` | the terminal commands |
+| `src/pusat.rs` | the state shared with the window |
+| `src/ui/` | the window (GPUI), one file per page in `src/ui/halaman/` |
+
+The screenshots show sample data.

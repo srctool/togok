@@ -156,6 +156,9 @@ pub struct Lokasi {
     #[serde(default)]
     pub proses: Vec<String>,
     pub cek: Option<Cek>,
+    /// Hanya ditawarkan jika isinya tidak berubah selama sekian hari.
+    #[serde(default)]
+    pub hari: i64,
 }
 
 /// Folder besar yang hanya disebut, tidak pernah dihapus.
@@ -537,11 +540,15 @@ impl Config {
         glob::glob(&penuh).map(|g| g.flatten().collect()).unwrap_or_default()
     }
 
-    /// True jika path persis cocok dengan salah satu aturan lokasi di kategori itu.
     pub fn sesuai_lokasi(&self, p: &Path, kategori: Kategori) -> bool {
-        let Ok(rel) = p.strip_prefix(&self.home) else { return false };
+        self.lokasi_untuk(p, kategori).is_some()
+    }
+
+    /// Aturan lokasi di kategori itu yang persis cocok dengan path ini.
+    pub fn lokasi_untuk(&self, p: &Path, kategori: Kategori) -> Option<&Lokasi> {
+        let rel = p.strip_prefix(&self.home).ok()?;
         let opsi = glob::MatchOptions { require_literal_separator: true, ..Default::default() };
-        self.aturan.lokasi.iter().filter(|l| l.kategori == kategori).any(|l| {
+        self.aturan.lokasi.iter().filter(|l| l.kategori == kategori).find(|l| {
             let ekor = l.path.strip_prefix("~/").unwrap_or(&l.path);
             glob::Pattern::new(ekor).is_ok_and(|g| g.matches_path_with(rel, opsi))
         })

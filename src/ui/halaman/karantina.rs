@@ -97,24 +97,27 @@ impl Jendela {
         let kena = k.karantina.iter().filter(|c| semua || self.pilih_karantina.contains(&c.isi.karantina));
         let (n, u) = kena.fold((0, 0), |(n, u), c| (n + 1, u + c.isi.ukuran));
         drop(k);
-        let bisa = !self.sibuk();
+        let kerja = self.kerja();
+        let bisa = kerja.is_none();
         // tanpa pilihan, keduanya berlaku untuk seluruh isi Stash
         let teks = if semua { t!("All {0}, {1}", item(n), ukuran_ui(u)) } else { t!("{0} selected, {1}", item(n), ukuran_ui(u)) };
-        Some(
-            komponen::bilah(p, teks)
-                .child(komponen::tombol(p, "pulihkan", t!("Restore"), bisa).when(bisa, |d| {
-                    d.on_click(cx.listener(|s, _, _, cx| {
-                        let x = s.sasaran_karantina();
-                        s.mulai(|p| p.pulihkan(x), cx);
-                    }))
-                }))
-                .child(komponen::tombol_isi(p, "hapus", t!("Delete"), p.merah, bisa).when(bisa, |d| {
-                    d.on_click(cx.listener(|s, _, _, cx| {
-                        let x = s.sasaran_karantina();
-                        s.buka_dialog(Dialog::HapusStash(x), cx);
-                    }))
-                })),
-        )
+        let bilah = komponen::bilah(p, teks);
+        if let Some(j @ (Kerja::Pulihkan | Kerja::Hapus)) = kerja {
+            return Some(bilah.child(self.tombol_berjalan(p, "stash-berjalan", sebutan(j))));
+        }
+        let pulihkan = komponen::berangka(komponen::tombol(p, "pulihkan", t!("Restore"), bisa), n, p.garis).when(bisa, |d| {
+            d.on_click(cx.listener(|s, _, _, cx| {
+                let x = s.sasaran_karantina();
+                s.mulai(|p| p.pulihkan(x), cx);
+            }))
+        });
+        let hapus = komponen::berangka(komponen::tombol_isi(p, "hapus", t!("Delete"), p.merah, bisa), n, rgba(komponen::DI_ATAS_WARNA)).when(bisa, |d| {
+            d.on_click(cx.listener(|s, _, _, cx| {
+                let x = s.sasaran_karantina();
+                s.buka_dialog(Dialog::HapusStash(x), cx);
+            }))
+        });
+        Some(bilah.child(pulihkan).child(hapus))
     }
 
     pub(in crate::ui) fn dialog_karantina(&self, p: &Palet, sasaran: &[PathBuf]) -> IsiDialog {
@@ -129,7 +132,7 @@ impl Jendela {
                 .when(tunggal.len() > 5, |d| d.child(t!("and {0} more", tunggal.len() - 5).to_string()))
                 .into_any_element()
         });
-        let rincian = div().id("rincian-hapus").max_h(px(220.)).overflow_y_scroll().flex().flex_col().children(per_jenis(kena.iter().copied()).into_iter().map(|(j, isi)| {
+        let rincian = div().id("rincian-hapus").flex().flex_col().children(per_jenis(kena.iter().copied()).into_iter().map(|(j, isi)| {
             div().flex_none().flex().gap_4().py(px(3.)).text_sm()
                 .child(div().flex_1().min_w_0().child(j))
                 .child(div().flex_none().text_color(p.redup).child(item(isi.len()).to_string()))
@@ -138,8 +141,9 @@ impl Jendela {
         IsiDialog {
             judul: t!("Delete {0}, {1}?", item(kena.len()), ukuran_ui(total)),
             ket: t!("This removes the files from disk. They cannot be restored."),
-            badan: peringatan.into_iter().chain([rincian.into_any_element()]).collect(),
+            badan: peringatan.into_iter().chain([self.gulir_dialog.bungkus(p, rincian.pr_3()).max_h(px(220.)).into_any_element()]).collect(),
             tombol: t!("Delete"),
+            batal: Some(t!("Cancel")),
             bahaya: true,
         }
     }

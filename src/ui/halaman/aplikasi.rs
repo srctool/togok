@@ -4,10 +4,11 @@ use super::*;
 impl Jendela {
     /// Dua daftar: yang terpasang, dan yang sudah dihapus tetapi datanya masih ada.
     pub(in crate::ui) fn aplikasi(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
-        let sibuk = self.sibuk();
+        let kerja = self.kerja();
+        let sibuk = kerja.is_some();
         let mengukur = self.pusat.mengukur_aplikasi();
         let k = self.pusat.lihat();
-        let Some(semua) = &k.aplikasi else { return komponen::kosong(p, t!("Looking for apps...")) };
+        let Some(semua) = &k.aplikasi else { return self.memuat(p, t!("Looking for apps...")) };
         let (terang, sorot) = (p.teks, p.sorot);
         let tab = |id: &'static str, judul: Teks, bekas: bool| {
             let aktif = self.lihat_bekas == bekas;
@@ -25,11 +26,11 @@ impl Jendela {
         let kecuali = self.pusat.cfg.kecuali.daftar();
         let total = ukuran_ui(daftar.iter().map(|a| a.total()).sum());
         let ringkas = if mengukur {
-            t!("Measuring...")
+            self.sedang(p, "mengukur", t!("Measuring..."))
         } else if self.lihat_bekas {
-            t!("{0} left behind by apps that are no longer on this Mac. Nothing is selected for you.", total)
+            div().child(t!("{0} left behind by apps that are no longer on this Mac. Nothing is selected for you.", total).to_string())
         } else {
-            t!("{0} with their data. Apple apps are not listed.", total)
+            div().child(t!("{0} with their data. Apple apps are not listed.", total).to_string())
         };
         let mut d = div().flex().flex_col().text_sm()
             .child(
@@ -49,7 +50,7 @@ impl Jendela {
                         )
                     }),
             )
-            .child(div().px_3().pt_2().pb_1().text_size(px(11.)).text_color(p.redup).child(ringkas.to_string()));
+            .child(ringkas.px_3().pt_2().pb_1().text_size(px(11.)).text_color(p.redup));
         if daftar.is_empty() && !mengukur {
             d = d.child(komponen::kosong(p, if self.lihat_bekas { t!("No data of removed apps was found.") } else { t!("No apps found.") }));
         }
@@ -69,11 +70,15 @@ impl Jendela {
             // yang terpasang diwakili bundelnya; yang sudah dihapus tinggal datanya
             let (milik, sebutan) = if !a.bekas {
                 (vec![a.path.clone()], a.nama.clone())
-            } else if a.data.is_empty() {
-                (a.ditahan.iter().map(|d| d.0.clone()).filter(|x| kecuali.contains(x)).collect(), t!("Data of {0}", &a.nama).to_string())
             } else {
-                (a.data.iter().map(|d| d.0.clone()).collect(), t!("Data of {0}", &a.nama).to_string())
+                let sistem = a.isi_root().map(|i| PathBuf::from(&i.path)).filter(|x| x.is_absolute());
+                let mut milik: Vec<PathBuf> = a.data.iter().map(|d| d.0.clone()).chain(sistem).collect();
+                if milik.is_empty() {
+                    milik = a.ditahan.iter().map(|d| d.0.clone()).filter(|x| kecuali.contains(x)).collect();
+                }
+                (milik, t!("Data of {0}", &a.nama).to_string())
             };
+            let dipindah = kerja == Some(Kerja::Copot) && self.dicopot.contains(&a.path);
             d = d.child(
                 komponen::baris_tipis(p, ("app", n)).group(BARIS)
                     .on_click(cx.listener(move |s, _, _, cx| {
@@ -81,7 +86,7 @@ impl Jendela {
                         cx.notify();
                     }))
                     .when(a.bekas, |d| {
-                        let bisa = !a.data.is_empty();
+                        let bisa = a.bisa_dibereskan();
                         d.child(div().id(("centang-app", n)).flex_none().p_1().when(!bisa, |d| d.opacity(0.3)).child(komponen::kotak(p, p.biru, tanda)).when(bisa, |d| {
                             d.on_click(cx.listener(move |s, _, _, cx| {
                                 cx.stop_propagation();
@@ -95,18 +100,19 @@ impl Jendela {
                     .child(div().flex_none().size(px(18.)).flex().items_center().justify_center().child(gambar))
                     .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(a.nama.clone()))
                     .when(!milik.is_empty(), |d| d.child(Self::kecualikan_ini(p, ("kecuali-app", n), sebutan, milik, &kecuali, cx)))
+                    .when(a.butuh_root(), |d| d.child(div().flex_none().text_size(px(11.)).text_color(p.kuning).child(t!("needs root").to_string())))
                     .children(kapan.map(|t| div().flex_none().text_size(px(11.)).text_color(p.redup).child(t.to_string())))
-                    .child(if a.terukur { komponen::ukuran(a.total()) } else { komponen::ukuran(0).invisible() })
-                    .child(div().flex_none().w(px(10.)).text_color(p.redup).child(if terbuka { "⌄" } else { "›" })),
+                    .child(if a.terukur { komponen::ukuran(a.total()) } else { self.ukuran_menyusul(p, ("app-menyusul", n)) })
+                    .child(if dipindah { self.pemutar(p, ("dipindah", n)) } else { div().flex_none().w(px(12.)).text_color(p.redup).child(if terbuka { "⌄" } else { "›" }).into_any_element() }),
             );
             if terbuka {
-                d = d.child(self.isi_aplikasi(p, n, a, sibuk, &kecuali, cx));
+                d = d.child(self.isi_aplikasi(p, n, a, (sibuk, dipindah), &kecuali, cx));
             }
         }
         d
     }
 
-    pub(in crate::ui) fn isi_aplikasi(&self, p: &Palet, n: usize, a: &Aplikasi, sibuk: bool, kecuali: &[PathBuf], cx: &mut Context<Self>) -> Div {
+    pub(in crate::ui) fn isi_aplikasi(&self, p: &Palet, n: usize, a: &Aplikasi, (sibuk, dipindah): (bool, bool), kecuali: &[PathBuf], cx: &mut Context<Self>) -> Div {
         let ada = !a.bekas;
         let mut nomor = 0usize;
         let mut baris = |path: &PathBuf, kiri: String, kanan: String, bisa: bool| {
@@ -122,64 +128,90 @@ impl Jendela {
             daftar.push(baris(&a.path, singkat(&a.path), ukuran_ui(a.ukuran), true));
         }
         daftar.extend(a.data.iter().map(|(x, u)| baris(x, singkat(x), ukuran_ui(*u), true)));
+        daftar.extend(a.isi_root().map(|i| {
+            let x = PathBuf::from(&i.path);
+            // yang tidak bisa dipindah lewat perintah cukup disebut jenisnya; caranya ada di peringatan
+            let ket = if i.cara == Cara::Tidak { i.jenis.clone() } else { t!("needs root") };
+            let kanan = if i.ukuran > 0 { t!("{0}, {1}", ket, ukuran_ui(i.ukuran)) } else { ket };
+            baris(&x, i.path.clone(), kanan.to_string(), x.is_absolute())
+        }));
         daftar.extend(a.ditahan.iter().map(|(x, s)| {
             baris(x, t!("Kept: {0} ({1})", singkat(x), s.clone()).to_string(), String::new(), kecuali.contains(x)).opacity(0.75)
         }));
         let (lihat, copot) = (a.path.clone(), a.path.clone());
         // aplikasi yang terkunci baru bisa dilanjutkan setelah dibuang lewat Finder
-        let bisa = !sibuk && a.terukur && if ada { a.kunci.is_none() } else { !a.data.is_empty() };
-        let catatan: Vec<&Teks> = a.kunci.iter().chain(&a.catatan).collect();
+        let bisa = !sibuk && a.terukur && if ada { a.kunci.is_none() } else { a.bisa_dibereskan() };
         div().flex().flex_col().gap(px(2.)).ml_3().mr_3().mb_2().pl_3().py_1().border_l_1().border_color(p.garis).text_size(px(11.)).text_color(p.redup)
             .children(daftar)
-            .children(catatan.into_iter().map(|s| div().text_color(p.kuning).child(s.to_string())))
+            .children(a.peringatan().map(|s| div().text_color(p.kuning).child(s.to_string())))
             .child(
                 div().flex().items_center().gap_2().pt_1()
                     .child(div().flex_1().min_w_0().child(if ada { t!("Everything above moves to the stash, except what is kept.") } else { t!("The app is gone. Its data was found by the name {0}.", &a.id) }.to_string()))
                     .when(ada, |d| d.child(komponen::tombol(p, ("lihat-app", n), t!("Show"), true).on_click(move |_, _, cx| cx.reveal_path(&lihat))))
-                    .child(komponen::tombol(p, ("copot", n), if ada { t!("Uninstall") } else { t!("Stash data") }, bisa).when(bisa, |d| {
-                        d.on_click(cx.listener(move |s, _, _, cx| {
-                            s.root_diminta = false;
-                            let x = copot.clone();
-                            s.mulai(|p| p.copot(vec![x]), cx);
-                        }))
-                    })),
+                    .child(if dipindah {
+                        self.tombol_berjalan(p, ("menyalin", n), if ada { t!("Uninstalling...") } else { sebutan(Kerja::Copot) }).text_size(px(11.5)).into_any_element()
+                    } else {
+                        komponen::tombol(p, ("copot", n), if ada { t!("Uninstall") } else { t!("Stash data") }, bisa)
+                            .when(bisa, |d| d.on_click(cx.listener(move |s, _, _, cx| s.bereskan_aplikasi(vec![copot.clone()], cx))))
+                            .into_any_element()
+                    }),
             )
+    }
+
+    /// Yang milik pengguna langsung dipindah. Yang di folder sistem ditawarkan sebagai satu perintah.
+    fn bereskan_aplikasi(&mut self, kena: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let (langsung, jumlah, perintah) = {
+            let k = self.pusat.lihat();
+            let apps: Vec<&Aplikasi> = k.aplikasi.iter().flatten().filter(|a| kena.contains(&a.path)).collect();
+            let akar = || apps.iter().flat_map(|a| a.isi_root()).filter(|i| i.cara != Cara::Tidak);
+            let langsung: Vec<PathBuf> = apps.iter().filter(|a| !a.bekas || !a.data.is_empty()).map(|a| a.path.clone()).collect();
+            (langsung, akar().count(), sisa::perintah(akar()))
+        };
+        if !langsung.is_empty() {
+            (self.root_diminta, self.dicopot) = (false, langsung.clone());
+            self.mulai(|p| p.copot(langsung), cx);
+        }
+        if let Some(x) = perintah {
+            self.buka_dialog(Dialog::ButuhRoot(jumlah, x), cx);
+        }
     }
 
     /// Hanya di tab Removed: di sana beberapa aplikasi bisa dipilih sekaligus.
     pub(in crate::ui) fn bilah_aplikasi(&self, p: &Palet, cx: &mut Context<Self>) -> Option<Div> {
         let k = self.pusat.lihat();
-        let semua: Vec<&Aplikasi> = k.aplikasi.iter().flatten().filter(|a| self.lihat_bekas && a.bekas && !a.data.is_empty()).collect();
+        let semua: Vec<&Aplikasi> = k.aplikasi.iter().flatten().filter(|a| self.lihat_bekas && a.bekas && a.bisa_dibereskan()).collect();
         if semua.is_empty() {
             return None;
         }
         // yang baru saja berubah mungkin masih dipakai, jadi harus dipilih sendiri
-        let aman: HashSet<PathBuf> = semua.iter().filter(|a| a.catatan.is_none()).map(|a| a.path.clone()).collect();
+        let aman: HashSet<PathBuf> = semua.iter().filter(|a| a.peringatan().next().is_none()).map(|a| a.path.clone()).collect();
         let kena: Vec<PathBuf> = semua.iter().map(|a| a.path.clone()).filter(|p| self.pilih_bekas.contains(p)).collect();
-        let u = semua.iter().filter(|a| self.pilih_bekas.contains(&a.path)).map(|a| a.total()).sum();
+        let jumlah = |f: fn(&Aplikasi) -> u64| semua.iter().filter(|a| self.pilih_bekas.contains(&a.path)).map(|a| f(a)).sum::<u64>();
+        let (u, akar) = (jumlah(Aplikasi::total), jumlah(Aplikasi::ukuran_root));
         drop(k);
         let teks = match kena.len() {
             0 => t!("Nothing selected"),
             1 => t!("1 app selected, {0}", ukuran_ui(u)),
             n => t!("{0} apps selected, {1}", n, ukuran_ui(u)),
         };
-        let (kosongkan, bisa) = (!kena.is_empty(), !kena.is_empty() && !self.sibuk());
+        let teks = if akar > 0 { t!("{0} ({1} needs root)", teks, ukuran_ui(akar)) } else { teks };
+        let kerja = self.kerja();
+        let (kosongkan, bisa) = (!kena.is_empty(), !kena.is_empty() && kerja.is_none());
         let bisa_pilih = kosongkan || !aman.is_empty();
+        let bilah = komponen::bilah(p, teks);
+        if kerja == Some(Kerja::Copot) {
+            return Some(bilah.child(self.tombol_berjalan(p, "bekas-berjalan", sebutan(Kerja::Copot))));
+        }
+        let simpan = komponen::berangka(komponen::tombol_isi(p, "simpan-bekas", t!("Stash"), p.biru, bisa), kena.len(), rgba(komponen::DI_ATAS_WARNA));
         Some(
-            komponen::bilah(p, teks)
+            bilah
                 .child(komponen::tombol(p, "pilih-semua", if kosongkan { t!("Select none") } else { t!("Select all") }, bisa_pilih).when(bisa_pilih, |d| {
                     d.on_click(cx.listener(move |s, _, _, cx| {
                         s.pilih_bekas = if kosongkan { HashSet::new() } else { aman.clone() };
                         cx.notify();
                     }))
                 }))
-                .child(komponen::tombol_isi(p, "simpan-bekas", t!("Stash"), p.biru, bisa).when(bisa, |d| {
-                    d.on_click(cx.listener(move |s, _, _, cx| {
-                        s.root_diminta = false;
-                        let kena = kena.clone();
-                        s.mulai(|p| p.copot(kena), cx);
-                    }))
-                })),
+                .child(simpan.when(bisa, |d| d.on_click(cx.listener(move |s, _, _, cx| s.bereskan_aplikasi(kena.clone(), cx))))),
         )
     }
 }

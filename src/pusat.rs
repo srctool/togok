@@ -12,7 +12,7 @@ use crate::sampah::{self, Benda, Galat};
 use crate::sisa::{AplikasiTerpasang, SisaRoot};
 use crate::t;
 use crate::util::*;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -120,6 +120,10 @@ const URUTAN: [&[Kategori]; 7] = [
 ];
 
 impl Keadaan {
+    pub fn memindai(&self) -> bool {
+        matches!(self.kerja, Some((Kerja::Pindai, _)))
+    }
+
     /// Ganti item yang kena `lama` dengan `baru`.
     fn ganti_items(&mut self, lama: impl Fn(&Item) -> bool, baru: Vec<Item>) {
         self.items.retain(|_, i| !lama(i));
@@ -127,6 +131,17 @@ impl Keadaan {
         let Self { items, tertahan, semula, .. } = self;
         tertahan.retain(|id, _| items.contains_key(id));
         semula.retain(|id, _| items.contains_key(id));
+    }
+
+    /// Yang ditampilkan di Big files. File yang tidak bisa dipilih sendiri diwakili folder dari hasil
+    /// pemindaian yang memuatnya, karena folder itu bisa dipilih atau punya penjelasan yang lebih tepat.
+    pub fn tampil_besar(&self) -> HashSet<Id> {
+        let (besar, lain): (Vec<_>, Vec<_>) = self.items.iter().partition(|(_, i)| i.kategori == Kategori::Besar);
+        let wakil = |b: &Item| {
+            let memuat = lain.iter().filter(|(_, w)| !w.diabaikan && di_dalam(&b.path, &w.path));
+            memuat.max_by_key(|(_, w)| (w.level != Level::Catatan, w.path.as_os_str().len())).map(|(id, _)| **id)
+        };
+        besar.iter().map(|(id, b)| if b.level == Level::Catatan && !b.diabaikan { wakil(b).unwrap_or(**id) } else { **id }).collect()
     }
 
     fn tambah_items(&mut self, baru: Vec<Item>) {
@@ -391,7 +406,7 @@ impl Pusat {
                 ingat.retain(|a| !a.path.exists() && a.data.iter().any(|d| d.0.exists()) && !hilang.iter().any(|h| h.path == a.path));
                 ingat.iter_mut().for_each(|a| (a.bekas, a.kunci) = (true, None));
                 hilang.iter_mut().for_each(|h| h.data.retain(|d| !ingat.iter().any(|a| a.data.iter().any(|x| x.0 == d.0))));
-                hilang.retain(|h| !h.data.is_empty() || !h.ditahan.is_empty());
+                hilang.retain(|h| !h.bersih());
                 let mut semua: Vec<Aplikasi> = apps.into_iter().chain(ingat).chain(hilang).collect();
                 if !ukur_ulang {
                     for a in &mut semua {
@@ -431,6 +446,10 @@ impl Pusat {
     pub fn diam(&self) -> bool {
         let k = self.lihat();
         k.kerja.is_none() && !k.mengukur && !k.memuat_sampah && !matches!(k.besar, Pencarian::Berjalan { .. })
+    }
+
+    pub fn melihat_sampah(&self) -> bool {
+        self.lihat().memuat_sampah
     }
 
     pub fn mengukur_aplikasi(&self) -> bool {
@@ -476,7 +495,7 @@ impl Pusat {
         self.ubah(|k| {
             k.root = None;
             let Some(v) = &mut k.aplikasi else { return };
-            if !app.bekas || !app.data.is_empty() || !app.ditahan.is_empty() {
+            if !app.bekas || !app.bersih() {
                 v.iter_mut().filter(|a| a.path == app.path).for_each(|a| *a = app.clone());
             } else {
                 v.retain(|a| a.path != app.path);

@@ -112,6 +112,12 @@ pub fn alasan_tolak(item: &Item, cfg: &Config) -> Option<Teks> {
     if !lokasi_sah {
         return tolak("outside the allowed locations");
     }
+    if let Some(l) = cfg.lokasi_untuk(p, item.kategori).filter(|l| l.hari > 0) {
+        let hari = umur_hari(p);
+        if hari < l.hari {
+            return Some(t!("changed {0} days ago, may still be needed", hari));
+        }
+    }
     // SAFETY: getuid tidak pernah gagal.
     if meta.uid() != unsafe { libc::getuid() } {
         return tolak("not owned by you (needs root)");

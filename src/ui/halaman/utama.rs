@@ -4,7 +4,9 @@ use super::*;
 impl Jendela {
     pub(in crate::ui) fn utama(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
         let k = self.pusat.lihat();
-        let (sibuk, sudah) = (k.kerja.is_some(), k.sudah_pindai);
+        let (kerja, sudah) = (k.kerja.as_ref().map(|k| k.0), k.sudah_pindai);
+        let sibuk = kerja.is_some();
+        let n = self.dipilih.iter().filter(|id| k.items.get(id).is_some_and(|i| grup(i).is_some())).count();
         let hasil = k.hasil.as_ref().filter(|(j, _)| self.selesai && *j == Kerja::Bersihkan).map(|(_, h)| h.clone());
         let baris = self.baris_grup(p, &k, cx);
         let info: u64 = k.items.values().filter(|i| i.kategori == Kategori::Note).map(|i| i.ukuran).sum();
@@ -39,7 +41,10 @@ impl Jendela {
                     .children(dilewati(p, &h).map(|d| d.max_w(px(220.))))
             }
             _ => bawah
-                .child(komponen::tombol_isi(p, "bersihkan", t!("Stash"), p.biru, bisa).px(px(20.)).when(bisa, |d| {
+                .child(if kerja == Some(Kerja::Bersihkan) {
+                    self.tombol_berjalan(p, "menyimpan", sebutan(Kerja::Bersihkan)).into_any_element()
+                } else {
+                    komponen::berangka(komponen::tombol_isi(p, "bersihkan", t!("Stash"), p.biru, bisa).px(px(20.)), n, rgba(komponen::DI_ATAS_WARNA)).when(bisa, |d| {
                     d.on_click(cx.listener(|s, _, _, cx| {
                         // pilihan di Big files tidak terlihat di sini, jadi tidak ikut
                         let ids = {
@@ -49,7 +54,8 @@ impl Jendela {
                         (s.selesai, s.disorot) = (true, None);
                         s.mulai(|x| x.bersihkan(ids), cx);
                     }))
-                }))
+                    }).into_any_element()
+                })
                 .child(div().max_w(px(190.)).text_center().text_size(px(11.)).text_color(p.redup).child(t!("You can restore it from Stash").to_string()))
                 .when(!sibuk, |d| {
                     d.child(komponen::tombol(p, "pindai", t!("Scan again"), true).on_click(cx.listener(|s, _, _, cx| {
@@ -62,7 +68,7 @@ impl Jendela {
         div().flex_1().min_h_0().flex().items_center().gap_8().px_6().pb_5()
             .child(div().flex_none().w(px(225.)).flex().flex_col().items_center().gap_4().child(self.cincin(p)).child(bawah))
             .child(
-                div().id("daftar").flex_1().min_w_0().max_h_full().overflow_y_scroll().flex().flex_col().gap_1()
+                self.gulir.bungkus(p, div().id("daftar").flex().flex_col().gap_1()
                     .children(baris)
                     .when(info > 0 && sudah, |d| {
                         d.child(tautan("info", t!("{0} more is managed by its own apps", ukuran_ui(info))).mt_2().on_click(cx.listener(|s, _, _, cx| s.buka(Layar::Info, cx))))
@@ -70,7 +76,7 @@ impl Jendela {
                     .when(abai > 0, |d| {
                         let teks = if abai == 1 { t!("1 ignored") } else { t!("{0} ignored", abai) };
                         d.child(tautan("abai", teks).on_click(cx.listener(|s, _, _, cx| s.buka(Layar::Setelan, cx))))
-                    }),
+                    })).flex_1().min_w_0().max_h_full(),
             )
     }
 
@@ -84,17 +90,12 @@ impl Jendela {
 
         let gambar = div().absolute().inset_0();
         let gambar = if sibuk.is_some() {
-            let putar = move |d: Div, t: f32| d.child(komponen::anel(vec![(t, t + 0.22, biru, 8.)], jalur));
-            if self.gerak {
-                gambar.with_animation("putar", Animation::new(Duration::from_millis(1400)).repeat(), putar).into_any_element()
-            } else {
-                putar(gambar, 0.).into_any_element()
-            }
+            self.berulang("putar", Duration::from_millis(1400), gambar, move |d, t| d.child(komponen::anel(vec![(t, t + 0.22, biru, 8.)], jalur, 8.)))
         } else {
             let penuh = hasil.is_some_and(|h| h.0 > 0);
             let isi = move |d: Div, t: f32| {
                 if penuh {
-                    return d.child(komponen::anel(vec![(0., t, rgb(0x3fae6a), 8.)], jalur));
+                    return d.child(komponen::anel(vec![(0., t, rgb(0x3fae6a), 8.)], jalur, 8.));
                 }
                 let kini: Vec<f32> = (0..N).map(|i| dari[i] + (ke[i] - dari[i]) * t).collect();
                 let total = kini.iter().sum::<f32>().max(1.);
@@ -106,7 +107,7 @@ impl Jendela {
                     (mulai, awal, warna, if disorot == Some(i) { 11. } else { 8. })
                 });
                 let busur = busur.collect();
-                d.child(komponen::anel(busur, jalur))
+                d.child(komponen::anel(busur, jalur, 8.))
             };
             if self.gerak {
                 let kunci = if penuh { ("selesai", 0) } else { ("cincin", self.ubahan) };
@@ -137,6 +138,7 @@ impl Jendela {
     }
 
     pub(in crate::ui) fn baris_grup(&self, p: &Palet, k: &Keadaan, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let memindai = k.memindai();
         let mut hasil = Vec::new();
         for (g, grup) in GRUP.iter().enumerate() {
             let isi: Vec<(&Id, &Item)> = k.items.iter().filter(|(_, i)| self::grup(i) == Some(g) && i.level != Level::Catatan).collect();
@@ -175,6 +177,7 @@ impl Jendela {
                         .child(div().font_weight(FontWeight::MEDIUM).child(grup.judul().to_string()))
                         .child(div().text_size(px(11.)).text_color(p.redup).child(ket)),
                 )
+                .when(!ada && memindai, |d| d.child(self.ukuran_menyusul(p, ("grup-menyusul", g))))
                 .when(ada, |d| d.child(komponen::ukuran(total)).child(div().flex_none().text_color(p.redup).child("›")));
             hasil.push(baris.into_any_element());
         }

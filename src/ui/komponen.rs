@@ -42,6 +42,15 @@ pub(super) fn tombol_isi(p: &Palet, id: impl Into<ElementId>, teks: impl Into<Sh
     }
 }
 
+/// Latar angka di atas tombol berwarna.
+pub(super) const DI_ATAS_WARNA: u32 = 0xffffff3d;
+
+/// Tambahkan jumlah yang akan kena ke sebuah tombol, misalnya "Delete 3".
+pub(super) fn berangka(tombol: Stateful<Div>, n: usize, latar: Rgba) -> Stateful<Div> {
+    let angka = div().flex_none().min_w(px(16.)).px(px(4.)).rounded_full().bg(latar).text_center().text_size(px(10.)).line_height(px(15.)).font_weight(FontWeight::SEMIBOLD);
+    tombol.flex().items_center().gap(px(6.)).when(n > 0, |d| d.child(angka.child(n.to_string())))
+}
+
 pub(super) fn kotak(p: &Palet, warna: Rgba, isi: &'static str) -> Div {
     let d = div().flex_none().size(px(15.)).rounded_full().border_1().flex().items_center().justify_center().text_size(px(9.));
     if isi.is_empty() { d.border_color(p.redup) } else { d.bg(warna).border_color(warna).text_color(white()).font_weight(FontWeight::BOLD).child(isi) }
@@ -80,13 +89,14 @@ pub(super) fn baris_tipis(p: &Palet, id: impl Into<ElementId>) -> Stateful<Div> 
         .cursor_pointer().tab_index(0).hover(move |s| s.bg(sorot)).focus(move |s| s.bg(sorot))
 }
 
-/// Cincin dengan beberapa busur. Tiap busur: (awal, akhir, warna, tebal), dalam pecahan satu putaran.
-pub(super) fn anel(busur: Vec<(f32, f32, Rgba, f32)>, jalur: Rgba) -> impl IntoElement {
+/// Cincin dengan beberapa busur di atas jalur setebal `tebal_jalur`. Tiap busur: (awal, akhir, warna,
+/// tebal), dalam pecahan satu putaran.
+pub(super) fn anel(busur: Vec<(f32, f32, Rgba, f32)>, jalur: Rgba, tebal_jalur: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |b, _, window, _| {
             let pusat = b.center();
-            let r = f32::from(b.size.width.min(b.size.height)) / 2. - 8.;
+            let r = f32::from(b.size.width.min(b.size.height)) / 2. - tebal_jalur;
             let mut gores = |a: f32, z: f32, warna: Rgba, tebal: f32| {
                 let titik = |t: f32| {
                     let s = (t - 0.25) * TAU;
@@ -102,7 +112,7 @@ pub(super) fn anel(busur: Vec<(f32, f32, Rgba, f32)>, jalur: Rgba) -> impl IntoE
                     window.paint_path(g, warna);
                 }
             };
-            gores(0., 1., jalur, 8.);
+            gores(0., 1., jalur, tebal_jalur);
             let celah: f32 = if busur.len() > 1 { 0.004 } else { 0. };
             for (a, z, warna, tebal) in busur {
                 // busur yang sangat kecil tetap digambar tipis supaya warnanya terlihat

@@ -27,7 +27,7 @@ impl Jendela {
         }
         let k = self.pusat.lihat();
         match (&k.kerja, &k.hasil) {
-            (Some((kerja, s)), _) if *kerja != Kerja::Pindai || self.tampil_item() => Some(kotak().text_color(p.redup).child(format!("{s}..."))),
+            (Some((kerja, s)), _) if *kerja != Kerja::Pindai || (self.tampil_item() && self.layar != Layar::Besar) => Some(kotak().child(self.sedang(p, "kemajuan", format!("{s}...")))),
             (None, Some((kerja, h))) if self.tempat_hasil(*kerja) => Some(kotak().child(judul_hasil(*kerja, h)?).children(dilewati(p, h))),
             _ => None,
         }
@@ -57,6 +57,18 @@ pub(super) fn dilewati(p: &Palet, h: &Hasil) -> Option<Div> {
             .children(h.lewat.iter().take(4).map(|(a, s)| div().child(format!("{a}: {s}"))))
             .when(sisa > 0, |d| d.child(t!("and {0} more", sisa).to_string())),
     )
+}
+
+/// Sebutan singkat pekerjaan yang sedang berjalan.
+pub(super) fn sebutan(kerja: Kerja) -> Teks {
+    match kerja {
+        Kerja::Pindai => t!("Scanning..."),
+        Kerja::Bersihkan | Kerja::Copot => t!("Stashing..."),
+        Kerja::Pulihkan => t!("Restoring..."),
+        Kerja::Hapus => t!("Deleting..."),
+        Kerja::KosongkanTrash => t!("Emptying..."),
+        Kerja::HapusRiwayat => t!("Clearing..."),
+    }
 }
 
 /// Yang berhasil dulu, lalu yang gagal. None untuk pekerjaan yang hasilnya sudah terlihat sendiri.

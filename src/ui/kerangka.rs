@@ -5,6 +5,7 @@ impl Jendela {
     pub(super) fn sidebar(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
         let k = self.pusat.lihat();
         let (total, kosong) = k.disk;
+        let kerja = k.kerja.as_ref().map(|k| k.0);
         let (di_stash, di_trash) = (k.karantina.len(), k.sampah.as_ref().and_then(|s| s.as_ref().ok()).map_or(0, Vec::len));
         let jumlah = |l: Layar| match l {
             Layar::Karantina => di_stash,
@@ -39,6 +40,7 @@ impl Jendela {
             .child(div().flex_1())
             .child(
                 div().flex_none().px_2().flex().flex_col().gap_1().text_size(px(11.)).text_color(p.redup)
+                    .children(kerja.map(|j| self.sedang(p, "berjalan", sebutan(j)).pb_1()))
                     .child(t!("{0} free", ukuran_ui(kosong)).to_string())
                     .child(komponen::batang(p, terpakai, if terpakai > 0.9 { p.kuning } else { p.biru })),
             )

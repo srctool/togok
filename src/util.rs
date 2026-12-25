@@ -149,6 +149,11 @@ pub fn manusia(n: u64) -> String {
     format!("{x:.1}G")
 }
 
+/// Umur file terbaru di dalamnya, dalam hari.
+pub fn umur_hari(path: &Path) -> i64 {
+    (sekarang() - ukur(path).1) / 86400
+}
+
 /// Ukuran untuk UI: "12.4 GB".
 pub fn ukuran_ui(n: u64) -> String {
     if n >= GB {

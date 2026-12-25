@@ -78,6 +78,7 @@ impl Jendela {
             ket: t!("Only the records are removed, and they cannot be brought back. Everything in the stash stays there and can still be restored."),
             badan: vec![],
             tombol: t!("Clear"),
+            batal: Some(t!("Cancel")),
             bahaya: true,
         }
     }

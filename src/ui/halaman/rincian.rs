@@ -4,9 +4,9 @@ use super::*;
 impl Jendela {
     pub(in crate::ui) fn rincian(&self, p: &Palet, warna: Rgba, cx: &mut Context<Self>) -> Div {
         let k = self.pusat.lihat();
-        let mut isi: Vec<(&Id, &Item)> = k.items.iter().filter(|(_, i)| self.tampil(i)).collect();
+        let mut isi: Vec<(&Id, &Item)> = k.items.iter().filter(|(id, i)| self.tampil(**id, i)).collect();
         if isi.is_empty() {
-            return komponen::kosong(p, t!("Nothing here."));
+            return if k.memindai() { self.daftar_bayangan(p) } else { komponen::kosong(p, t!("Nothing here.")) };
         }
         let bagian = |i: &Item| (i.level, i.diabaikan, i.berisiko, i.kategori == Kategori::Active);
         isi.sort_by_key(|(_, i)| (bagian(i), std::cmp::Reverse(i.ukuran)));
@@ -62,15 +62,21 @@ impl Jendela {
 
     pub(in crate::ui) fn bilah_item(&self, p: &Palet, cx: &mut Context<Self>) -> Option<Div> {
         let k = self.pusat.lihat();
-        if !k.items.values().any(|i| self.tampil(i) && i.level != Level::Catatan) {
+        if !k.items.iter().any(|(id, i)| self.tampil(*id, i) && i.level != Level::Catatan) {
             return None;
         }
-        let (ids, ukuran): (Vec<Id>, Vec<u64>) = k.items.iter().filter(|(id, i)| self.tampil(i) && self.dipilih.contains(id)).map(|(id, i)| (*id, i.ukuran)).unzip();
+        let (ids, ukuran): (Vec<Id>, Vec<u64>) = k.items.iter().filter(|(id, i)| self.tampil(**id, i) && self.dipilih.contains(id)).map(|(id, i)| (*id, i.ukuran)).unzip();
         drop(k);
-        let bisa = !ids.is_empty() && !self.sibuk();
+        let kerja = self.kerja();
+        let bisa = !ids.is_empty() && kerja.is_none();
         let teks = if ids.is_empty() { t!("Nothing selected on this page") } else { t!("{0} selected on this page, {1}", item(ids.len()), ukuran_ui(ukuran.iter().sum())) };
         // hanya yang terlihat di halaman ini, bukan pilihan di halaman lain
-        Some(komponen::bilah(p, teks).child(komponen::tombol_isi(p, "simpan", t!("Stash"), p.biru, bisa).when(bisa, |d| {
+        let bilah = komponen::bilah(p, teks);
+        if kerja == Some(Kerja::Bersihkan) {
+            return Some(bilah.child(self.tombol_berjalan(p, "menyimpan", sebutan(Kerja::Bersihkan))));
+        }
+        let tombol = komponen::tombol_isi(p, "simpan", t!("Stash"), p.biru, bisa);
+        Some(bilah.child(komponen::berangka(tombol, ids.len(), rgba(komponen::DI_ATAS_WARNA)).when(bisa, |d| {
             d.on_click(cx.listener(move |s, _, _, cx| {
                 s.selesai = false;
                 let ids = ids.clone();

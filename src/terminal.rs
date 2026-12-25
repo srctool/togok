@@ -7,6 +7,7 @@ use crate::karantina::{self, Isi, jenis_isi};
 use crate::pindai::{Item, buang_anak, pindai_semua};
 use crate::pusat::item;
 use crate::riwayat::{self, Pencatat};
+use crate::sisa;
 use crate::util::*;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, IsTerminal, Write};
@@ -525,7 +526,10 @@ fn cetak_aplikasi(cfg: &Config, a: &Aplikasi) {
     for (p, s) in &a.ditahan {
         println!("            {}", warna(&format!("kept  {} ({s})", cfg.singkat(p)), REDUP));
     }
-    for s in a.kunci.iter().chain(&a.catatan) {
+    for i in a.isi_root() {
+        println!("         {:>7}  {}", manusia(i.ukuran), warna(&format!("{} ({}, see --root)", i.path, i.jenis), KUNING));
+    }
+    for s in a.peringatan() {
         println!("            {}", warna(&s.to_string(), KUNING));
     }
 }
@@ -537,7 +541,7 @@ fn log(cfg: &Config) -> Result<(), String> {
         println!("No history yet.");
     }
     for t in semua.iter().rev() {
-        let (tanda, kode) = (t.aksi.tanda(), [KUNING, HIJAU, MERAH, KUNING][t.aksi as usize]);
+        let (tanda, kode) = (t.aksi.tanda(), [KUNING, HIJAU, MERAH, KUNING, MERAH][t.aksi as usize]);
         println!("{} {}", warna(&t.id, "36"), warna(&t.judul(), TEBAL));
         println!("{}  {}", waktu(t.waktu), warna(&format!("{tanda}{}", manusia(t.ukuran())), kode));
         for b in &t.isi {
@@ -555,20 +559,20 @@ fn root(cfg: &Config) -> Result<(), String> {
         println!("No app leftovers found.");
     }
     for r in &hasil {
-        let u = if r.ukuran > 0 { format!("  {}", manusia(r.ukuran)) } else { String::new() };
+        let u = if r.ukuran() > 0 { format!("  {}", manusia(r.ukuran())) } else { String::new() };
         println!("{}{u}", warna(&r.nama, TEBAL));
-        for (p, jenis) in &r.isi {
-            println!("  {p}  {}", warna(&jenis.to_string(), REDUP));
+        for i in &r.isi {
+            println!("  {}  {}", i.path, warna(&i.jenis.to_string(), REDUP));
         }
         if let Some(c) = &r.catatan {
             println!("  {}", warna(&c.to_string(), KUNING));
         }
-        if !r.perintah.is_empty() {
-            println!("  Command: {}", r.perintah.join(" && "));
+        if let Some(x) = sisa::perintah(&r.isi) {
+            println!("  Command: {x}");
         }
         println!();
     }
-    if hasil.iter().any(|r| !r.perintah.is_empty()) {
+    if hasil.iter().any(|r| sisa::perintah(&r.isi).is_some()) {
         println!("The mv commands move files to /Users/Shared/togok-root, so you can still put them back.");
     }
     Ok(())

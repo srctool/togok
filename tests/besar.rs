@@ -138,3 +138,32 @@ fn hasilnya_mengikuti_pengaturan_dan_daftar_exclude() {
     tunggu(&p);
     assert_eq!(keadaan(), Some((Level::Tinjau, false)));
 }
+
+#[test]
+fn file_di_dalam_folder_yang_bisa_dipilih_diwakili_foldernya() {
+    let r = Rumah::baru();
+    let foto = besar(&r, "Downloads/film.mov");
+    besar(&r, ".gradle/caches/modules/a.bin");
+    besar(&r, ".gradle/caches/modules/b.bin");
+    let lepas = besar(&r, "Library/Application Support/Kopi/data.bin");
+    let p = Pusat::baru(cfg_kecil(&r));
+    p.cari_besar();
+    tunggu(&p);
+    assert_eq!(p.lihat().tampil_besar().len(), 4); // belum dipindai: filenya sendiri
+    p.pindai();
+    tunggu(&p);
+    let tampil = || -> Vec<(PathBuf, bool)> {
+        let k = p.lihat();
+        let mut v: Vec<_> = k.tampil_besar().iter().map(|id| &k.items[id]).map(|i| (i.path.clone(), i.level != Level::Catatan)).collect();
+        v.sort();
+        v
+    };
+    let cache = r.home.join(".gradle/caches");
+    assert_eq!(tampil(), [(cache.clone(), true), (foto.clone(), true), (lepas.clone(), false)]);
+    // foldernya dipindah dari Big files seperti dari halaman asalnya
+    let id = p.lihat().items.iter().find(|(_, i)| i.path == cache).map(|x| *x.0).unwrap();
+    p.bersihkan(vec![id]);
+    tunggu(&p);
+    assert!(!cache.exists());
+    assert_eq!(p.lihat().karantina.len(), 1);
+}

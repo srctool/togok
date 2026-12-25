@@ -5,7 +5,7 @@ use crate::bahasa::Teks;
 use crate::kecuali::Kecuali;
 use crate::t;
 use crate::util::*;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -201,15 +201,69 @@ pub fn target_plist(p: &Path) -> Option<String> {
 
 // ---------- lokasi root (hanya informasi) ----------
 
+/// Cara mengurus satu sisa lewat perintah yang dijalankan sendiri oleh pengguna.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cara {
+    /// Tidak boleh atau tidak bisa lewat perintah.
+    Tidak,
+    Pindah,
+    /// Layanan sistem: dihentikan dulu.
+    HentikanLaluPindah,
+    /// Symlink putus, tidak ada isinya yang perlu disimpan.
+    Hapus,
+}
+
+#[derive(Clone, Debug)]
+pub struct IsiRoot {
+    /// Untuk ekstensi sistem ini bukan path, melainkan nama dan ID-nya.
+    pub path: String,
+    pub jenis: Teks,
+    pub ukuran: u64,
+    pub cara: Cara,
+}
+
 /// Semua sisa satu aplikasi di lokasi sistem, digabung supaya cukup diputuskan sekali.
 #[derive(Clone, Debug, Default)]
 pub struct SisaRoot {
     pub nama: String,
-    pub isi: Vec<(String, Teks)>,
-    pub ukuran: u64,
+    pub isi: Vec<IsiRoot>,
     pub catatan: Option<Teks>,
-    /// Kosong jika tidak boleh atau tidak bisa dipindah lewat perintah.
-    pub perintah: Vec<String>,
+}
+
+impl SisaRoot {
+    pub fn ukuran(&self) -> u64 {
+        self.isi.iter().map(|i| i.ukuran).sum()
+    }
+}
+
+/// Satu perintah untuk semua sisa ini, atau None jika tidak ada yang bisa diurus lewat perintah.
+/// Tempat asalnya ikut dalam path tujuan, jadi file yang namanya sama tidak saling menimpa.
+pub fn perintah<'a>(isi: impl IntoIterator<Item = &'a IsiRoot>) -> Option<String> {
+    let (mut hentikan, mut pindah, mut hapus) = (Vec::new(), BTreeMap::<String, Vec<String>>::new(), Vec::new());
+    for i in isi {
+        let p = kutip(&i.path);
+        match i.cara {
+            Cara::Tidak => continue,
+            Cara::Hapus => {
+                hapus.push(p);
+                continue;
+            }
+            // gagal berarti layanannya memang tidak berjalan, jadi langkah berikutnya tetap lanjut
+            Cara::HentikanLaluPindah => hentikan.push(format!("sudo launchctl bootout system {p}")),
+            Cara::Pindah => {}
+        }
+        let induk = Path::new(&i.path).parent().unwrap_or(Path::new("/")).to_string_lossy().into_owned();
+        pindah.entry(kutip(&format!("{WADAH_ROOT}{induk}"))).or_default().push(p);
+    }
+    let mut langkah = Vec::new();
+    if !pindah.is_empty() {
+        langkah.push(format!("sudo mkdir -p {}", pindah.keys().cloned().collect::<Vec<_>>().join(" ")));
+        langkah.extend(pindah.iter().map(|(ke, dari)| format!("sudo mv -n {} {ke}", dari.join(" "))));
+    }
+    if !hapus.is_empty() {
+        langkah.push(format!("sudo rm {}", hapus.join(" ")));
+    }
+    (!langkah.is_empty()).then(|| hentikan.into_iter().chain([langkah.join(" && ")]).collect::<Vec<_>>().join("; "))
 }
 
 const WADAH_ROOT: &str = "/Users/Shared/togok-root";
@@ -231,8 +285,8 @@ pub fn huruf_besar(s: &str) -> String {
 /// diketahui sudah tidak ada: miliknya disebut sekecil apa pun, juga di folder yang biasanya milik macOS.
 pub fn pindai_root(apps: &AplikasiTerpasang, hilang: &[String], kecuali: &Kecuali) -> Vec<SisaRoot> {
     let mut semua: Vec<(String, SisaRoot)> = Vec::new();
-    // (pemilik, path, jenis, layanan sistem, bisa dipindah)
-    let mut temu: Vec<(String, PathBuf, Teks, bool, bool)> = Vec::new();
+    // (pemilik, path, jenis, cara)
+    let mut temu: Vec<(String, PathBuf, Teks, Cara)> = Vec::new();
     let isi = |folder: &str, ext: &str| {
         let mut v: Vec<PathBuf> = fs::read_dir(folder)
             .map(|d| d.flatten().map(|e| e.path()).filter(|p| ext.is_empty() || p.extension().is_some_and(|x| x == ext)).collect())
@@ -241,17 +295,17 @@ pub fn pindai_root(apps: &AplikasiTerpasang, hilang: &[String], kecuali: &Kecual
         v
     };
     let batang = |p: &Path| p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    for (folder, sistem) in [("/Library/LaunchDaemons", true), ("/Library/LaunchAgents", false)] {
+    for (folder, cara) in [("/Library/LaunchDaemons", Cara::HentikanLaluPindah), ("/Library/LaunchAgents", Cara::Pindah)] {
         for p in isi(folder, "plist").into_iter().filter(|p| !apps.kenal(&batang(p))) {
-            temu.push((pemilik(&batang(&p)), p, t!("background service"), sistem, true));
+            temu.push((pemilik(&batang(&p)), p, t!("background service"), cara));
         }
     }
     for p in isi("/Library/PrivilegedHelperTools", "").into_iter().filter(|p| !apps.kenal(&nama(p))) {
-        temu.push((pemilik(&nama(&p)), p, t!("helper with root access"), false, true));
+        temu.push((pemilik(&nama(&p)), p, t!("helper with root access"), Cara::Pindah));
     }
     for p in subfolder(Path::new("/Library/Application Support")).into_iter().filter(|p| !apps.kenal(&nama(p))) {
         if ukur(&p).0 >= 5 * MB {
-            temu.push((nama(&p), p, t!("system-wide app data"), false, true));
+            temu.push((nama(&p), p, t!("system-wide app data"), Cara::Pindah));
         }
     }
     for folder in ["/Library", "/Library/Application Support", "/Library/Preferences", "/Library/Caches", "/Library/Logs", "/Library/Frameworks", "/Users/Shared"] {
@@ -261,15 +315,15 @@ pub fn pindai_root(apps: &AplikasiTerpasang, hilang: &[String], kecuali: &Kecual
             if let Some(h) = hilang.iter().find(|h| n.starts_with(h.as_str()) || label == **h)
                 && !temu.iter().any(|t| t.1 == p)
             {
-                temu.push((h.clone(), p, t!("system-wide app data"), false, true));
+                temu.push((h.clone(), p, t!("system-wide app data"), Cara::Pindah));
             }
         }
     }
     for p in isi("/Library/Audio/Plug-Ins/HAL", "driver").into_iter().filter(|p| !apps.kenal(&batang(p))) {
-        temu.push((batang(&p), p, t!("audio driver"), false, true));
+        temu.push((batang(&p), p, t!("audio driver"), Cara::Pindah));
     }
     for p in isi("/Library/Security/SecurityAgentPlugins", "bundle").into_iter().filter(|p| !apps.kenal(&batang(p))) {
-        temu.push((batang(&p), p, t!("login screen plugin"), false, false));
+        temu.push((batang(&p), p, t!("login screen plugin"), Cara::Tidak));
     }
 
     temu.retain(|t| kecuali.alasan(&t.1).is_none());
@@ -290,18 +344,11 @@ pub fn pindai_root(apps: &AplikasiTerpasang, hilang: &[String], kecuali: &Kecual
         .map(|c| (ambil(pemilik(&c[1]), c[2].to_string()), c[1].to_string(), c[2].to_string()))
         .collect();
 
-    let mut pindah: Vec<Vec<PathBuf>> = vec![vec![]; semua.len()];
-    for ((_, p, jenis, sistem, bisa), n) in temu.into_iter().zip(nomor) {
+    for ((_, p, jenis, cara), n) in temu.into_iter().zip(nomor) {
         let s = &mut semua[n].1;
         let audio = p.starts_with("/Library/Audio");
-        s.ukuran += ukur(&p).0;
-        s.isi.push((p.to_string_lossy().into_owned(), jenis));
-        if sistem {
-            s.perintah.push(format!("sudo launchctl bootout system {}", kutip(&p.to_string_lossy())));
-        }
-        if bisa {
-            pindah[n].push(p);
-        } else {
+        s.isi.push(IsiRoot { path: p.to_string_lossy().into_owned(), jenis, ukuran: ukur(&p).0, cara });
+        if cara == Cara::Tidak {
             s.catatan = Some(t!("Do NOT move this by hand, it can lock you out of your Mac. Use the vendor's uninstaller."));
         }
         if audio {
@@ -310,26 +357,20 @@ pub fn pindai_root(apps: &AplikasiTerpasang, hilang: &[String], kecuali: &Kecual
     }
     for (n, id, nama_ekstensi) in ekstensi {
         let s = &mut semua[n].1;
-        s.isi.push((format!("{nama_ekstensi} ({id})"), t!("system extension")));
+        s.isi.push(IsiRoot { path: format!("{nama_ekstensi} ({id})"), jenis: t!("system extension"), ukuran: 0, cara: Cara::Tidak });
         s.catatan = Some(t!("Turn it off in System Settings > General > Login Items & Extensions."));
     }
-    for ((kunci, s), p) in semua.iter_mut().zip(pindah) {
-        if !p.is_empty() {
-            let daftar: Vec<String> = p.iter().map(|p| kutip(&p.to_string_lossy())).collect();
-            s.perintah.push(format!("sudo mkdir -p {WADAH_ROOT}"));
-            s.perintah.push(format!("sudo mv {} {WADAH_ROOT}/", daftar.join(" ")));
-        }
+    for (kunci, s) in &mut semua {
         if MILIK_KANTOR.iter().any(|x| kunci.contains(x)) {
             s.catatan = Some(t!("Often installed by a company (VPN or security). Ask your admin first."));
         }
     }
     let putus: Vec<PathBuf> = isi("/usr/local/bin", "").into_iter().filter(|p| p.is_symlink() && !p.exists() && !kecuali.memuat(p)).collect();
     if !putus.is_empty() {
-        let perintah = format!("sudo rm {}", putus.iter().map(|p| kutip(&p.to_string_lossy())).collect::<Vec<_>>().join(" "));
-        let isi = putus.iter().map(|p| (p.to_string_lossy().into_owned(), t!("broken shortcut to a command"))).collect();
-        semua.push((String::new(), SisaRoot { nama: "/usr/local/bin".into(), isi, perintah: vec![perintah], ..Default::default() }));
+        let isi = putus.iter().map(|p| IsiRoot { path: p.to_string_lossy().into_owned(), jenis: t!("broken shortcut to a command"), ukuran: 0, cara: Cara::Hapus }).collect();
+        semua.push((String::new(), SisaRoot { nama: "/usr/local/bin".into(), isi, catatan: None }));
     }
     let mut hasil: Vec<SisaRoot> = semua.into_iter().map(|x| x.1).collect();
-    hasil.sort_by_key(|s| (s.perintah.is_empty(), std::cmp::Reverse(s.ukuran)));
+    hasil.sort_by_key(|s| (s.isi.iter().all(|i| i.cara == Cara::Tidak), std::cmp::Reverse(s.ukuran())));
     hasil
 }

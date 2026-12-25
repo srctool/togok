@@ -1,10 +1,12 @@
 //! Jendela aplikasi (GPUI). Semua keputusan aman atau tidak tetap diambil oleh `aman.rs`;
 //! di sini hanya tampilan dan pilihan pengguna.
 mod dialog;
+mod gulir;
 mod halaman;
 mod kecualikan;
 mod kerangka;
 mod komponen;
+mod memuat;
 mod navigasi;
 mod pesan;
 mod tema;
@@ -16,6 +18,7 @@ use crate::pindai::Item;
 use crate::pusat::{Hasil, Id, IsiKarantina, Keadaan, Kerja, Pencarian, Pusat, item};
 use crate::riwayat::Aksi;
 use crate::sampah::{Benda, Galat};
+use crate::sisa::{self, Cara};
 use crate::t;
 use crate::util::*;
 use gpui::{prelude::*, *};
@@ -24,6 +27,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use dialog::*;
+use gulir::Gulir;
 use kecualikan::*;
 use navigasi::*;
 use pesan::*;
@@ -51,20 +55,35 @@ struct Jendela {
     /// Tab Removed di halaman Apps, dan yang dicentang di sana.
     lihat_bekas: bool,
     pilih_bekas: HashSet<PathBuf>,
+    /// Aplikasi yang sedang dipindah, supaya tandanya muncul di baris yang benar.
+    dicopot: Vec<PathBuf>,
+    /// Perintah root sudah disalin; daftarnya dibaca ulang begitu pengguna kembali ke jendela ini.
+    menunggu_root: bool,
     ikon: HashMap<PathBuf, Arc<Image>>,
     versi: u64,
+    /// Yang tampil di Big files, dihitung sekali setiap datanya berubah.
+    di_besar: HashSet<Id>,
     /// Ukuran terpilih per grup: sebelum dan sesudah perubahan terakhir, untuk animasi cincin.
     dari: [f32; N],
     ke: [f32; N],
     ubahan: usize,
     disorot: Option<usize>,
     gerak: bool,
+    gulir: Gulir,
+    gulir_dialog: Gulir,
     fokus: FocusHandle,
 }
 
 impl Jendela {
     fn baru(pusat: Arc<Pusat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_window_appearance(window, |_, _, cx| cx.notify()).detach();
+        cx.observe_window_activation(window, |s, window, cx| {
+            if window.is_window_active() && std::mem::take(&mut s.menunggu_root) {
+                s.pusat.muat_aplikasi(false); // sekaligus membaca ulang halaman Needs root
+                cx.notify();
+            }
+        })
+        .detach();
         // pekerjaan berjalan di thread lain; cukup lihat nomor versinya beberapa kali per detik
         cx.spawn(async move |ini, cx| {
             loop {
@@ -95,13 +114,18 @@ impl Jendela {
             aplikasi_terbuka: None,
             lihat_bekas: false,
             pilih_bekas: HashSet::new(),
+            dicopot: vec![],
+            menunggu_root: false,
             ikon: HashMap::new(),
             versi: 0,
+            di_besar: HashSet::new(),
             dari: [0.; N],
             ke: [0.; N],
             ubahan: 0,
             disorot: None,
             gerak: kurangi.trim() != "1",
+            gulir: Gulir::default(),
+            gulir_dialog: Gulir::default(),
             fokus,
         }
     }
@@ -122,12 +146,13 @@ impl Jendela {
         }
         self.pilih_karantina.retain(|p| k.karantina.iter().any(|c| c.isi.karantina == *p));
         let apps = k.aplikasi.as_deref().unwrap_or_default();
-        self.pilih_bekas.retain(|p| apps.iter().any(|a| a.path == *p && !a.data.is_empty()));
+        self.pilih_bekas.retain(|p| apps.iter().any(|a| a.path == *p && a.bisa_dibereskan()));
         for a in apps {
             if let Some(b) = a.ikon.as_ref().filter(|_| !self.ikon.contains_key(&a.path)) {
                 self.ikon.insert(a.path.clone(), Arc::new(Image::from_bytes(ImageFormat::Png, b.to_vec())));
             }
         }
+        self.di_besar = k.tampil_besar();
         self.hitung(&k);
         drop(k);
         cx.notify();
@@ -159,8 +184,13 @@ impl Jendela {
         cx.notify();
     }
 
+    /// Pekerjaan yang sedang berjalan.
+    fn kerja(&self) -> Option<Kerja> {
+        self.pusat.lihat().kerja.as_ref().map(|k| k.0)
+    }
+
     fn sibuk(&self) -> bool {
-        self.pusat.lihat().kerja.is_some()
+        self.kerja().is_some()
     }
 
     fn mulai(&mut self, f: impl FnOnce(&Arc<Pusat>) -> bool, cx: &mut Context<Self>) {
@@ -173,6 +203,7 @@ impl Jendela {
 
     fn buka(&mut self, l: Layar, cx: &mut Context<Self>) {
         (self.layar, self.disorot, self.pemberitahuan) = (l, None, None);
+        self.gulir.ke_atas();
         if l == Layar::Aplikasi && self.pusat.lihat().aplikasi.is_none() {
             self.pusat.muat_aplikasi(true);
         }
@@ -209,13 +240,13 @@ impl Jendela {
     }
 
     /// Item yang ditampilkan halaman yang sedang terbuka.
-    fn tampil(&self, i: &Item) -> bool {
+    fn tampil(&self, id: Id, i: &Item) -> bool {
         match self.layar {
             Layar::Rincian(g) => grup(i) == Some(g),
             Layar::Developer => grup(i) == Some(DEVELOPER),
             Layar::Jenis(j) => i.jenis == self.jenis[j],
             Layar::Info => i.kategori == Kategori::Note,
-            Layar::Besar => i.kategori == Kategori::Besar,
+            Layar::Besar => self.di_besar.contains(&id),
             _ => false,
         }
     }
@@ -228,21 +259,21 @@ impl Jendela {
 impl Render for Jendela {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palet(window);
-        let gulir = |d: Div| div().id(("isi", self.layar.nomor())).size_full().overflow_y_scroll().px(px(12.)).pb_4().child(d);
+        let gulir = |d: Div| self.gulir.bungkus(&p, div().id(("isi", self.layar.nomor())).px(px(12.)).pb_4().child(d)).size_full();
         let isi = match self.layar {
             Layar::Utama => self.utama(&p, cx).size_full(),
-            Layar::Developer => div().size_full().child(gulir(self.developer(&p, cx))),
-            Layar::Jenis(_) => div().size_full().child(gulir(self.rincian(&p, rgb(GRUP[DEVELOPER].warna), cx))),
-            Layar::Rincian(g) => div().size_full().child(gulir(self.rincian(&p, rgb(GRUP[g].warna), cx))),
-            Layar::Info => div().size_full().child(gulir(self.rincian(&p, p.redup, cx))),
-            Layar::Karantina => div().size_full().child(gulir(self.karantina(&p, cx))),
-            Layar::Besar => div().size_full().child(gulir(self.besar(&p, cx))),
-            Layar::Sampah => div().size_full().child(gulir(self.sampah(&p, cx))),
-            Layar::Root => div().size_full().child(gulir(self.root(&p, cx))),
-            Layar::Riwayat => div().size_full().child(gulir(self.riwayat(&p, cx))),
-            Layar::Aplikasi => div().size_full().child(gulir(self.aplikasi(&p, cx))),
-            Layar::Setelan => div().size_full().child(gulir(self.setelan(&p, cx))),
-            Layar::Tindakan(n) => div().size_full().child(gulir(self.tindakan(&p, n))),
+            Layar::Developer => gulir(self.developer(&p, cx)),
+            Layar::Jenis(_) => gulir(self.rincian(&p, rgb(GRUP[DEVELOPER].warna), cx)),
+            Layar::Rincian(g) => gulir(self.rincian(&p, rgb(GRUP[g].warna), cx)),
+            Layar::Info => gulir(self.rincian(&p, p.redup, cx)),
+            Layar::Karantina => gulir(self.karantina(&p, cx)),
+            Layar::Besar => gulir(self.besar(&p, cx)),
+            Layar::Sampah => gulir(self.sampah(&p, cx)),
+            Layar::Root => gulir(self.root(&p, cx)),
+            Layar::Riwayat => gulir(self.riwayat(&p, cx)),
+            Layar::Aplikasi => gulir(self.aplikasi(&p, cx)),
+            Layar::Setelan => gulir(self.setelan(&p, cx)),
+            Layar::Tindakan(n) => gulir(self.tindakan(&p, n)),
         };
         div().size_full().relative().flex().bg(p.latar).text_color(p.teks).font_family(".SystemUIFont")
             .track_focus(&self.fokus)

@@ -138,3 +138,15 @@ fn json_rules_dan_config_rusak() {
     let h = polos(&r, &["--scan"]);
     assert!(!h.status.success() && String::from_utf8_lossy(&h.stderr).contains("aktiv"));
 }
+
+#[test]
+fn riwayat_mencetak_semua_jenis_tindakan() {
+    use togok::riwayat::{Aksi, Pencatat};
+    let r = Rumah::baru();
+    let c = r.cfg();
+    for a in [Aksi::Stash, Aksi::Restore, Aksi::Delete, Aksi::Uninstall, Aksi::Empty] {
+        Pencatat::mulai(&c, a).unwrap().catat_path(&r.home.join("a"), 1, String::new(), String::new()).unwrap();
+    }
+    let k = polos(&r, &["--log"]);
+    assert!(k.status.success(), "{}", String::from_utf8_lossy(&k.stderr));
+}
