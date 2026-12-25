@@ -11,6 +11,7 @@ use crate::rules::{Config, Kategori, Level};
 use crate::scan::{Item, buang_anak, pindai_semua};
 use crate::t;
 use crate::trash::{self, Benda, Galat};
+use crate::update::Rilis;
 use crate::util::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -72,6 +73,30 @@ pub enum Pencarian {
     Selesai,
 }
 
+/// Sejauh mana pembaruan Togok sudah berjalan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tahap {
+    #[default]
+    Belum,
+    Memeriksa,
+    Terbaru,
+    Ada,
+    /// Jumlah byte yang sudah masuk; setelah penuh, unduhannya masih diperiksa.
+    Mengunduh(u64),
+    Siap,
+    Memasang,
+    /// Sudah ditukar; tinggal dibuka ulang.
+    Terpasang,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Pembaruan {
+    pub tahap: Tahap,
+    pub rilis: Option<Rilis>,
+    /// Sebab langkah terakhir gagal. Tahapnya kembali ke sebelum langkah itu.
+    pub galat: Option<Teks>,
+}
+
 #[derive(Default)]
 pub struct Keadaan {
     pub items: BTreeMap<Id, Item>,
@@ -97,6 +122,7 @@ pub struct Keadaan {
     /// Isi Trash saat terakhir dilihat; None sebelum halamannya dibuka.
     pub sampah: Option<Result<Vec<Benda>, Galat>>,
     memuat_sampah: bool,
+    pub pembaruan: Pembaruan,
     pub disk: (u64, u64),
     /// Naik setiap kali ada yang berubah, supaya UI tahu kapan harus menggambar ulang.
     pub versi: u64,
@@ -122,6 +148,11 @@ const URUTAN: [&[Kategori]; 7] = [
 impl Keadaan {
     pub fn memindai(&self) -> bool {
         matches!(self.kerja, Some((Kerja::Pindai, _)))
+    }
+
+    /// Aplikasinya sedang ditukar dan sebentar lagi dibuka ulang.
+    pub fn mengganti_aplikasi(&self) -> bool {
+        matches!(self.pembaruan.tahap, Tahap::Memasang | Tahap::Terpasang)
     }
 
     /// Ganti item yang kena `lama` dengan `baru`.
@@ -183,7 +214,7 @@ impl Pusat {
     /// Mulai pekerjaan di latar. False jika masih ada yang berjalan.
     fn mulai(self: &Arc<Self>, kerja: Kerja, f: impl FnOnce(&Pusat) -> Hasil + Send + 'static) -> bool {
         let bisa = self.ubah(|k| {
-            let bisa = k.kerja.is_none();
+            let bisa = k.kerja.is_none() && !k.mengganti_aplikasi();
             if bisa {
                 (k.kerja, k.hasil) = (Some((kerja, t!("Starting"))), None);
             }
@@ -445,7 +476,8 @@ impl Pusat {
     /// Tidak ada pekerjaan latar apa pun yang masih berjalan.
     pub fn diam(&self) -> bool {
         let k = self.lihat();
-        k.kerja.is_none() && !k.mengukur && !k.memuat_sampah && !matches!(k.besar, Pencarian::Berjalan { .. })
+        let memperbarui = matches!(k.pembaruan.tahap, Tahap::Memeriksa | Tahap::Mengunduh(_) | Tahap::Memasang);
+        k.kerja.is_none() && !k.mengukur && !k.memuat_sampah && !memperbarui && !matches!(k.besar, Pencarian::Berjalan { .. })
     }
 
     pub fn melihat_sampah(&self) -> bool {
@@ -608,6 +640,59 @@ impl Pusat {
         if apps {
             self.muat_aplikasi(false);
         }
+    }
+
+    /// Jalankan satu langkah pembaruan di latar. False jika sekarang belum boleh.
+    fn langkah(self: &Arc<Self>, boleh: impl Fn(&Keadaan) -> bool, selama: Tahap, f: impl FnOnce(&Pusat) -> Result<Tahap, Teks> + Send + 'static) -> bool {
+        let semula = self.ubah(|k| {
+            boleh(k).then(|| {
+                k.pembaruan.galat = None;
+                std::mem::replace(&mut k.pembaruan.tahap, selama)
+            })
+        });
+        let Some(semula) = semula else { return false };
+        let p = self.clone();
+        std::thread::spawn(move || {
+            let hasil = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&p))).unwrap_or_else(|_| Err(t!("something went wrong inside the app")));
+            p.ubah(|k| match hasil {
+                Ok(t) => k.pembaruan.tahap = t,
+                Err(g) => (k.pembaruan.tahap, k.pembaruan.galat) = (semula, Some(g)),
+            });
+        });
+        true
+    }
+
+    fn rilis(&self) -> Result<Rilis, Teks> {
+        self.lihat().pembaruan.rilis.clone().ok_or(t!("there is no update"))
+    }
+
+    /// Cari versi baru Togok.
+    pub fn periksa_pembaruan(self: &Arc<Self>) -> bool {
+        self.langkah(|k| matches!(k.pembaruan.tahap, Tahap::Belum | Tahap::Terbaru | Tahap::Ada), Tahap::Memeriksa, |p| {
+            let rilis = p.cfg.sumber.cari()?;
+            let tahap = if rilis.is_some() { Tahap::Ada } else { Tahap::Terbaru };
+            p.ubah(|k| k.pembaruan.rilis = rilis);
+            Ok(tahap)
+        })
+    }
+
+    pub fn unduh_pembaruan(self: &Arc<Self>) -> bool {
+        self.langkah(|k| k.pembaruan.tahap == Tahap::Ada, Tahap::Mengunduh(0), |p| {
+            let mut terakhir = 0;
+            p.cfg.sumber.unduh(&p.rilis()?, &mut |n| {
+                if n != std::mem::replace(&mut terakhir, n) {
+                    p.ubah(|k| k.pembaruan.tahap = Tahap::Mengunduh(n));
+                }
+            })?;
+            Ok(Tahap::Siap)
+        })
+    }
+
+    /// Ganti aplikasinya. Tidak selama ada yang sedang dipindah atau dihapus, karena sesudahnya
+    /// aplikasi dibuka ulang.
+    pub fn pasang_pembaruan(self: &Arc<Self>) -> bool {
+        let boleh = |k: &Keadaan| k.pembaruan.tahap == Tahap::Siap && (k.kerja.is_none() || k.memindai());
+        self.langkah(boleh, Tahap::Memasang, |p| p.cfg.sumber.pasang(&p.rilis()?).map(|()| Tahap::Terpasang))
     }
 
     /// Cari lokasi yang butuh root, sekali saja, di latar.

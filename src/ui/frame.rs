@@ -54,6 +54,7 @@ impl Jendela {
             .child(merek)
             .child(div().flex_none().relative().flex().flex_col().gap(px(CELAH_MENU)).child(penanda).children(menu))
             .child(div().flex_1())
+            .children(self.tanda_pembaruan(p, cx))
             .child(
                 div().flex_none().px_2().flex().flex_col().gap_1().text_size(px(11.)).text_color(p.redup)
                     .children(kerja.map(|j| self.sedang(p, "berjalan", sebutan(j)).pb_1()))

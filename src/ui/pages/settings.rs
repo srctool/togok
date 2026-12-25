@@ -1,10 +1,10 @@
-//! Settings: daftar Exclude.
+//! Settings: pembaruan, batas Big files, dan daftar Exclude.
 use super::*;
 use crate::settings::PILIHAN_MB;
 
 impl Jendela {
     pub(in crate::ui) fn setelan(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
-        div().flex().flex_col().gap_5().child(self.setelan_besar(p, cx)).child(self.setelan_kecuali(p, cx))
+        div().flex().flex_col().gap_5().child(self.setelan_pembaruan(p, cx)).child(self.setelan_besar(p, cx)).child(self.setelan_kecuali(p, cx))
     }
 
     fn setelan_besar(&self, p: &Palet, cx: &mut Context<Self>) -> Div {

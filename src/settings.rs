@@ -6,28 +6,29 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 /// Batas Big files yang ditawarkan di halaman Settings.
 pub const PILIHAN_MB: [u64; 6] = [100, 250, 500, 1024, 2048, 5120];
 /// Di bawah ini daftarnya terlalu panjang untuk berguna.
 const TERKECIL_MB: u64 = 50;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Isi {
     big_file_mb: u64,
+    check_updates: bool,
 }
 
 impl Default for Isi {
     fn default() -> Self {
-        Self { big_file_mb: 1024 }
+        Self { big_file_mb: 1024, check_updates: true }
     }
 }
 
 pub struct Setelan {
     file: PathBuf,
-    min_besar_mb: AtomicU64,
+    isi: Mutex<Isi>,
 }
 
 impl Setelan {
@@ -39,18 +40,38 @@ impl Setelan {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Isi::default(),
             Err(e) => return Err(salah(&e)),
         };
-        Ok(Self { min_besar_mb: AtomicU64::new(isi.big_file_mb.max(TERKECIL_MB)), file })
+        Ok(Self { isi: Mutex::new(isi), file })
+    }
+
+    fn lihat(&self) -> MutexGuard<'_, Isi> {
+        self.isi.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Ukuran terkecil di halaman Big files.
     pub fn min_besar_mb(&self) -> u64 {
-        self.min_besar_mb.load(Ordering::Relaxed)
+        self.lihat().big_file_mb.max(TERKECIL_MB)
     }
 
     pub fn atur_min_besar(&self, mb: u64) -> Result<(), Teks> {
-        let mb = mb.max(TERKECIL_MB);
-        self.simpan(&Isi { big_file_mb: mb }).map_err(|e| t!("could not save the setting: {0}", e.to_string()))?;
-        self.min_besar_mb.store(mb, Ordering::Relaxed);
+        self.ubah(|i| i.big_file_mb = mb.max(TERKECIL_MB))
+    }
+
+    /// Cari versi baru Togok tanpa diminta.
+    pub fn periksa_otomatis(&self) -> bool {
+        self.lihat().check_updates
+    }
+
+    pub fn atur_periksa_otomatis(&self, nyala: bool) -> Result<(), Teks> {
+        self.ubah(|i| i.check_updates = nyala)
+    }
+
+    /// Yang gagal disimpan tidak berlaku.
+    fn ubah(&self, f: impl FnOnce(&mut Isi)) -> Result<(), Teks> {
+        let mut kini = self.lihat();
+        let mut baru = kini.clone();
+        f(&mut baru);
+        self.simpan(&baru).map_err(|e| t!("could not save the setting: {0}", e.to_string()))?;
+        *kini = baru;
         Ok(())
     }
 

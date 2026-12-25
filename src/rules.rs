@@ -8,6 +8,7 @@ use crate::exclude::Kecuali;
 use crate::language::Teks;
 use crate::safety;
 use crate::settings::Setelan;
+use crate::update::{self, Sumber};
 use crate::t;
 use crate::util::*;
 use serde::Deserialize;
@@ -329,6 +330,8 @@ pub struct Config {
     pub aturan: Aturan,
     pub kecuali: Kecuali,
     pub setelan: Setelan,
+    /// Asal pembaruan Togok sendiri.
+    pub sumber: Sumber,
     /// Folder berisi perintah terminal, untuk menilai apakah sebuah alat masih terpasang.
     pub path_perintah: Vec<PathBuf>,
     pub folder_aplikasi: Vec<PathBuf>,
@@ -524,6 +527,7 @@ impl Config {
         Ok(Self {
             kecuali: Kecuali::muat(&home)?,
             setelan: Setelan::muat(&home)?,
+            sumber: Sumber::baru(&home, mac_asli.then(update::aplikasi_ini).flatten()),
             path_perintah: path_perintah(&home),
             folder_aplikasi,
             catatan_instalasi,

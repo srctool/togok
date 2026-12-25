@@ -11,6 +11,7 @@ mod navigation;
 mod pages;
 mod scroll;
 mod theme;
+mod updates;
 
 use crate::apps::Aplikasi;
 use crate::history::Aksi;
@@ -18,7 +19,7 @@ use crate::language::Teks;
 use crate::leftovers::{self, Cara};
 use crate::rules::{Config, Kategori, Level};
 use crate::scan::Item;
-use crate::state::{Hasil, Id, IsiKarantina, Keadaan, Kerja, Pencarian, Pusat, item};
+use crate::state::{Hasil, Id, IsiKarantina, Keadaan, Kerja, Pencarian, Pusat, Tahap, item};
 use crate::t;
 use crate::trash::{Benda, Galat};
 use crate::util::*;
@@ -33,6 +34,9 @@ use exclude::*;
 use navigation::*;
 use messages::*;
 use theme::*;
+
+/// Jarak antara dua pemeriksaan versi baru selama aplikasi terbuka.
+const JEDA_PERIKSA: Duration = Duration::from_secs(24 * 3600);
 
 actions!(togok, [Keluar, Kembali, Berikutnya, Sebelumnya]);
 
@@ -63,6 +67,8 @@ struct Jendela {
     dicopot: Vec<PathBuf>,
     /// Perintah root sudah disalin; daftarnya dibaca ulang begitu pengguna kembali ke jendela ini.
     menunggu_root: bool,
+    /// Pembaruan sudah terpasang dan aplikasinya sedang ditutup untuk dibuka ulang.
+    dibuka_ulang: bool,
     ikon: HashMap<PathBuf, Arc<Image>>,
     versi: u64,
     /// Yang tampil di Big files, dihitung sekali setiap datanya berubah.
@@ -100,6 +106,19 @@ impl Jendela {
             }
         })
         .detach();
+        if pusat.cfg.mac_asli {
+            pusat.cfg.sumber.bereskan(); // sisa unduhan yang tidak jadi dipasang
+            let p = pusat.clone();
+            cx.spawn(async move |_, cx| {
+                loop {
+                    if p.cfg.setelan.periksa_otomatis() {
+                        p.periksa_pembaruan();
+                    }
+                    cx.background_executor().timer(JEDA_PERIKSA).await;
+                }
+            })
+            .detach();
+        }
         pusat.pindai();
         window.set_rem_size(px(14.)); // semua ukuran teks dan jarak mengikuti ini
         let fokus = cx.focus_handle();
@@ -123,6 +142,7 @@ impl Jendela {
             pilih_bekas: HashSet::new(),
             dicopot: vec![],
             menunggu_root: false,
+            dibuka_ulang: false,
             ikon: HashMap::new(),
             versi: 0,
             di_besar: HashSet::new(),
@@ -161,8 +181,12 @@ impl Jendela {
         }
         self.di_besar = k.tampil_besar();
         self.hitung(&k);
+        let terpasang = k.pembaruan.tahap == Tahap::Terpasang;
         drop(k);
         cx.notify();
+        if terpasang && !std::mem::replace(&mut self.dibuka_ulang, true) {
+            cx.restart();
+        }
     }
 
     /// Hitung ulang ukuran terpilih per grup.
@@ -352,9 +376,10 @@ fn opsi(cx: &App, lebar: f32, tinggi: f32) -> WindowOptions {
     }
 }
 
-/// True jika sedang memindah, memulihkan, atau menghapus; aplikasi menunggu sampai selesai.
+/// True jika sedang memindah, memulihkan, menghapus, atau menukar aplikasinya sendiri; aplikasi menunggu sampai selesai.
 fn jangan_putus(p: &Pusat) -> bool {
-    matches!(p.lihat().kerja, Some((k, _)) if k != Kerja::Pindai)
+    let k = p.lihat();
+    k.pembaruan.tahap == Tahap::Memasang || matches!(k.kerja, Some((k, _)) if k != Kerja::Pindai)
 }
 
 fn umum(cx: &mut App) {

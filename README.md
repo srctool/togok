@@ -37,6 +37,17 @@ Togok runs on macOS 12 or later, on Apple silicon and Intel.
 > Togok is not signed with an Apple Developer ID, so macOS blocks a downloaded copy the first time. Open it once, then
 > choose **Open Anyway** in System Settings > Privacy & Security.
 
+### Updates
+
+Togok looks for a new version on GitHub Releases when it opens and once a day. When there is one, **Update available**
+appears in the sidebar and leads to Settings:
+
+1. **Download** fetches the new version and checks its checksum, its signature, and that it starts on your Mac.
+2. **Install** replaces the app in one step and restarts Togok. If a check fails, the installed version stays as it is.
+
+The request to GitHub contains nothing about you or your files. To look only when you choose **Check**, turn the automatic
+check off in Settings. macOS may ask again for access to your folders after an update.
+
 ### Build from source
 
 You need Rust 1.99 or later and the Xcode command line tools. An app that you build yourself is not blocked.
@@ -188,6 +199,7 @@ The tests use a temporary home folder and never touch your files.
 | `src/quarantine.rs`, `src/history.rs` | stash, restore, delete, and the history |
 | `src/trash.rs`, `src/exclude.rs`, `src/settings.rs` | Trash, Exclude, and settings |
 | `src/terminal.rs` | the terminal commands |
+| `src/update.rs` | finds, checks, and installs new versions of Togok |
 | `src/state.rs` | the state shared with the window |
 | `src/ui/` | the window (GPUI), one file per page in `src/ui/pages/` |
 
@@ -206,4 +218,4 @@ git push origin main v0.1.0
 ```
 
 The release stops if the tag and `Cargo.toml` differ, or if a test fails. A version such as `0.1.0-beta.1` becomes a
-pre-release. To try the build without publishing, run the **Release** workflow by hand from the Actions tab.
+pre-release, which installed copies do not offer as an update. To try the build without publishing, run the **Release** workflow by hand from the Actions tab.

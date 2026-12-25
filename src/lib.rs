@@ -19,4 +19,5 @@ pub mod state;
 pub mod terminal;
 pub mod trash;
 pub mod ui;
+pub mod update;
 pub mod util;
