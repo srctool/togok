@@ -1,6 +1,7 @@
 # PHP, Rust, Java, Go, Elixir
 [[artifact]]
 name = "vendor"
+dependency = true
 group = "PHP"
 markers = ["composer.json"]
 needs = ["composer.lock"]

@@ -3,6 +3,7 @@ group = "Xcode and Swift"   # its group on the Developer page
 
 [[artifact]]
 name = "Pods"
+dependency = true
 markers = ["Podfile"]
 
 [[artifact]]

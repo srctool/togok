@@ -152,6 +152,10 @@ const URUTAN: [&[Kategori]; 7] = [
 ];
 
 impl Keadaan {
+    pub fn boleh_atur_folder(&self) -> bool {
+        self.kerja.is_none() && !self.mengganti_aplikasi() && !matches!(self.besar, Pencarian::Berjalan { .. })
+    }
+
     pub fn memindai(&self) -> bool {
         matches!(self.kerja, Some((Kerja::Pindai, _)))
     }
@@ -290,6 +294,46 @@ impl Pusat {
             let lagi = k.besar == Pencarian::Berjalan { lagi: true };
             k.besar = if lagi { Pencarian::Berjalan { lagi: false } } else { Pencarian::Selesai };
             lagi
+        })
+    }
+
+    /// Hasil dari folder lama tidak boleh tetap menjadi sasaran Stash.
+    /// Kembalikan true jika sebelumnya sudah ada pemindaian yang perlu diulang.
+    pub fn atur_folder(&self, folder: Option<&std::path::Path>) -> Result<bool, Teks> {
+        self.ubah_proyek(|| {
+            if let Some(p) = folder {
+                std::fs::read_dir(p).map_err(|e| t!("Could not open this folder. {0}", e.to_string()))?;
+            }
+            let lama = self.cfg.proyek.kini();
+            self.cfg.proyek.atur_folder(folder)?;
+            Ok(self.cfg.proyek.kini().dev_root != lama.dev_root)
+        })
+    }
+
+    pub(crate) fn tandai_proyek(&self, daftar: &[(PathBuf, crate::projects::Tanda)]) -> Result<bool, Teks> {
+        self.ubah_proyek(|| {
+            let proyek = self.cfg.proyek.kini();
+            for (path, _) in daftar {
+                if !path.starts_with(&proyek.dev_root) || !path.is_dir() || crate::util::nyata(path) != *path {
+                    return Err(t!("A project folder changed. Reopen the list and try again."));
+                }
+            }
+            if daftar.is_empty() && proyek.diketahui { return Ok(false); }
+            self.cfg.proyek.tandai(daftar)?;
+            Ok(true)
+        })
+    }
+
+    fn ubah_proyek(&self, simpan: impl FnOnce() -> Result<bool, Teks>) -> Result<bool, Teks> {
+        self.ubah(|k| {
+            if !k.boleh_atur_folder() { return Err(t!("Wait for the current task to finish.")); }
+            if !simpan()? { return Ok(false); }
+            let ulang = k.sudah_pindai;
+            k.ganti_items(|_| true, vec![]);
+            k.besar = Pencarian::Belum;
+            k.sudah_pindai = false;
+            k.perlu_pindai = false;
+            Ok(ulang)
         })
     }
 

@@ -8,7 +8,8 @@ use crate::safety::{tandai_terpakai, terlarang, worktree_dilindungi};
 use crate::t;
 use crate::util::*;
 use std::cell::LazyCell;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::os::unix::fs::MetadataExt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,6 +25,11 @@ pub struct Item {
     pub proses: Vec<String>,
     /// Jenis proyek (Flutter, Android, ...); kosong jika bukan milik satu jenis.
     pub jenis: String,
+    /// Akar artefak lokal untuk pengelompokan UI. Cache dan SDK global tidak punya pemilik.
+    pub proyek: Option<PathBuf>,
+    pub dependensi: bool,
+    /// Waktu perubahan file di proyek, termasuk isi artefak. Nol jika tidak diketahui.
+    pub aktivitas: i64,
     /// Berisi pekerjaan yang belum ada di remote; kalau dihapus permanen, tidak ada salinannya.
     pub berisiko: bool,
     /// Ada di daftar Exclude: hanya disebut, tidak diukur.
@@ -39,7 +45,7 @@ pub struct Item {
 impl Item {
     pub fn baru(kategori: Kategori, path: PathBuf, level: Level, alasan: impl Into<Teks>) -> Self {
         let terakhir = tanggal_ubah(&path);
-        Self { kategori, folder: path.is_dir(), path, level, alasan: alasan.into(), ukuran: 0, terakhir, proses: vec![], jenis: String::new(), berisiko: false, diabaikan: false, dipakai: None, terkunci: false }
+        Self { kategori, folder: path.is_dir(), path, level, alasan: alasan.into(), ukuran: 0, terakhir, proses: vec![], jenis: String::new(), proyek: None, dependensi: false, aktivitas: 0, berisiko: false, diabaikan: false, dipakai: None, terkunci: false }
     }
 
     /// Boleh dipilih saat ini.
@@ -64,10 +70,32 @@ impl Item {
     }
 }
 
+/// Dahulukan repo atau pilihan aktif terdekat. Tanpa keduanya, gunakan
+/// penanda aturan artefak, lalu folder tingkat pertama seperti Manage Projects.
+fn akar_proyek(path: &Path, cfg: &Config) -> Option<PathBuf> {
+    let proyek = cfg.proyek.kini();
+    let induk = path.parent()?;
+    let relatif = induk.strip_prefix(&proyek.dev_root).ok()?;
+    for p in induk.ancestors().take(relatif.components().count() + 1) {
+        if proyek.berbuild.iter().any(|a| a == p) || p.join(".git").exists() {
+            return Some(p.to_path_buf());
+        }
+    }
+    if cfg.aturan.artefak_untuk(path).is_some_and(|a| !a.penanda.is_empty()) {
+        return Some(induk.to_path_buf());
+    }
+    Some(relatif.iter().next().map_or_else(|| proyek.dev_root.clone(), |nama| proyek.dev_root.join(nama)))
+}
+
 fn isi_ukuran(items: Vec<Item>, cfg: &Config) -> Vec<Item> {
     paralel(items, |mut i| {
+        if matches!(i.kategori, Kategori::Dev | Kategori::Active) {
+            i.proyek = akar_proyek(&i.path, cfg);
+        }
         if !i.abaikan(cfg) {
-            i.ukuran = ukur(&i.path).0;
+            let (ukuran, terbaru) = ukur(&i.path);
+            i.ukuran = ukuran;
+            if i.proyek.is_some() { i.aktivitas = terbaru; }
         }
         i
     })
@@ -110,13 +138,50 @@ pub fn nilai_artefak(folder: &Path, cfg: &Config) -> Option<(Level, Teks)> {
     Some(if ragu.is_empty() { (Level::Aman, t!("can be rebuilt")) } else { (Level::Tinjau, Teks::gabung(ragu, "; ")) })
 }
 
+/// Catat waktu file saat folder sedang dijelajahi. Pemilik baru diketahui
+/// setelah aturan artefak diperiksa. Tidak perlu menjelajahi pohon untuk kedua kalinya.
+#[derive(Default)]
+struct Aktivitas(Vec<(PathBuf, i64)>);
+
+impl Aktivitas {
+    fn catat(&mut self, folder: &Path, files: &[String]) {
+        let terbaru = files.iter().filter(|n| !matches!(n.as_str(), ".DS_Store" | ".git"))
+            .filter_map(|n| fs::symlink_metadata(folder.join(n)).ok())
+            .filter(|m| m.is_file()).map(|m| m.mtime()).max();
+        if let Some(ts) = terbaru { self.0.push((folder.to_path_buf(), ts)); }
+    }
+
+    fn gabung(self, items: &mut [Item]) {
+        let mut waktu = HashMap::<PathBuf, i64>::new();
+        for i in items.iter() {
+            if let Some(p) = &i.proyek {
+                let ts = waktu.entry(p.clone()).or_default();
+                *ts = (*ts).max(i.aktivitas);
+            }
+        }
+        if waktu.is_empty() { return; }
+        for (folder, ts) in self.0 {
+            for p in folder.ancestors() {
+                if let Some(t) = waktu.get_mut(p) {
+                    *t = (*t).max(ts);
+                    break;
+                }
+            }
+        }
+        for i in items {
+            if let Some(p) = &i.proyek { i.aktivitas = waktu[p]; }
+        }
+    }
+}
+
 /// Satu kali jalan di dev_root: kumpulkan folder artefak dan repo git.
-fn cari_dev(cfg: &Config) -> (Vec<PathBuf>, Vec<PathBuf>) {
+fn cari_dev(cfg: &Config, mut aktivitas: Option<&mut Aktivitas>) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let (mut artefak, mut repo, proyek) = (Vec::new(), Vec::new(), cfg.proyek.kini());
     jelajah(&proyek.dev_root, |akar, dirs, files| {
         if proyek.dilindungi.iter().any(|l| di_dalam(akar, l)) || cfg.kecuali.memuat(akar) {
             return vec![];
         }
+        if let Some(a) = &mut aktivitas { a.catat(akar, files); }
         if dirs.iter().chain(files).any(|x| x == ".git") {
             repo.push(akar.to_path_buf());
         }
@@ -143,8 +208,11 @@ fn cari_dev(cfg: &Config) -> (Vec<PathBuf>, Vec<PathBuf>) {
 
 fn pindai_dev(cfg: &Config, artefak: Vec<PathBuf>) -> Vec<Item> {
     let mut items: Vec<Item> = paralel(artefak, |a| {
-        let jenis = cfg.aturan.artefak_untuk(&a).map_or(JENIS_LAIN, |x| &x.jenis);
-        nilai_artefak(&a, cfg).map(|(level, alasan)| Item::baru(Kategori::Dev, a.clone(), level, alasan).berjenis(jenis))
+        let aturan = cfg.aturan.artefak_untuk(&a)?;
+        let (level, alasan) = nilai_artefak(&a, cfg)?;
+        let mut i = Item::baru(Kategori::Dev, a, level, alasan).berjenis(&aturan.jenis);
+        i.dependensi = aturan.dependensi;
+        Some(i)
     })
     .into_iter()
     .flatten()
@@ -160,15 +228,16 @@ fn pindai_dev(cfg: &Config, artefak: Vec<PathBuf>) -> Vec<Item> {
     isi_ukuran(items, cfg)
 }
 
-fn pindai_aktif(cfg: &Config) -> Vec<Item> {
+fn pindai_aktif(cfg: &Config, aktivitas: &mut Aktivitas) -> Vec<Item> {
     let (mut items, proyek) = (Vec::<Item>::new(), cfg.proyek.kini());
     // proyek di dalam proyek lain bisa ditandai di kedua file; masing-masing cukup dijelajah sekali
     let mut sudah = HashSet::new();
     for akar_aktif in &proyek.berbuild {
-        jelajah(akar_aktif, |akar, dirs, _| {
+        jelajah(akar_aktif, |akar, dirs, files| {
             if cfg.kecuali.memuat(akar) || !proyek.boleh_build(akar) || !sudah.insert(akar.to_path_buf()) {
                 return vec![];
             }
+            aktivitas.catat(akar, files);
             let mut lanjut = Vec::new();
             for d in dirs {
                 if d == ".git" || cfg.lewati.contains(&d) {
@@ -181,10 +250,14 @@ fn pindai_aktif(cfg: &Config) -> Vec<Item> {
                             // yang bukan hasil build, misalnya node_modules, hanya disebut
                             let (level, alasan) = if a.aktif {
                                 (Level::Tinjau, Teks::kunci(a.alasan_aktif.clone(), vec![]))
-                            } else {
+                            } else if a.dependensi {
                                 (Level::Catatan, t!("dependencies of an active project, never removed"))
+                            } else {
+                                (Level::Catatan, t!("protected output of an active project, never removed"))
                             };
-                            items.push(Item::baru(Kategori::Active, p, level, alasan).dengan_proses(&a.proses).berjenis(&a.jenis));
+                            let mut i = Item::baru(Kategori::Active, p, level, alasan).dengan_proses(&a.proses).berjenis(&a.jenis);
+                            i.dependensi = a.dependensi;
+                            items.push(i);
                         }
                     }
                     None if cfg.aturan.artefak.iter().any(|a| a.nama == d && !a.telusuri) => {}
@@ -213,19 +286,30 @@ fn pindai_proyek(cfg: &Config, repo: &[PathBuf]) -> Vec<Item> {
         if u < cfg.min_mb * MB {
             return None;
         }
+        (i.ukuran, i.terakhir) = (u, tanggal(akhir));
+        // Pemindahannya pasti ditolak, jadi alasannya disebut sejak awal dan tidak bisa dipilih.
+        let isi = cfg.proyek.kini().dilindungi.iter().find(|l| di_dalam(l, r))
+            .map(|l| t!("contains an active or protected project: {0}", cfg.singkat(l)))
+            .or_else(|| worktree_dilindungi(r, cfg).map(|w| t!("contains a worktree of a protected project: {0}", cfg.singkat(&w))));
+        if let Some(alasan) = isi {
+            (i.level, i.alasan) = (Level::Catatan, alasan);
+            return Some(i);
+        }
         let mut m = Vec::new();
         for x in repo.iter().filter(|x| di_dalam(x, r)) {
-            m.extend(git::masalah(x, cfg).into_iter().map(|y| if x == r { y } else { Teks::gabung(vec![nama(x).into(), y], ": ") }));
+            let masalah = git::masalah(x, cfg);
+            if masalah.is_empty() { continue; }
+            let alasan = Teks::gabung(masalah, " · ");
+            let relatif = x.strip_prefix(r).unwrap_or(x);
+            m.push(if x == r { alasan } else { t!("{0} — {1}", relatif.display().to_string(), alasan) });
         }
-        m.truncate(3);
         let berisiko = !m.is_empty();
         i.alasan = if berisiko {
-            t!("exists only on this Mac: {0}", Teks::gabung(m, "; "))
+            t!("May exist only on this Mac: {0}", Teks::gabung(m, "\n"))
         } else {
-            t!("everything is pushed; make sure the remote is still reachable")
+            t!("No local Git warnings. Check that your remote is still reachable.")
         };
         i.berisiko = berisiko;
-        (i.ukuran, i.terakhir) = (u, tanggal(akhir));
         Some(i)
     })
     .into_iter()
@@ -293,7 +377,7 @@ fn fvm_dipakai(cfg: &Config) -> HashSet<String> {
 
 /// Folder milik aplikasi yang disebut aturan, tetapi ditutup oleh macOS. Disebut supaya tidak dikira kosong.
 fn terkunci(kategori: Kategori, p: PathBuf) -> Item {
-    Item { terkunci: true, ..Item::baru(kategori, p, Level::Catatan, t!("macOS does not let {0} look here. Turn on {0} in Full Disk Access, then open it again", crate::channel::NAME)) }
+    Item { terkunci: true, ..Item::baru(kategori, p, Level::Catatan, t!("macOS blocked this folder. Enable {0} in Full Disk Access to include it. Reopen {0} if prompted", crate::channel::NAME)) }
 }
 
 /// Mencocokkan data dengan aplikasi terpasang cukup sekali per pemindaian, dan hanya jika diperlukan.
@@ -424,9 +508,10 @@ pub fn pindai_sisa(cfg: &Config, apps: &leftovers::AplikasiTerpasang) -> Vec<Ite
 pub fn pindai_semua(cfg: &Config, kategori: &[Kategori], min_mb: u64, kabar: &dyn Fn(Teks)) -> Vec<Item> {
     let mut items = Vec::new();
     let minta = |k| kategori.contains(&k);
+    let mut aktivitas = Aktivitas::default();
     if minta(Kategori::Dev) || minta(Kategori::Project) {
         kabar(t!("Scanning projects"));
-        let (artefak, repo) = cari_dev(cfg);
+        let (artefak, repo) = cari_dev(cfg, minta(Kategori::Dev).then_some(&mut aktivitas));
         if minta(Kategori::Dev) {
             items.extend(pindai_dev(cfg, artefak));
         }
@@ -441,12 +526,13 @@ pub fn pindai_semua(cfg: &Config, kategori: &[Kategori], min_mb: u64, kabar: &dy
         }
         kabar(t!("Scanning {0}", k.judul()));
         items.extend(match k {
-            Kategori::Active => pindai_aktif(cfg),
+            Kategori::Active => pindai_aktif(cfg, &mut aktivitas),
             Kategori::Leftover => pindai_sisa(cfg, &leftovers::AplikasiTerpasang::baru(&cfg.folder_aplikasi)),
             Kategori::Note => pindai_catatan(cfg),
             _ => pindai_lokasi(cfg, k, &pemilik),
         });
     }
+    aktivitas.gabung(&mut items);
     items.retain(|i| i.diabaikan || i.terkunci || i.ukuran >= min_mb * MB || i.kategori == Kategori::Leftover);
     tandai_terpakai(&mut items, cfg);
     items.sort_by(|a, b| a.kategori.cmp(&b.kategori).then(b.ukuran.cmp(&a.ukuran)));

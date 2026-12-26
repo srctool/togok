@@ -71,9 +71,9 @@ impl Jendela {
                             .flex().items_center().gap_2()
                             .child(div().flex_1().min_w_0().keterangan().text_color(p.redup)
                                 .child(div().text_color(p.kuning).font_weight(FontWeight::MEDIUM).child(t!("Limited access").to_string()))
-                                .child(t!("Blocked folders are excluded. Reopen {0} if you grant access.", crate::channel::NAME).to_string()))
+                                .child(t!("Blocked folders are skipped. {0} scans again when you return.", crate::channel::NAME).to_string()))
                             .child(components::tombol(p, "izin-utama", t!("Full Disk Access…"), true)
-                                .on_click(|_, _, cx| cx.open_url(super::details::IZIN_DISK))))
+                                .on_click(cx.listener(|s, _, _, cx| s.buka_izin(Izin::Disk, cx)))))
                     })
                     .when(info > 0 && sudah, |d| {
                         d.child(tautan("info", t!("{0} more is managed by its own apps", ukuran_ui(info))).mt_2().on_click(cx.listener(|s, _, _, cx| s.buka(Layar::Info, cx))))
@@ -233,7 +233,7 @@ impl Jendela {
                     .when(n > 0 || aman > 0, |d| d.tab_index(0).fokus(p, move |s| s.bg(sorot))).when(n > 0 || aman > 0, |d| {
                         d.on_click(cx.listener(move |s, _, _, cx| {
                             cx.stop_propagation();
-                            s.centang(|i| self::grup(i) == Some(g), tujuan, cx);
+                            s.centang(|_, i| self::grup(i) == Some(g), tujuan, cx);
                         }))
                     }),
                 )

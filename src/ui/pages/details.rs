@@ -1,9 +1,6 @@
 //! Daftar item satu grup atau satu jenis proyek.
 use super::*;
 
-/// Tempat memberi izin untuk folder yang ditutup macOS.
-pub(super) const IZIN_DISK: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
-
 impl Jendela {
     pub(in crate::ui) fn rincian(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
         let k = self.pusat.lihat();
@@ -22,7 +19,8 @@ impl Jendela {
         }
         let urutan: Arc<[Id]> = isi.iter().filter(|(_, i)| i.bisa()).map(|(id, _)| **id).collect();
         let kecuali = self.pusat.cfg.kecuali.daftar();
-        let mut d = div().flex().flex_col();
+        let proyek = self.proyek_terbuka().is_some();
+        let mut d = div().flex().flex_col().when(proyek, |d| d.child(self.rekap_proyek(p, &isi)).child(self.alasan_git(p, cx)));
         let mut level = None;
         for (id, i) in isi {
             if level != Some(bagian(i)) {
@@ -31,11 +29,12 @@ impl Jendela {
                     _ if i.dipakai.is_some() => (t!("In use, quit the app first"), p.kuning),
                     _ if i.terkunci => (t!("Blocked by macOS"), p.kuning),
                     _ if i.diabaikan => (t!("Ignored, not scanned"), p.redup),
-                    _ if i.berisiko => (t!("Has work that exists only on this Mac"), p.galat),
+                    _ if i.berisiko => (t!("Review local work before removing these projects"), p.galat),
                     Level::Aman => (t!("Safe, rebuilt automatically"), p.hijau),
                     Level::Tinjau if i.kategori == Kategori::Active => (t!("In active projects, the next build takes longer"), p.kuning),
                     Level::Tinjau => (t!("Needs your review"), p.kuning),
                     Level::Catatan if i.kategori == Kategori::Active => (t!("In active projects, protected"), p.redup),
+                    Level::Catatan if i.kategori == Kategori::Project => (t!("Protected, cannot be selected"), p.redup),
                     Level::Catatan => (t!("Information only, cannot be selected"), p.redup),
                 };
                 d = d.child(components::judul_bagian(tulisan, judul.to_string()));
@@ -44,6 +43,10 @@ impl Jendela {
             let boleh_kecuali = i.level != Level::Catatan || kecuali.contains(&i.path);
             let dicentang = if self.dipilih.contains(&id) { "✓" } else { "" };
             let ket = if i.terakhir.is_empty() || i.diabaikan || i.terkunci { i.alasan.to_string() } else { format!("{} ({})", i.alasan, i.terakhir) };
+            let ket = if proyek {
+                let jenis = if i.dependensi { t!("Dependencies") } else { t!("Build output") };
+                format!("{jenis} · {} · {ket}", i.jenis)
+            } else { ket };
             let folder = self.layar == Layar::Besar && i.folder;
             d = d.child(
                 div().id(("item", id as usize)).group(BARIS).flex().items_center().gap_3().px_3().py(px(6.)).rounded_lg()
@@ -73,7 +76,7 @@ impl Jendela {
                     .when(!i.diabaikan && !i.terkunci, |d| d.child(components::ukuran(i.ukuran)))
                     .when(i.terkunci, |d| {
                         let izin = components::tombol(p, ("izin", id as usize), t!("Allow..."), true);
-                        d.child(components::petunjuk(izin, t!("Open Full Disk Access in System Settings")).on_click(|_, _, cx| cx.open_url(IZIN_DISK)))
+                        d.child(components::petunjuk(izin, t!("Open Full Disk Access in System Settings")).on_click(cx.listener(|s, _, _, cx| s.buka_izin(Izin::Disk, cx))))
                     })
                     .child(components::petunjuk(components::tombol(p, ("finder", id as usize), t!("Show"), true), t!("Show in Finder")).on_click(move |_, _, cx| {
                         cx.stop_propagation();

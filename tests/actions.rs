@@ -347,3 +347,26 @@ fn tanda_terbuka_mengikuti_aplikasinya() {
     tunggu(&p);
     assert!(bisa());
 }
+
+#[test]
+fn alasan_git_lengkap_termasuk_repo_bertingkat_tersimpan_di_stash() {
+    let r = Rumah::baru();
+    let p = r.proyek_dengan("lama", "node_modules\n.env*\n");
+    tulis(p.join("package.json"), "perubahan");
+    git(&p, &["stash", "push", "-q"]);
+    tulis(p.join("baru.txt"), "baru");
+    for n in 1..=4 { tulis(p.join(format!(".env{n}")), "jangan tampilkan isinya"); }
+    r.proyek("lama/tim/api");
+    let mut c = r.cfg();
+    (c.min_mb, c.umur_proyek_hari) = (0, -1);
+    let items = togok::scan::pindai_semua(&c, &[Project], 0, &|_| ());
+    let i = items.iter().find(|i| i.path == p).unwrap();
+    let alasan = i.alasan.to_string();
+    for teks in ["no remote", "uncommitted changes", "unpushed commits", "Git stashes: 1", "Git-ignored local files or folders (4)", ".env", "tim/api"] {
+        assert!(alasan.contains(teks), "{teks} tidak ada dalam {alasan}");
+    }
+    assert!(!alasan.contains("jangan tampilkan isinya"));
+    assert!(i.berisiko && i.level == Level::Tinjau);
+    assert!(pindahkan(std::slice::from_ref(i), &c).unwrap().dilewati.is_empty());
+    assert_eq!(daftar(&c)[0].1[0].alasan, alasan);
+}

@@ -21,12 +21,13 @@ struct Isi {
     big_file_mb: u64,
     check_updates: bool,
     welcome_done: bool,
+    first_scan_pending: bool,
 }
 
 impl Default for Isi {
     fn default() -> Self {
         // settings.json yang belum mencatat sambutan berasal dari versi lama, jadi profilnya sudah dipakai
-        Self { big_file_mb: 1024, check_updates: true, welcome_done: true }
+        Self { big_file_mb: 1024, check_updates: true, welcome_done: true, first_scan_pending: false }
     }
 }
 
@@ -42,7 +43,10 @@ impl Setelan {
         let salah = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
         let isi = match fs::read(&file) {
             Ok(b) => serde_json::from_slice(&b).map_err(|e| salah(&e))?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Isi { welcome_done: JEJAK.iter().any(|x| folder.join(x).exists()), ..Isi::default() },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let lama = JEJAK.iter().any(|x| folder.join(x).exists());
+                Isi { welcome_done: lama, first_scan_pending: !lama, ..Isi::default() }
+            }
             Err(e) => return Err(salah(&e)),
         };
         Ok(Self { isi: Mutex::new(isi), file })
@@ -77,6 +81,14 @@ impl Setelan {
 
     pub fn sambutan_selesai(&self) -> Result<(), Teks> {
         self.ubah(|i| i.welcome_done = true)
+    }
+
+    pub fn perlu_ringkasan(&self) -> bool {
+        self.lihat().first_scan_pending
+    }
+
+    pub fn ringkasan_selesai(&self) -> Result<(), Teks> {
+        self.ubah(|i| i.first_scan_pending = false)
     }
 
     /// Yang gagal disimpan tidak berlaku.

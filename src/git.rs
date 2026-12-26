@@ -58,15 +58,16 @@ pub fn masalah(repo: &Path, cfg: &Config) -> Vec<Teks> {
         gagal |= kode != 0;
         k
     };
-    let remote = g(&["remote"]);
+    let (kode_remote, remote) = git(repo, &["remote"]);
     let ubah = g(&["status", "--porcelain"]).lines().count();
-    let commit = g(&["log", "--branches", "--not", "--remotes", "--format=%h"]).lines().count();
-    let stash = g(&["stash", "list"]).lines().count();
+    // --all juga memuat HEAD yang terlepas dari branch, di repo ini dan worktree-nya; dari refs/ cukup heads
+    let commit = g(&["rev-list", "--count", "--exclude=refs/[!h]*", "--all", "--not", "--remotes"]).trim().parse::<usize>().unwrap_or(0);
+    let stash = g(&["stash", "list", "--format=%H"]).lines().count();
     let abai = g(&["ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z"]);
-    if gagal {
+    if gagal || kode_remote != 0 {
         m.push(t!("git could not check this repository"));
     }
-    if remote.trim().is_empty() {
+    if kode_remote == 0 && remote.trim().is_empty() {
         m.push(t!("no remote"));
     }
     if ubah > 0 {
@@ -76,7 +77,7 @@ pub fn masalah(repo: &Path, cfg: &Config) -> Vec<Teks> {
         m.push(t!("unpushed commits: {0}", commit));
     }
     if stash > 0 {
-        m.push(t!("git stashes: {0}", stash));
+        m.push(t!("Git stashes: {0}", stash));
     }
     let mut lokal: Vec<&str> = abai
         .split('\0')
@@ -85,8 +86,8 @@ pub fn masalah(repo: &Path, cfg: &Config) -> Vec<Teks> {
         .collect();
     if !lokal.is_empty() {
         lokal.sort_by_key(|x| !x.contains(".env")); // yang paling sensitif disebut dulu
-        lokal.truncate(3);
-        m.push(t!("local data that is not in git: {0}", lokal.join(", ")));
+        let contoh = lokal.iter().take(3).map(|p| p.escape_debug().to_string()).collect::<Vec<_>>().join(", ");
+        m.push(t!("Git-ignored local files or folders ({0}): {1}", lokal.len(), contoh));
     }
     m
 }

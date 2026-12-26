@@ -19,7 +19,26 @@ build output of old projects, tool caches, big files, and data of apps you no lo
 2. **Stash** moves what you chose to `~/.togok/stash`, like `git stash`. Disk space is not freed yet, and everything can be restored.
 3. **Delete** removes stashed items from the disk and frees the space. It always asks first, and there is no way back.
 
-The first time you open Togok, a short screen explains these steps. Nothing is scanned until you choose **Start scan**. **Skip** opens the app without scanning. After that, Togok scans each time it opens.
+The welcome screen shows the projects folder Togok found. Use **Choose Folder…** to pick another folder in Finder. **Start scan** begins the first scan. **Skip** opens the app without scanning. After that, Togok scans each time it opens.
+
+The first completed scan shows the number and size of items available for review, folders blocked by macOS,
+and projects covered by Active or Protected rules. The size is an estimate of what you can review, not space
+already freed. Once you dismiss this summary, it stays closed for that profile.
+
+You can change the projects folder in **Settings**. **Reset** returns to the folder in `config.toml` or the automatically detected location. Togok saves your choice in the current profile’s `projects.json` and leaves `config.toml` intact. Changing the folder after a completed scan clears the old results and starts a new scan.
+
+Choose **Manage Projects…** on the welcome screen or in **Settings**. Togok lists the folders directly under your projects folder. For a nested project, use **Add Folder…** and choose its directory in Finder.
+
+- **Default** follows the parent folder and your configuration. Safe build output can be selected automatically after you save.
+- **Pin Active** protects the project and lets you review its build output manually. Pinned projects appear first when you reopen the list. Choose **Default** and save to unpin.
+- **Protected** keeps the project and its build output out of cleanup.
+
+**Find Active** checks local Git commits across branches and modification dates of recognized source files and
+manifests from the last 30 days. It skips known build and dependency folders, excluded folders, and projects
+already marked active or protected. A checkout can change file dates. Review the dates and pin only the projects
+you want to keep active. Suggestions never change your selections, and pins never expire.
+
+**Save** applies your choices. **Cancel** or Escape discards the edits. Rules from `config.toml` still apply. After a completed scan, saving changes refreshes the results.
 
 Items marked *safe* are rebuilt automatically and are selected for you. Items that *need review* are never selected for you.
 
@@ -50,11 +69,7 @@ Togok runs on macOS 12 or later, on Apple silicon and Intel.
 
 1. Download `Togok-<version>-macos-universal.zip` from [Releases](https://github.com/srctool/togok/releases/latest) and open it.
 2. Move `Togok.app` to your Applications folder and open it.
-3. Create a config, and list the projects you still work on in `~/.togok/config.toml`, under `active`:
-
-```bash
-/Applications/Togok.app/Contents/MacOS/togok --init
-```
+3. Check your projects folder, choose **Manage Projects…**, and choose **Pin Active** for the projects you still work on. Save your choices, then choose **Start scan**.
 
 > [!NOTE]
 > Togok is not signed with an Apple Developer ID, so macOS blocks a downloaded copy the first time. Open it once, then
@@ -107,7 +122,20 @@ It never installs or replaces either app. Only enable that feature when delibera
 
 ### Developer
 
-Build folders, package caches, and SDKs, grouped by project type such as Flutter, Android, or JavaScript.
+**By Technology** groups build folders, caches, and SDKs by toolchain. **By Project** groups local build folders
+and dependencies by the nearest Git repository or active project. Without either, Togok checks for project markers
+such as Cargo.toml, then falls back to the first folder under your projects folder. **Shared caches & SDKs** appear once, separately from projects. Switching views keeps
+your selections. Open a group to review or stash only its selected items.
+
+Open a project to see the sizes of build output and dependencies. **Scanned folders** covers the artifact
+folders in the results, including protected dependencies and folders in use. **Available** counts only items
+eligible for cleanup. **Last change** uses the newest file modification seen in the project, including build
+output and dependencies. A rebuild or package install can change this date.
+
+Project details check Git in the background. If the project is a folder inside a larger repository, the checks cover
+the whole repository. **Check again** refreshes the warnings after you commit or push.
+Togok compares local branches, and commits made without a branch, with locally known remote branches. It does not contact the remote to verify
+your backup. Warnings are informational. Use **Manage Projects → Protected** to keep the entire project.
 
 - Build output of active projects is listed but never selected for you.
 - Dependencies of active projects, such as `node_modules`, are only listed.
@@ -128,7 +156,9 @@ An item that belongs to an open app is listed under **In use, quit the app first
 of the total. Quit the app and come back to Togok, and it can be selected again.
 
 macOS keeps some folders closed, such as those of Safari. Togok lists them as **Blocked by macOS** instead of hiding them.
-To include them, choose **Allow...**, turn on Togok in Full Disk Access, and open Togok again.
+To include them, choose **Allow...** or go to **Settings → macOS permissions → Full Disk Access**.
+Enable the build you’re using (Togok or Togok Dev). Togok scans again when you return. Reopen it if macOS asks.
+The status in Settings reflects what the scan could read. You can continue with limited access.
 
 ### Apps
 
@@ -163,10 +193,13 @@ Every file of 1024 MB or more in your home folder. You can change the size in Se
 
 - **Logs and junk**: app logs and web caches. Those of open apps cannot be selected until you quit the app.
 - **App leftovers**: unknown folders of 5 MB or more, for you to judge.
-- **Old projects**: whole project folders you no longer work on. Projects with uncommitted, unpushed, or git-ignored local
-  files are marked in red, because after a permanent delete there is no other copy.
-- **Finder Trash**: what you moved to the Trash in Finder. **Empty Trash…** deletes exactly the items you see. Togok asks Finder for the
-  list, so macOS asks you to allow that once.
+- **Old projects**: whole project folders you no longer work on. Warnings cover uncommitted changes, unpushed
+  commits, Git stashes, ignored local data, missing remotes, and failed checks. They include nested repositories.
+  A project folder that contains an active or protected project is listed with that reason and cannot be selected.
+  Stash retains the scan warnings and shows them before permanent deletion.
+- **Finder Trash**: what you moved to the Trash in Finder. **Empty Trash…** deletes exactly the items you see. If direct access fails,
+  Togok asks Finder for the list. If you deny Automation access, Finder Trash stays unavailable. Open **System Settings**
+  from the Trash page to enable Finder under your build. Returning refreshes the list without deleting anything.
 
 ## Undo and history
 
@@ -235,6 +268,7 @@ processes = ["Some Tool.app/"] # optional: not while a program with this in its 
 name = "out"
 group = "SomeTool"            # group on the Developer page
 markers = ["some-tool.json"]  # one of these must exist next to it
+dependency = false            # true groups this folder with dependencies in project details
 ```
 
 | File | What it holds |

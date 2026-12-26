@@ -7,6 +7,7 @@ pub(super) enum Dialog {
     KosongkanTrash(Vec<Benda>),
     HapusRiwayat,
     /// Hanya memberi tahu.
+    PindaiPertama(first_scan::Ringkasan),
     PerintahTersalin(String),
     /// (jumlah, perintah) untuk sisa di folder sistem yang ikut dipilih di Apps.
     ButuhRoot(usize, String),
@@ -25,9 +26,9 @@ pub(super) struct IsiDialog {
 }
 
 impl Jendela {
-    /// Tab dan Shift-Tab hanya berputar di antara tombol dialog, juga di layar sambutan.
+    /// Tab dan Shift-Tab hanya berputar di antara tombol dialog.
     pub(super) fn fokus_dialog(&self, w: &mut Window) {
-        if matches!(self.dialog, Some(Dialog::PerintahTersalin(_))) || self.fokus_batal.is_focused(w) {
+        if matches!(self.dialog, Some(Dialog::PerintahTersalin(_) | Dialog::PindaiPertama(_))) || self.fokus_batal.is_focused(w) {
             self.fokus_lanjut.focus(w);
         } else {
             self.fokus_batal.focus(w);
@@ -43,6 +44,11 @@ impl Jendela {
     /// None jika tidak ada dialog. Gambarnya masih tampil sebentar selama memudar.
     pub(super) fn tutup_dialog(&mut self, cx: &mut Context<Self>) -> Option<Dialog> {
         let d = self.dialog.take()?;
+        if matches!(d, Dialog::PindaiPertama(_)) {
+            if let Err(e) = self.pusat.cfg.setelan.ringkasan_selesai() {
+                self.pemberitahuan = Some(e.into());
+            }
+        }
         if !motion::boleh_gerak() || self.keyboard {
             self.dialog_memudar = None;
             cx.notify();
@@ -59,7 +65,7 @@ impl Jendela {
             Dialog::HapusStash(x) => self.mulai(|p| p.hapus(x), cx),
             Dialog::KosongkanTrash(x) => self.mulai(|p| p.kosongkan_sampah(x), cx),
             Dialog::HapusRiwayat => self.mulai(|p| p.hapus_riwayat(), cx),
-            Dialog::PerintahTersalin(_) => cx.notify(),
+            Dialog::PerintahTersalin(_) | Dialog::PindaiPertama(_) => cx.notify(),
             Dialog::ButuhRoot(_, x) => self.salin_perintah(x, cx),
         }
     }
@@ -70,6 +76,7 @@ impl Jendela {
             Dialog::HapusStash(x) => self.dialog_karantina(p, x),
             Dialog::KosongkanTrash(x) => self.dialog_sampah(x),
             Dialog::HapusRiwayat => self.dialog_riwayat(),
+            Dialog::PindaiPertama(r) => self.dialog_ringkasan(p, r),
             Dialog::PerintahTersalin(x) => self.dialog_perintah(p, x),
             Dialog::ButuhRoot(n, x) => self.dialog_butuh_root(p, *n, x),
         };

@@ -1,8 +1,6 @@
 //! Trash: isi Trash macOS dan tombol untuk mengosongkannya.
 use super::*;
 
-const IZIN_AUTOMATION: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation";
-
 /// "12 items, 3 GB". Ukuran yang tidak diketahui Finder tidak dihitung, dan itu disebut.
 fn ringkas(benda: &[Benda]) -> Teks {
     let total: u64 = benda.iter().filter_map(|b| b.ukuran).sum();
@@ -24,7 +22,7 @@ impl Jendela {
             Some(_) if melihat => return self.memuat(p, t!("Checking Finder Trash...")),
             Some(hasil) => {
                 let pesan = match hasil {
-                    Err(Galat::Dilarang) => Self::sampah_tertutup(p),
+                    Err(Galat::Dilarang) => Self::sampah_tertutup(p, cx),
                     Err(Galat::Lain(s)) => components::keadaan(p, "trash", t!("Couldn’t open Finder Trash"), s.clone()),
                     Ok(_) => components::keadaan(p, "trash", t!("Finder Trash is empty"), t!("Items moved to the Trash in Finder will appear here.")),
                 };
@@ -53,10 +51,10 @@ impl Jendela {
     }
 
     /// macOS belum mengizinkan; hanya pengguna yang bisa mengubahnya.
-    fn sampah_tertutup(p: &Palet) -> Div {
+    fn sampah_tertutup(p: &Palet, cx: &mut Context<Self>) -> Div {
         components::keadaan(p, "trash", t!("Finder access required"),
-            t!("Turn on Finder under {0} in System Settings > Privacy & Security > Automation, then refresh.", crate::channel::NAME))
-            .child(components::tombol(p, "izin-trash", t!("Open Settings"), true).on_click(|_, _, cx| cx.open_url(IZIN_AUTOMATION)))
+            t!("To list and empty Trash, enable Finder under {0} in Privacy & Security → Automation. The list refreshes when you return.", crate::channel::NAME))
+            .child(components::tombol(p, "izin-trash", t!("Open Settings"), true).on_click(cx.listener(|s, _, _, cx| s.buka_izin(Izin::Finder, cx))))
     }
 
     pub(in crate::ui) fn bilah_sampah(&self, p: &Palet, cx: &mut Context<Self>) -> Option<Div> {

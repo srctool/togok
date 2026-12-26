@@ -95,6 +95,9 @@ impl Kategori {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Artefak {
+    /// Klasifikasi tampilan, terpisah dari aturan keamanan proyek aktif.
+    #[serde(rename = "dependency", default)]
+    pub dependensi: bool,
     #[serde(rename = "name", alias = "nama")]
     pub nama: String,
     /// Kelompok di halaman Developer; kosong berarti ikut `jenis` milik file aturannya.

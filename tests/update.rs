@@ -320,11 +320,15 @@ fn sambutan_hanya_untuk_profil_baru() {
     s.sambutan_selesai().unwrap();
     let s = r.cfg().setelan;
     assert!(!s.perlu_sambutan() && s.min_besar_mb() == 500);
+    assert!(s.perlu_ringkasan());
+    s.ringkasan_selesai().unwrap();
+    assert!(!r.cfg().setelan.perlu_ringkasan());
 
     // yang sudah memakai versi sebelumnya tidak disambut lagi
     for (file, isi) in [("settings.json", r#"{"big_file_mb": 250}"#), ("exclude", ""), ("history.jsonl", ""), ("stash/20261224-205441-1/isi", "")] {
         let r = Rumah::baru();
         tulis(r.home.join(togok::channel::DATA_DIR).join(file), isi);
         assert!(!r.cfg().setelan.perlu_sambutan(), "{file}");
+        assert!(!r.cfg().setelan.perlu_ringkasan(), "{file}");
     }
 }

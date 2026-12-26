@@ -88,7 +88,7 @@ impl Jendela {
     pub(super) fn judul_halaman(&self) -> Teks {
         match self.layar {
             Layar::Rincian(g) => GRUP[g].judul(),
-            Layar::Jenis(j) => self.jenis[j].clone().into(),
+            Layar::Jenis(j) => self.nama_kelompok(j).into(),
             Layar::Info => t!("For your information"),
             Layar::Tindakan(n) => self.pusat.lihat().riwayat.get(n).map_or(t!("History"), |t| t.id.clone().into()),
             l => MENU.iter().find(|m| m.0 == l).map_or(t!("Overview"), |m| Teks::kunci(m.2, vec![])),
@@ -106,7 +106,10 @@ impl Jendela {
                         .child(format!("‹  {}", t!("Back"))),
                 )
             })
-            .child(motion::masuk(("judul", self.layar.nomor()), self.arah, div().judul_halaman().child(judul.to_string())))
+            .child(motion::masuk(("judul", self.layar.nomor()), self.arah, div().min_w_0().truncate().judul_halaman().child(judul.to_string())))
+            .when(self.layar == Layar::Developer, |d| {
+                d.child(div().flex_1()).child(self.mode_developer(p, cx))
+            })
             .when(self.layar == Layar::Utama, |d| {
                 d.child(div().flex_1()).child(Self::tombol_pindai(p, &self.pusat.lihat(), cx))
             })

@@ -3,6 +3,7 @@
 //!
 //! Jika keduanya berbeda, yang paling ketat berlaku: aplikasi bisa menambah perlindungan, tetapi tidak
 //! bisa melepas yang tertulis di `config.toml`. Di dalam satu file, tanda yang lebih khusus yang berlaku.
+pub(crate) mod activity;
 use crate::language::Teks;
 use crate::rules::buka;
 use crate::t;
@@ -54,9 +55,18 @@ pub struct Daftar {
     pub berbuild: Vec<PathBuf>,
     /// False jika proyek aktif belum pernah ditentukan, di `config.toml` maupun di aplikasi.
     pub diketahui: bool,
+    // Pisahkan sumber tanda agar editor hanya mengubah pilihan dari aplikasi.
+    pub(crate) pilihan: Vec<(PathBuf, Tanda)>,
+    aturan: Vec<(PathBuf, Tanda)>,
 }
 
 impl Daftar {
+    /// Batas dari config.toml yang berlaku bagi proyek ini, termasuk dari induknya.
+    pub(crate) fn batas(&self, path: &Path) -> Tanda {
+        self.aturan.iter().filter(|(p, _)| di_dalam(path, p))
+            .max_by_key(|(p, _)| p.components().count()).map_or(Tanda::Biasa, |(_, t)| *t)
+    }
+
     /// True jika path berada di proyek aktif dan tidak ada perlindungan yang lebih khusus untuknya.
     pub fn boleh_build(&self, p: &Path) -> bool {
         let aktif: Vec<_> = self.berbuild.iter().filter(|a| di_dalam(p, a)).collect();
@@ -82,6 +92,11 @@ impl Proyek {
     /// Salinan yang berlaku saat ini. Ambil lagi setiap kali menilai, karena bisa berubah selagi aplikasi terbuka.
     pub fn kini(&self) -> Arc<Daftar> {
         self.kini.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Folder dari config.toml atau hasil deteksi sebelum pilihan pengguna.
+    pub fn folder_dasar(&self) -> &Path {
+        &self.dasar.dev_root
     }
 
     pub fn file(&self) -> &Path {
@@ -211,8 +226,15 @@ fn gabung(home: &Path, dasar: &Dasar, isi: &Isi) -> Result<Daftar, Teks> {
         .chain(a_aktif.iter().filter(|a| !terkunci(a, &c_lindung, &c_aktif)))
         .filter(|a| di_dalam(a, &dev_root)).cloned();
     let berbuild = unik(berbuild);
+    let tanda = |aktif: &[PathBuf], lindung: &[PathBuf]| -> Vec<_> {
+        lindung.iter().cloned().map(|p| (p, Tanda::Dilindungi))
+            .chain(aktif.iter().cloned().map(|p| (p, Tanda::Aktif))).collect()
+    };
+    let pilihan = tanda(&a_aktif, &a_lindung);
+    let aturan = tanda(&c_aktif, &c_lindung);
     let aktif = unik(c_aktif.into_iter().chain(a_aktif));
     Ok(Daftar {
+        pilihan, aturan,
         // proyek aktif selalu dilindungi, walau lupa ditulis di 'protected'
         dilindungi: unik(c_lindung.into_iter().chain(a_lindung).chain(aktif.iter().cloned())),
         diketahui: dasar.ada || isi.active.is_some(),

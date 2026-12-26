@@ -53,7 +53,7 @@ pub(super) const MENU: [(Layar, &str, &str); 9] = [
 pub(super) enum Layar {
     Utama,
     Developer,
-    /// Satu jenis proyek di halaman Developer.
+    /// Satu teknologi atau proyek menurut mode Developer yang sedang aktif.
     Jenis(usize),
     Rincian(usize),
     Info,
@@ -91,8 +91,8 @@ impl Layar {
             Layar::Sampah => 8,
             Layar::Besar => 9,
             Layar::Rincian(g) => 10 + g,
-            Layar::Jenis(j) => 20 + j,
-            Layar::Tindakan(n) => 1000 + n,
+            Layar::Jenis(j) => 20 + 2 * j,
+            Layar::Tindakan(n) => 21 + 2 * n,
         }
     }
 }

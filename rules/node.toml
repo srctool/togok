@@ -3,6 +3,7 @@ group = "JavaScript"   # its group on the Developer page
 
 [[artifact]]
 name = "node_modules"
+dependency = true
 markers = ["package.json"]
 needs = ["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"]
 needs_in_parents = true   # monorepo: the lockfile may be in a parent folder

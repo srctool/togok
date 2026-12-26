@@ -214,6 +214,15 @@ fn masalah_proyek() {
     ada("unpushed commits: 1");
     git(&p, &["push", "origin", "HEAD:refs/heads/main"]);
     assert_eq!(masalah(&p, &c), vec![]);
+    // commit di luar branch juga hanya ada di sini, termasuk yang dibuat di worktree; tag saja tidak dihitung
+    let wt = r.home.join("wt");
+    git(&p, &["worktree", "add", "-q", "--detach", wt.to_str().unwrap()]);
+    assert_eq!(masalah(&p, &c), vec![]);
+    git(&wt, &["commit", "-q", "--allow-empty", "-m", "lepas"]);
+    ada("unpushed commits: 1");
+    git(&wt, &["tag", "arsip"]);
+    git(&p, &["worktree", "remove", "--force", wt.to_str().unwrap()]);
+    assert_eq!(masalah(&p, &c), vec![]);
     tulis(p.join(".env"), "x");
     ada(".env");
     fs::remove_file(p.join(".env")).unwrap();
@@ -223,6 +232,28 @@ fn masalah_proyek() {
     tulis(p.join("baru.txt"), "x");
     ada("uncommitted changes: 1");
     assert!(!masalah(Path::new("/tidak/ada"), &c).is_empty());
+}
+
+#[test]
+fn proyek_lama_yang_memuat_proyek_terlindung_hanya_disebut_dengan_alasannya() {
+    let r = Rumah::baru();
+    let p = r.proyek("mono");
+    let web = p.join("apps/web");
+    tulis(web.join("package.json"), "{}");
+    let biasa = r.proyek("biasa");
+    let mut c = r.cfg();
+    (c.min_mb, c.umur_proyek_hari) = (0, -1);
+    let cari = |c: &togok::rules::Config, p: &Path| pindai_semua(c, &[Kategori::Project], 0, &|_| ()).into_iter().find(|i| i.path == p).unwrap();
+    assert!(cari(&c, &p).bisa());
+    for tanda in [togok::projects::Tanda::Aktif, togok::projects::Tanda::Dilindungi] {
+        c.proyek.tandai(&[(web.clone(), tanda)]).unwrap();
+        let i = cari(&c, &p);
+        assert!(!i.bisa() && !i.berisiko && i.ukuran > 0 && !i.terakhir.is_empty());
+        assert!(i.alasan.to_string().contains("contains an active or protected project") && i.alasan.to_string().ends_with("mono/apps/web"), "{}", i.alasan);
+        assert!(cari(&c, &biasa).bisa());
+    }
+    c.proyek.tandai(&[(web, togok::projects::Tanda::Biasa)]).unwrap();
+    assert!(cari(&c, &p).bisa());
 }
 
 fn aplikasi(folder: &Path, nama: &str, id: &str) {
@@ -554,4 +585,61 @@ fn lokasi_dengan_batas_umur_hanya_yang_lama() {
     // dipakai lagi setelah dipindai
     tulis(di("lama/objects/b"), "x");
     assert_eq!(alasan_tolak(i, &c).unwrap().to_string(), "changed 0 days ago, may still be needed");
+}
+
+#[test]
+fn kelompok_proyek_mengikuti_repo_terdekat_dan_memisahkan_cache() {
+    let r = Rumah::baru();
+    let api = r.proyek("team/api");
+    let web = r.proyek("other/api");
+    let mono = r.proyek("mono");
+    tulis(r.dev.join("team/cli/Cargo.toml"), "");
+    tulis(r.dev.join("team/cli/target/x"), "a");
+    tulis(mono.join("mobile/Cargo.toml"), "");
+    tulis(mono.join("mobile/target/x"), "a");
+    tulis(r.dev.join("py/venv/pyvenv.cfg"), "x");
+    tulis(r.home.join(".gradle/caches/x"), "x");
+    let c = r.cfg();
+    let h = pindai(&c, Dev);
+    for (lokasi, proyek) in [("team/api/node_modules", api), ("other/api/node_modules", web),
+        ("mono/mobile/target", mono), ("team/cli/target", r.dev.join("team/cli")), ("py/venv", r.dev.join("py"))] {
+        assert_eq!(h[&format!("~/Development/{lokasi}")].proyek.as_ref(), Some(&proyek));
+    }
+    assert_eq!(pindai(&c, Android)["~/.gradle/caches"].proyek, None);
+}
+
+#[test]
+fn aktivitas_proyek_mengikuti_file_terbaru_tanpa_mencampur_repo() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let r = Rumah::baru();
+    let app = r.proyek("team/app");
+    let lain = r.proyek("team/lain");
+    tulis(app.join("pubspec.yaml"), "");
+    tulis(app.join("build/app.apk"), "build");
+    let waktu = |p: &Path, detik: u64| {
+        fs::File::options().write(true).open(p).unwrap().set_modified(UNIX_EPOCH + Duration::from_secs(detik)).unwrap();
+    };
+    let terbaru = 2_200_000_000;
+    waktu(&tulis(app.join("src/ui/main.ts"), "sumber"), terbaru);
+    waktu(&tulis(app.join(".DS_Store"), "x"), terbaru + 500);
+    waktu(&tulis(lain.join("src/main.ts"), "x"), terbaru + 100);
+    let h = pindai(&r.cfg(), Dev);
+    let deps = &h["~/Development/team/app/node_modules"];
+    let build = &h["~/Development/team/app/build"];
+    assert!(deps.dependensi && !build.dependensi);
+    assert_eq!(deps.aktivitas, terbaru as i64);
+    assert_eq!(build.aktivitas, deps.aktivitas);
+    assert_eq!(h["~/Development/team/lain/node_modules"].aktivitas, terbaru as i64 + 100);
+    waktu(&app.join("build/app.apk"), terbaru + 200);
+    assert_eq!(pindai(&r.cfg(), Dev)["~/Development/team/app/node_modules"].aktivitas, terbaru as i64 + 200);
+}
+
+#[test]
+fn dependensi_aktif_terukur_tetapi_tidak_bisa_dipilih() {
+    let r = Rumah::baru();
+    let root = r.proyek("github/kerja/api");
+    let h = pindai(&r.cfg(), Active);
+    let i = &h["~/Development/github/kerja/api/node_modules"];
+    assert_eq!(i.proyek.as_ref(), Some(&root));
+    assert!(i.dependensi && !i.bisa() && i.aktivitas > 0);
 }

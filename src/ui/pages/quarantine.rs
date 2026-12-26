@@ -78,7 +78,10 @@ impl Jendela {
                     let terkunci = sibuk || c.isi.terhapus_sebagian;
                     let dicentang = if self.pilih_karantina.contains(&a) { "✓" } else { "" };
                     daftar = daftar.child(
-                        components::petunjuk(components::baris_tipis(p, ElementId::Path(a.as_path().into())), self.pusat.cfg.singkat(&c.isi.asal).into()).when(!tunggal, |d| d.pl(px(34.)))
+                        components::petunjuk(components::baris_tipis(p, ElementId::Path(a.as_path().into())), {
+                            let asal = self.pusat.cfg.singkat(&c.isi.asal);
+                            if c.isi.berisiko && !c.isi.alasan.is_empty() { t!("{0}\n{1}", asal, &c.isi.alasan) } else { asal.into() }
+                        }).when(!tunggal, |d| d.pl(px(34.)))
                             .menu_path(&a, false, cx)
                             .on_click(cx.listener(move |s, ev: &ClickEvent, _, cx| {
                                 if !terbuka { return; }
@@ -163,12 +166,15 @@ impl Jendela {
         let total: u64 = kena.iter().map(|c| c.isi.ukuran).sum();
         let risiko = kena.iter().filter(|c| c.isi.berisiko).count();
         let peringatan = (risiko > 0).then(|| div().text_sm().text_color(p.galat)
-            .child(t!("Only copies of unpushed work: {0}", risiko).to_string()).into_any_element());
+            .child(t!("Projects that may contain local-only work: {0}", risiko).to_string()).into_any_element());
         let rincian = div().id("rincian-hapus").flex().flex_col().children(kena.iter().map(|c| {
             div().flex_none().py_1().text_sm()
                 .child(div().text_color(if c.isi.berisiko { p.galat } else { p.teks }).child(self.pusat.cfg.singkat(&c.isi.asal)))
                 .child(div().text_color(p.redup).keterangan().child(format!("{} · {}", judul_sesi(&nama(&c.sesi)), ukuran_ui(c.isi.ukuran))))
-                .when(c.isi.berisiko, |d| d.child(div().text_color(p.galat).child(t!("Local-only work").to_string())))
+                .when(c.isi.berisiko, |d| {
+                    let alasan = if c.isi.alasan.is_empty() { t!("Local-only work").to_string() } else { c.isi.alasan.clone() };
+                    d.child(div().keterangan().text_color(p.galat).child(alasan))
+                })
         }));
         IsiDialog {
             judul: t!("Delete {0}, {1}?", item(kena.len()), ukuran_ui(total)),

@@ -7,6 +7,7 @@ mod details;
 mod developer;
 mod history;
 mod overview;
+mod projects;
 mod quarantine;
 mod root;
 mod settings;

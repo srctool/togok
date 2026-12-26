@@ -9,12 +9,17 @@ mod filter;
 mod search;
 mod selection;
 mod frame;
+mod first_scan;
 mod loading;
 mod menu;
 mod messages;
 mod motion;
 mod navigation;
 mod pages;
+mod permissions;
+use permissions::Izin;
+mod project_editor;
+mod project_git;
 mod scroll;
 mod theme;
 mod updates;
@@ -56,6 +61,12 @@ struct Jendela {
     layar: Layar,
     /// Layar sambutan sedang menggantikan seluruh isi jendela.
     sambutan: bool,
+    ringkasan_pertama: bool,
+    folder_ada: bool,
+    galat_folder: Option<Teks>,
+    fokus_folder: FocusHandle,
+    fokus_proyek: FocusHandle,
+    editor_proyek: Option<project_editor::Editor>,
     /// Item yang sudah pernah muncul; item aman terpilih otomatis hanya saat pertama kali terlihat.
     dikenal: HashSet<Id>,
     patokan: selection::Patokan,
@@ -67,6 +78,10 @@ struct Jendela {
     dilipat: HashMap<ElementId, Instant>,
     /// Nama jenis proyek menurut aturan; urutannya tetap selama aplikasi terbuka.
     jenis: Vec<String>,
+    per_proyek: bool,
+    git_proyek: project_git::Pemeriksaan,
+    /// Indeks stabil selama jendela terbuka, termasuk saat ukuran berubah di tengah pindai.
+    proyek_dev: Vec<Option<PathBuf>>,
     dialog: Option<Dialog>,
     dialog_memudar: Option<Dialog>,
     pemberitahuan: Option<Kabar>,
@@ -85,6 +100,8 @@ struct Jendela {
     dibuka_ulang: bool,
     /// Jendela ini sedang di depan.
     di_depan: bool,
+    menunggu_izin: Option<Izin>,
+    ulang_izin: Option<Izin>,
     ikon: HashMap<PathBuf, Arc<Image>>,
     versi: u64,
     /// Yang tampil di Big files, dihitung sekali setiap datanya berubah.
@@ -121,6 +138,7 @@ impl Jendela {
             let kembali = window.is_window_active() && !s.di_depan;
             s.di_depan = window.is_window_active();
             if kembali {
+                s.kembali_izin(cx);
                 s.pusat.periksa_terbuka(true); // mungkin baru saja menutup aplikasi yang diminta
             }
             if s.di_depan && std::mem::take(&mut s.menunggu_root) {
@@ -171,6 +189,15 @@ impl Jendela {
         if sambutan { &fokus_lanjut } else { &fokus }.focus(window);
         Self {
             jenis: pusat.cfg.jenis(),
+            per_proyek: false,
+            git_proyek: Default::default(),
+            proyek_dev: vec![None],
+            folder_ada: pusat.cfg.proyek.kini().dev_root.is_dir(),
+            galat_folder: None,
+            fokus_folder: cx.focus_handle(),
+            fokus_proyek: cx.focus_handle().tab_stop(true),
+            editor_proyek: None,
+            ringkasan_pertama: pusat.cfg.setelan.perlu_ringkasan(),
             pusat,
             layar: Layar::Utama,
             sambutan,
@@ -192,6 +219,8 @@ impl Jendela {
             menunggu_root: false,
             dibuka_ulang: false,
             di_depan: true,
+            menunggu_izin: None,
+            ulang_izin: None,
             ikon: HashMap::new(),
             versi: 0,
             di_besar: HashSet::new(),
@@ -215,6 +244,7 @@ impl Jendela {
     }
 
     fn sinkron(&mut self, cx: &mut Context<Self>) {
+        self.periksa_izin(cx);
         if motion::perbarui_gerak() {
             self.dilipat.clear();
             self.dialog_memudar = None;
@@ -222,10 +252,19 @@ impl Jendela {
         }
         let pusat = self.pusat.clone();
         let k = pusat.lihat();
+        if self.ringkasan_pertama && k.sudah_pindai && k.kerja.is_none() && !self.sambutan
+            && self.dialog.is_none() && self.editor_proyek.is_none() {
+            self.ringkasan_pertama = false;
+            self.buka_dialog(Dialog::PindaiPertama(first_scan::Ringkasan::baru(&pusat.cfg, &k)), cx);
+        }
         if k.versi == self.versi {
             return;
         }
         self.versi = k.versi;
+        let mut dikenal: HashSet<_> = self.proyek_dev.iter().flatten().collect();
+        let baru: Vec<_> = k.items.values().filter_map(|i| i.proyek.as_ref())
+            .filter(|p| dikenal.insert(p)).cloned().map(Some).collect();
+        self.proyek_dev.extend(baru);
         self.dipilih.retain(|i| k.items.get(i).is_some_and(|x| x.level != Level::Catatan));
         self.dikenal.retain(|i| k.items.contains_key(i));
         for (id, i) in &k.items {
@@ -308,6 +347,7 @@ impl Jendela {
             None => self.gulir.ke_atas(),
         }
         (self.layar, self.disorot, self.pemberitahuan) = (l, None, None);
+        self.periksa_git(cx);
         if l == Layar::Aplikasi && self.pusat.lihat().aplikasi.is_none() {
             self.pusat.muat_aplikasi(true);
         }
@@ -325,10 +365,10 @@ impl Jendela {
     }
 
     /// Centang sekaligus hanya memilih item aman. Yang perlu ditinjau harus dibuka dan dipilih sendiri.
-    fn centang(&mut self, cocok: impl Fn(&Item) -> bool, tujuan: Layar, cx: &mut Context<Self>) {
+    fn centang(&mut self, cocok: impl Fn(&Self, &Item) -> bool, tujuan: Layar, cx: &mut Context<Self>) {
         let (semua, aman) = {
             let k = self.pusat.lihat();
-            let isi = |aman: bool| -> Vec<Id> { k.items.iter().filter(|(_, i)| i.bisa() && cocok(i) && (!aman || i.level == Level::Aman)).map(|(id, _)| *id).collect() };
+            let isi = |aman: bool| -> Vec<Id> { k.items.iter().filter(|(_, i)| i.bisa() && cocok(self, i) && (!aman || i.level == Level::Aman)).map(|(id, _)| *id).collect() };
             (isi(false), isi(true))
         };
         if semua.iter().any(|i| self.dipilih.contains(i)) {
@@ -348,7 +388,7 @@ impl Jendela {
         match self.layar {
             Layar::Rincian(g) => grup(i) == Some(g),
             Layar::Developer => grup(i) == Some(DEVELOPER),
-            Layar::Jenis(j) => i.jenis == self.jenis[j],
+            Layar::Jenis(j) => self.dalam_kelompok(j, i),
             Layar::Info => i.kategori == Kategori::Note,
             Layar::Besar => self.di_besar.contains(&id) && self.filter_file.file(i),
             _ => false,
@@ -409,7 +449,7 @@ impl Render for Jendela {
                 sebelum.focus(window);
             }
         }
-        let judul = if self.sambutan { t!("Welcome") } else { self.judul_halaman() };
+        let judul = if self.editor_proyek.is_some() { t!("Projects") } else if self.sambutan { t!("Welcome") } else { self.judul_halaman() };
         let nama = format!("{} — {judul}", crate::channel::NAME);
         if window.window_title() != nama {
             window.set_window_title(&nama);
@@ -418,12 +458,12 @@ impl Render for Jendela {
         let dasar = div().size_full().relative().flex().bg(p.latar).text_color(p.teks).font_family(".SystemUIFont").track_focus(&self.fokus)
             .on_action(cx.listener(|s, _: &Berikutnya, w, cx| {
                 s.keyboard = true;
-                if s.sambutan || s.dialog.is_some() { s.fokus_dialog(w); } else { w.focus_next(); }
+                if s.sambutan && s.editor_proyek.is_none() { s.fokus_sambutan(w, false); } else if s.dialog.is_some() { s.fokus_dialog(w); } else { w.focus_next(); }
                 cx.notify();
             }))
             .on_action(cx.listener(|s, _: &Sebelumnya, w, cx| {
                 s.keyboard = true;
-                if s.sambutan || s.dialog.is_some() { s.fokus_dialog(w); } else { w.focus_prev(); }
+                if s.sambutan && s.editor_proyek.is_none() { s.fokus_sambutan(w, true); } else if s.dialog.is_some() { s.fokus_dialog(w); } else { w.focus_prev(); }
                 cx.notify();
             }))
             .capture_any_mouse_down(cx.listener(|s, _, _, cx| {
@@ -431,6 +471,9 @@ impl Render for Jendela {
                     cx.notify();
                 }
             }));
+        if let Some(editor) = &self.editor_proyek {
+            return editor.gambar(&p, dasar, &self.pusat.cfg, cx);
+        }
         if self.sambutan {
             return self.gambar_sambutan(&p, dasar, cx);
         }

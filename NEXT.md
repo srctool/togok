@@ -4,7 +4,7 @@ Togok membantu developer Mac memahami apa yang memakan ruang, memilih apa yang b
 
 Rencana ini berangkat dari **v0.0.2**. Nomor versi menunjukkan urutan yang diusulkan dan bisa disesuaikan. Kerjakan satu kotak dalam satu waktu. Centang setelah hasilnya diuji.
 
-**Berikutnya** — Tampilkan folder pengembangan yang terdeteksi dan izinkan pengguna memilih lokasi lain melalui Finder pada v0.0.4. Penyimpanannya sudah ada di `src/projects.rs`. Gunakan [audit visual](docs/audit-visual.md) sebagai konteks untuk keputusan desain sebelumnya.
+**Berikutnya** — Jelaskan dampak setiap pilihan pada v0.0.5, termasuk build ulang, kebutuhan internet, unduhan besar, dan risiko kehilangan data lokal. Gunakan [audit visual](docs/audit-visual.md) sebagai konteks untuk keputusan desain sebelumnya.
 
 ## v0.0.3 · Tampilan dan interaksi macOS
 
@@ -36,11 +36,11 @@ Rencana ini berangkat dari **v0.0.2**. Nomor versi menunjukkan urutan yang diusu
 **Prioritas tinggi** · Pengguna baru bisa melindungi proyek aktif dan menyelesaikan pemindaian pertama tanpa Terminal.
 
 - [x] Buat layar sambutan singkat yang menjelaskan Scan, Stash, Restore, dan Delete. Sediakan pilihan untuk melewatinya.
-- [ ] Tampilkan folder pengembangan yang terdeteksi dan izinkan pengguna memilih lokasi lain melalui Finder.
-- [ ] Buat daftar proyek yang dapat ditandai aktif atau dilindungi. Sediakan pengaturan yang sama di Settings.
+- [x] Tampilkan folder pengembangan yang terdeteksi dan izinkan pengguna memilih lokasi lain melalui Finder.
+- [x] Buat daftar proyek yang dapat ditandai aktif atau dilindungi. Sediakan pengaturan yang sama di Settings.
 - [x] Simpan konfigurasi dari GUI tanpa menimpa aturan khusus dalam `config.toml`. Baca konfigurasi lama jika sudah ada.
-- [ ] Tampilkan izin yang diperlukan, alasan permintaan, dan dampak jika ditolak. Sediakan tautan ke System Settings dan periksa ulang akses saat pengguna kembali.
-- [ ] Ringkas hasil pemindaian pertama, termasuk lokasi yang belum bisa dibaca dan proyek yang dilindungi.
+- [x] Tampilkan izin yang diperlukan, alasan permintaan, dan dampak jika ditolak. Sediakan tautan ke System Settings dan periksa ulang akses saat pengguna kembali.
+- [x] Ringkas hasil pemindaian pertama, termasuk lokasi yang belum bisa dibaca dan proyek yang dilindungi.
 
 **Uji selesai** — Coba profil baru, konfigurasi lama dengan aturan khusus, dan pengguna yang menolak izin. Pastikan konfigurasi Togok Dev dan Togok tetap terpisah.
 
@@ -48,15 +48,27 @@ Rencana ini berangkat dari **v0.0.2**. Nomor versi menunjukkan urutan yang diusu
 
 **Prioritas tinggi** · Pengguna bisa menentukan proyek mana yang layak dibersihkan dan memahami dampaknya pada build berikutnya.
 
-- [ ] Tambahkan pilihan **By Project** dan **By Technology** di Developer. Pisahkan cache bersama agar ukurannya tidak dihitung berulang.
-- [ ] Tampilkan ukuran per proyek, aktivitas terakhir, serta rincian folder build dan dependensi.
-- [ ] Gabungkan aktivitas Git dan perubahan file sumber untuk menyarankan proyek aktif. Beri pengguna kendali untuk menyematkan proyek yang jarang dibuka.
-- [ ] Tampilkan alasan perlindungan seperti perubahan lokal, commit yang belum di-push, Git stash, dan file lokal yang diabaikan Git.
+- [x] Tambahkan pilihan **By Project** dan **By Technology** di Developer. Pisahkan cache bersama agar ukurannya tidak dihitung berulang.
+- [x] Tampilkan ukuran per proyek, aktivitas terakhir, serta rincian folder build dan dependensi.
+- [x] Gabungkan aktivitas Git dan perubahan file sumber untuk menyarankan proyek aktif. Beri pengguna kendali untuk menyematkan proyek yang jarang dibuka.
+- [x] Tampilkan alasan perlindungan seperti perubahan lokal, commit yang belum di-push, Git stash, dan file lokal yang diabaikan Git.
 - [ ] Jelaskan dampak setiap pilihan, termasuk build ulang, kebutuhan internet, unduhan besar, dan risiko kehilangan data lokal.
 - [ ] Sarankan perintah untuk membangun ulang dependensi berdasarkan manifest dan lockfile, termasuk pada monorepo. Tampilkan direktori kerjanya dan sediakan tombol salin.
-- [ ] Tambahkan pilihan per komponen di Apps agar pengguna bisa membersihkan cache sambil mempertahankan aplikasi dan pengaturannya.
+- [ ] Tambahkan tombol **Commit** dengan dropdown di rincian proyek, berdampingan dengan peringatan Git. Pilihannya **Commit**, **Commit & Push**, dan **Commit, Sync & Push**, yang mengambil perubahan dari remote sebelum push. Tampilkan file yang ikut dan minta pesan commit sebelum menjalankannya. Jika sync menemukan konflik atau push gagal, pertahankan commit lokal dan jelaskan langkah berikutnya.
 
-**Uji selesai** — Coba proyek aktif, repositori lama dengan pekerjaan lokal, proyek tanpa Git, serta monorepo dengan lockfile di folder induk. Pastikan rekomendasi menjelaskan alasannya dan tidak menjalankan perintah otomatis.
+**Uji selesai** — Coba proyek aktif, repositori lama dengan pekerjaan lokal, proyek tanpa Git, serta monorepo dengan lockfile di folder induk. Pastikan rekomendasi menjelaskan alasannya dan tidak menjalankan perintah otomatis. Di repositori uji, coba ketiga pilihan commit, termasuk saat remote belum ada, remote lebih baru, dan sync menemukan konflik.
+
+### Apps · Uninstall dan pembersihan file sisa
+
+Gabungkan pencarian file terkait ala Pearcleaner dengan pemindaian ulang setelah uninstall ala Revo Uninstaller. Pengguna memilih komponen yang ingin dibersihkan di setiap tahap.
+
+- [ ] Di **Apps → Installed**, pisahkan **Uninstall** dari **Bersihkan data** agar pengguna bisa membersihkan cache tanpa memindahkan aplikasi atau pengaturannya.
+- [ ] Sebelum uninstall, catat bundle ID dan kelompokkan file terkait menurut jenisnya, termasuk cache, log, preferensi, Application Support, container, dan Launch Agents. Tampilkan path, ukuran, alasan kecocokan, dan total ukuran pilihan.
+- [ ] Lindungi data yang masih dipakai aplikasi lain, termasuk Group Containers bersama. Jangan pilih otomatis dokumen pengguna atau file yang hanya cocok berdasarkan nama.
+- [ ] Minta pengguna menutup aplikasi yang masih berjalan. Jika tersedia, tawarkan uninstaller resmi dan jelaskan bahwa Stash tidak bisa membatalkan tindakan uninstaller tersebut. Untuk uninstall langsung, pindahkan aplikasi dan komponen yang dikonfirmasi ke Stash dalam satu sesi.
+- [ ] Setelah aplikasi terhapus, pindai ulang berdasarkan identitas yang dicatat tadi. Tampilkan file tersisa di **Apps → Removed**, jelaskan item yang dilewati atau memerlukan izin, lalu minta konfirmasi terpisah sebelum memindahkan pilihan tambahan ke Stash.
+
+**Uji selesai** — Coba pembersihan cache saja, uninstall langsung, dan uninstall lewat alat resmi. Gunakan dua aplikasi dari vendor yang sama. Pastikan data bersama tetap utuh, pembatalan tahap kedua membiarkan file sisa di tempatnya, dan sesi uninstall langsung bisa dipulihkan dari Stash.
 
 ## v0.0.6 · Laporan hasil dan pemulihan Stash
 
@@ -122,5 +134,7 @@ Rencana ini berangkat dari **v0.0.2**. Nomor versi menunjukkan urutan yang diusu
 - [CleanMyMac Smart Care](https://macpaw.com/support/cleanmymac/knowledgebase/smart-care) — alur scan, rekomendasi, dan tinjauan hasil.
 - [DaisyDisk](https://daisydiskapp.com/) — navigasi visual, pratinjau, dan perhitungan kapasitas.
 - [App Cleaner & Uninstaller](https://nektony.com/help/app-cleaner/getting-started) — pemilihan komponen aplikasi.
+- [Pearcleaner](https://github.com/alienator88/Pearcleaner) — uninstall aplikasi macOS dan pencarian file yang tertinggal.
+- [Revo Uninstaller](https://www.revouninstaller.com/products/revo-uninstaller-free/) — penggunaan uninstaller bawaan sebelum memindai file sisa.
 - [Sweep](https://sweep.qubixcode.com/) — aktivitas proyek dan petunjuk membangun ulang dependensi.
 - [Dokumentasi Apple](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) — notarization untuk distribusi macOS.
