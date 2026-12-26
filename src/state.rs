@@ -2,6 +2,7 @@
 //! Tidak tahu apa-apa tentang tampilan, jadi bisa diuji tanpa membuka jendela.
 use crate::apps::{self, Aplikasi};
 use crate::big_files;
+use crate::git::commit;
 use crate::history::{self, Aksi, Pencatat, Tindakan};
 use crate::language::Teks;
 use crate::leftovers::{AplikasiTerpasang, SisaRoot};
@@ -35,6 +36,7 @@ pub enum Kerja {
     Copot,
     KosongkanTrash,
     HapusRiwayat,
+    Commit,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -240,6 +242,18 @@ impl Pusat {
             });
         }
         bisa
+    }
+
+    /// Gunakan slot kerja yang sama dengan Stash. Jendela menunggu sampai Git selesai.
+    pub(crate) fn commit(self: &Arc<Self>, r: Arc<commit::Tinjauan>, tugas: commit::Tugas)
+        -> Option<futures_channel::oneshot::Receiver<Result<commit::Hasil, Teks>>> {
+        let (tx, rx) = futures_channel::oneshot::channel();
+        self.mulai(Kerja::Commit, move |p| {
+            p.pesan(r.cara.judul());
+            let hasil = commit::jalankan(&r, tugas);
+            let _ = tx.send(hasil);
+            Hasil::default()
+        }).then_some(rx)
     }
 
     fn pesan(&self, teks: Teks) {

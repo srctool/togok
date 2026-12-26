@@ -154,6 +154,19 @@ your backup. Warnings are informational. Use **Manage Projects → Protected** t
 - Build output of active projects is listed but never selected for you.
 - Dependencies of active projects, such as `node_modules`, are only listed.
 
+Use **Commit…** next to the Git warnings to review changes across the entire repository.
+If you already staged changes, only those changes go into the commit, including partial edits.
+Otherwise, tracked changes are selected by default. Select any new files you want to include.
+Enter a commit message and confirm.
+
+**Commit** saves locally. The dropdown also offers **Commit & Push** and **Commit, Sync & Push**.
+Check the destination branch before confirming. A push includes earlier unpushed commits on that branch.
+Togok requires a single push URL matching the fetch URL and never force pushes.
+
+Sync fetches and merges the remote branch before pushing. If tracked edits remain, Togok stops before
+merging. If a merge conflicts, resolve the listed files in Terminal, finish the merge and push.
+If sync or push fails, Togok keeps the local commit and shows what to do next.
+
 <img src="docs/images/developer.png" width="800" alt="Developer page: Android, Xcode and Swift, Flutter, JavaScript, Rust, Python, and Go, each with its size">
 
 ### Caches

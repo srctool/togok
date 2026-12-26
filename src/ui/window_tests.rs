@@ -947,3 +947,140 @@ fn salin_perintah_workspace_dari_rincian_proyek_tanpa_menjalankannya() {
     assert!(!web.join("node_modules").exists() && !mono.join("node_modules").exists());
     assert!(!u.baca(|s| s.menunggu_root || s.dialog.is_some()));
 }
+
+#[test]
+fn commit_di_rincian_menunggu_konfirmasi_dan_tidak_memilih_file_baru() {
+    let mut u = Uji::baru();
+    let repo = u.home.join("Development/Uji commit");
+    fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let hasil = std::process::Command::new("git").current_dir(&repo).args(args).output().unwrap();
+        assert!(hasil.status.success(), "{args:?}");
+        String::from_utf8(hasil.stdout).unwrap().trim().to_string()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    for (key, value) in [("user.name", "Tester"), ("user.email", "tester@example.org"), ("commit.gpgSign", "false"), ("core.hooksPath", "/dev/null")] {
+        git(&["config", key, value]);
+    }
+    fs::write(repo.join("a.txt"),"awal").unwrap();
+    git(&["add","a.txt"]);
+    git(&["commit","-qm","awal"]);
+    fs::write(repo.join("a.txt"),"edit").unwrap();
+    for i in 0..25 { fs::write(repo.join(format!("baru-{i}.txt")), "baru").unwrap(); }
+    u.items(&[(1, Kategori::Dev, Level::Aman, "build", 800, "Rust")]);
+    u.keadaan(|k| k.items.get_mut(&1).unwrap().proyek = Some(repo.clone()));
+    u.cx.simulate_resize(size(px(800.), px(480.)));
+    u.buka(Layar::Developer);
+    klik_proyek(&mut u, "by-project");
+    klik_proyek(&mut u, "jenis:Uji commit");
+    klik_proyek(&mut u, "commit");
+    assert!(u.baca(|s| matches!(s.dialog, Some(Dialog::Commit))));
+    assert!(!u.tersedia(&menu::PindaiLagi));
+    klik_proyek(&mut u, "kirim-commit"); // belum ada pesan
+    assert!(u.baca(|s| !s.commit.berjalan));
+    u.tekan("escape");
+    assert!(u.baca(|s| s.dialog.is_none()));
+    assert_eq!(git(&["diff","--cached","--name-only"]), "");
+    klik_proyek(&mut u, "commit");
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    let bounds = u.cx.debug_bounds("kirim-commit").unwrap();
+    assert!(bounds.bottom() < px(464.) && bounds.right() < px(800.), "{bounds:?}");
+    u.cx.simulate_input("pesan awal");
+    u.tekan("cmd-a");
+    u.cx.simulate_input("Perbaiki layar 📦");
+    assert_eq!(u.baca(|s| s.commit.pesan.teks.clone()), "Perbaiki layar 📦");
+    klik_proyek(&mut u, "file-commit-1");
+    assert_eq!(git(&["log", "-1", "--format=%s"]), "awal");
+    klik_proyek(&mut u, "kirim-commit");
+    assert!(u.baca(|s| s.commit.berjalan));
+    u.tekan("escape");
+    assert!(u.baca(|s| matches!(s.dialog, Some(Dialog::Commit))));
+    u.tunggu();
+    u.cx.run_until_parked();
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    assert!(u.cx.debug_bounds("hasil-commit").is_some());
+    assert_eq!(git(&["log", "-1", "--format=%s"]), "Perbaiki layar 📦");
+    assert_eq!(git(&["diff","HEAD^","HEAD","--name-only"]), "a.txt\nbaru-0.txt");
+    klik_proyek(&mut u, "batal-commit");
+    assert!(u.baca(|s| s.dialog.is_none() && s.filter_app.input.query.is_empty()));
+    assert_eq!(u.dipilih(), [1]);
+}
+
+#[test]
+fn sync_konflik_tampilkan_file_lalu_lanjut_dan_push() {
+    let mut u = Uji::baru();
+    let repo = u.home.join("Development/Uji sync");
+    fs::create_dir_all(&repo).unwrap();
+    let jalan = |dir: &std::path::Path, args: &[&str]| {
+        let hasil = std::process::Command::new("git").current_dir(dir).args(args).output().unwrap();
+        assert!(hasil.status.success(), "{args:?}: {}", String::from_utf8_lossy(&hasil.stderr));
+        String::from_utf8(hasil.stdout).unwrap().trim().to_string()
+    };
+    let git = |args: &[&str]| jalan(&repo, args);
+    let setel = |dir: &std::path::Path| {
+        for (key, value) in [("user.name", "Tester"), ("user.email", "tester@example.org"), ("commit.gpgSign", "false"), ("core.hooksPath", "/dev/null")] {
+            jalan(dir, &["config", key, value]);
+        }
+    };
+    git(&["init", "-q", "-b", "main"]);
+    setel(&repo);
+    fs::write(repo.join("a.txt"), "awal").unwrap();
+    git(&["add", "a.txt"]);
+    git(&["commit", "-qm", "awal"]);
+    let remote = u.home.join("Development/uji-remote.git");
+    fs::create_dir(&remote).unwrap();
+    jalan(&remote, &["init", "-q", "--bare", "-b", "main"]);
+    git(&["remote", "add", "origin", remote.to_str().unwrap()]);
+    git(&["push", "-q", "-u", "origin", "main"]);
+    let lain = u.home.join("Development/uji-lain");
+    jalan(&u.home.join("Development"), &["clone", "-q", remote.to_str().unwrap(), lain.to_str().unwrap()]);
+    setel(&lain);
+    fs::write(lain.join("a.txt"), "remote").unwrap();
+    jalan(&lain, &["commit", "-qam", "remote"]);
+    jalan(&lain, &["push", "-q", "origin", "main"]);
+    fs::write(repo.join("a.txt"), "lokal").unwrap();
+    u.items(&[(1, Kategori::Dev, Level::Aman, "target", 800, "Rust")]);
+    u.keadaan(|k| k.items.get_mut(&1).unwrap().proyek = Some(repo.clone()));
+    u.cx.simulate_resize(size(px(800.), px(480.)));
+    u.buka(Layar::Developer);
+    klik_proyek(&mut u, "by-project");
+    klik_proyek(&mut u, "jenis:Uji sync");
+    u.ubah(|s, cx| s.siapkan_commit(repo.clone(), crate::git::commit::Cara::Sync, cx));
+    assert!(u.baca(|s| matches!(s.dialog, Some(Dialog::Commit))));
+    u.cx.simulate_input("Perbaiki konflik");
+    klik_proyek(&mut u, "kirim-commit");
+    assert!(u.baca(|s| s.commit.berjalan));
+    u.tunggu();
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    // Konflik: file tampil dengan tiga pilihan, commit lokal tetap, remote belum maju.
+    assert!(u.cx.debug_bounds("konflik-lokal-0").is_some());
+    assert!(u.cx.debug_bounds("konflik-remote-0").is_some());
+    assert!(u.cx.debug_bounds("konflik-editor-0").is_some());
+    let remote_kepala = jalan(&remote, &["rev-parse", "HEAD"]);
+    assert_eq!(git(&["log", "-1", "--format=%s"]), "Perbaiki konflik");
+    assert_eq!(jalan(&lain, &["rev-parse", "HEAD"]), remote_kepala);
+    // Continue & Push ditolak sebelum file dipilih: tetap di dialog konflik.
+    klik_proyek(&mut u, "konflik-lanjut");
+    u.tunggu();
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    assert!(u.cx.debug_bounds("konflik-lokal-0").is_some());
+    assert_eq!(git(&["log", "-1", "--format=%s"]), "Perbaiki konflik");
+    // Keep Mine, lalu Continue & Push.
+    klik_proyek(&mut u, "konflik-lokal-0");
+    assert!(u.baca(|s| s.commit.berjalan));
+    u.tunggu();
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "lokal");
+    assert!(u.cx.debug_bounds("konflik-edit-0").is_some());
+    klik_proyek(&mut u, "konflik-lanjut");
+    assert!(u.baca(|s| s.commit.berjalan));
+    u.tunggu();
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    assert!(u.cx.debug_bounds("hasil-commit").is_some());
+    assert_eq!(git(&["rev-parse", "HEAD"]), jalan(&remote, &["rev-parse", "HEAD"]));
+    let induk = git(&["log", "-1", "--format=%P"]);
+    assert_eq!(induk.split(' ').count(), 2, "{induk}");
+    assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "lokal");
+    klik_proyek(&mut u, "batal-commit");
+    assert!(u.baca(|s| s.dialog.is_none()));
+}

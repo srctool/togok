@@ -20,7 +20,7 @@ impl Jendela {
         let urutan: Arc<[Id]> = isi.iter().filter(|(_, i)| i.bisa()).map(|(id, _)| **id).collect();
         let kecuali = self.pusat.cfg.kecuali.daftar();
         let proyek = self.proyek_terbuka().is_some();
-        let mut d = div().flex().flex_col().when(proyek, |d| d.child(self.rekap_proyek(p, &isi)).child(self.alasan_git(p, cx)).child(self.perintah_proyek(p, cx)));
+        let mut d = div().flex().flex_col().when(proyek, |d| d.child(self.rekap_proyek(p, &isi)).child(self.alasan_git(p, k.boleh_atur_folder(), cx)).child(self.perintah_proyek(p, cx)));
         let mut level = None;
         for (id, i) in isi {
             if level != Some(bagian(i)) {

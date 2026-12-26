@@ -118,7 +118,7 @@ fn penanda(lokasi: Option<&Path>) -> String {
 }
 
 #[cfg(target_os = "macos")]
-fn tampilkan(menu: &[Option<(AksiPath, Teks)>]) -> futures_channel::oneshot::Receiver<usize> {
+pub(super) fn tampilkan<T>(menu: &[Option<(T, Teks)>]) -> futures_channel::oneshot::Receiver<usize> {
     use futures_channel::oneshot;
     use std::ffi::{CString, c_char, c_void};
     unsafe extern "C" {
@@ -138,7 +138,7 @@ fn tampilkan(menu: &[Option<(AksiPath, Teks)>]) -> futures_channel::oneshot::Rec
 }
 
 #[cfg(not(target_os = "macos"))]
-fn tampilkan(_: &[Option<(AksiPath, Teks)>]) -> futures_channel::oneshot::Receiver<usize> {
+pub(super) fn tampilkan<T>(_: &[Option<(T, Teks)>]) -> futures_channel::oneshot::Receiver<usize> {
     futures_channel::oneshot::channel().1
 }
 

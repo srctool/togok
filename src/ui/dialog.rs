@@ -3,6 +3,7 @@ use super::*;
 
 #[derive(Clone)]
 pub(super) enum Dialog {
+    Commit,
     HapusStash(Vec<PathBuf>),
     KosongkanTrash(Vec<Benda>),
     HapusRiwayat,
@@ -26,8 +27,12 @@ pub(super) struct IsiDialog {
 }
 
 impl Jendela {
-    /// Tab dan Shift-Tab hanya berputar di antara tombol dialog.
-    pub(super) fn fokus_dialog(&self, w: &mut Window) {
+    /// Tab dan Shift-Tab hanya berputar di antara kontrol dialog.
+    pub(super) fn fokus_dialog(&self, w: &mut Window, balik: bool) {
+        if matches!(self.dialog, Some(Dialog::Commit)) {
+            self.fokus_commit(w, balik);
+            return;
+        }
         if matches!(self.dialog, Some(Dialog::PerintahTersalin(_) | Dialog::PindaiPertama(_))) || self.fokus_batal.is_focused(w) {
             self.fokus_lanjut.focus(w);
         } else {
@@ -43,6 +48,12 @@ impl Jendela {
 
     /// None jika tidak ada dialog. Gambarnya masih tampil sebentar selama memudar.
     pub(super) fn tutup_dialog(&mut self, cx: &mut Context<Self>) -> Option<Dialog> {
+        if matches!(self.dialog, Some(Dialog::Commit)) {
+            if self.commit.berjalan { return Some(Dialog::Commit); }
+            self.commit = Default::default();
+            cx.notify();
+            return self.dialog.take();
+        }
         let d = self.dialog.take()?;
         if matches!(d, Dialog::PindaiPertama(_)) {
             if let Err(e) = self.pusat.cfg.setelan.ringkasan_selesai() {
@@ -62,6 +73,7 @@ impl Jendela {
     /// Pengguna menekan tombol utama dialog.
     fn setujui(&mut self, d: Dialog, cx: &mut Context<Self>) {
         match d {
+            Dialog::Commit => {} // memakai tombol konfirmasi sendiri
             Dialog::HapusStash(x) => self.mulai(|p| p.hapus(x), cx),
             Dialog::KosongkanTrash(x) => self.mulai(|p| p.kosongkan_sampah(x), cx),
             Dialog::HapusRiwayat => self.mulai(|p| p.hapus_riwayat(), cx),
@@ -73,6 +85,7 @@ impl Jendela {
     pub(super) fn gambar_dialog(&self, p: &Palet, cx: &mut Context<Self>) -> Option<AnyElement> {
         let terbuka = self.dialog.is_some();
         let isi = match self.dialog.as_ref().or(self.dialog_memudar.as_ref())? {
+            Dialog::Commit => return Some(self.dialog_commit(p, cx).into_any_element()),
             Dialog::HapusStash(x) => self.dialog_karantina(p, x),
             Dialog::KosongkanTrash(x) => self.dialog_sampah(x),
             Dialog::HapusRiwayat => self.dialog_riwayat(),

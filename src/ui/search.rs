@@ -1,4 +1,4 @@
-//! Kolom pencarian satu baris. GPUI memakai offset UTF-16, Rust memakai byte.
+//! Kolom teks satu baris untuk pencarian dan pesan commit. GPUI memakai offset UTF-16, Rust memakai byte.
 use super::*;
 use std::ops::Range;
 use std::cell::RefCell;
@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 #[derive(Default)]
 pub(super) struct Input {
-    teks: String,
+    pub(super) teks: String,
     pub(super) query: String,
     awal: usize,
     akhir: usize,
@@ -62,10 +62,22 @@ impl Input {
 }
 
 impl Jendela {
+    fn input(&self) -> &Input {
+        if matches!(self.dialog, Some(Dialog::Commit)) { &self.commit.pesan } else { &self.filter().input }
+    }
+
+    fn input_mut(&mut self) -> &mut Input {
+        if matches!(self.dialog, Some(Dialog::Commit)) { &mut self.commit.pesan } else { &mut self.filter_mut().input }
+    }
+
+    fn input_berubah(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.dialog, Some(Dialog::Commit)) { cx.notify(); } else { self.hasil_berubah(cx); }
+    }
+
     fn ketik(&mut self, ev: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = &ev.keystroke;
         let home = self.pusat.cfg.home.clone();
-        let f = &mut self.filter_mut().input;
+        let f = self.input_mut();
         if f.komposisi.is_some() { return; }
         let r = f.pilihan();
         let kiri = f.teks[..f.akhir].char_indices().next_back().map_or(0, |(i, _)| i);
@@ -88,36 +100,41 @@ impl Jendela {
                 if r.is_empty() { f.awal = if k.key == "delete" { kanan } else if cmd { 0 } else { kiri }; }
                 f.ganti(None, "", &home);
             }
+            "enter" if matches!(self.dialog, Some(Dialog::Commit)) => {},
             "enter" => self.fokus.focus(w),
             _ => return,
         }
         cx.stop_propagation();
-        self.hasil_berubah(cx);
+        self.input_berubah(cx);
     }
 
     pub(super) fn kolom_cari(&self, p: &Palet, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.kolom_teks(p, "search", t!("Search by name or path"), cx)
+    }
+
+    pub(super) fn kolom_teks(&self, p: &Palet, id: &'static str, petunjuk: Teks, cx: &mut Context<Self>) -> Stateful<Div> {
         let fokus = self.fokus_cari.clone();
         let (aksen, redup, teks) = (p.aksen, p.redup, p.teks);
         let entity = cx.entity();
-        div().id("search").track_focus(&fokus).tab_index(0).cursor_text().flex_1().min_w_0().h(px(28.)).px_2()
+        div().id(id).track_focus(&fokus).tab_index(0).cursor_text().flex_1().min_w_0().h(px(28.)).px_2()
             .rounded_md().bg(p.kartu).border_1().border_color(p.garis).focus(move |s| s.border_color(aksen))
             .on_key_down(cx.listener(Self::ketik))
             .on_action(cx.listener(|s, _: &menu::PilihSemua, _, cx| {
-                s.filter_mut().input.pilih_semua(); // teksnya, bukan daftar di bawahnya
+                s.input_mut().pilih_semua(); // teksnya, bukan daftar di bawahnya
                 cx.notify();
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(|s, ev: &MouseDownEvent, w, cx| {
                 s.fokus_cari.focus(w);
-                let f = &mut s.filter_mut().input;
+                let f = s.input_mut();
                 if ev.click_count > 1 { f.pilih_semua(); }
                 else { f.pindah(f.posisi(ev.position.x), ev.modifiers.shift); }
                 cx.notify();
             }))
             .child(div().size_full().overflow_hidden().child(canvas(|_, _, _| (), move |bounds, _, w, cx| {
                 w.handle_input(&fokus, ElementInputHandler::new(bounds, entity.clone()), cx);
-                let f = &entity.read(cx).filter().input;
+                let f = entity.read(cx).input();
                 let kosong = f.teks.is_empty();
-                let isi: SharedString = if kosong { t!("Search by name or path").into() } else { f.teks.clone().into() };
+                let isi: SharedString = if kosong { petunjuk.into() } else { f.teks.clone().into() };
                 let run = TextRun { len: isi.len(), font: w.text_style().font(), color: if kosong { redup } else { teks }.into(),
                     background_color: None, underline: None, strikethrough: None };
                 let line = w.text_system().shape_line(isi, px(12.), &[run], None);
@@ -139,46 +156,46 @@ impl Jendela {
 
 impl EntityInputHandler for Jendela {
     fn text_for_range(&mut self, r: Range<usize>, aktual: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
-        let f = &self.filter().input;
+        let f = self.input();
         let r = f.rentang(r);
         *aktual = Some(f.utf16(r.clone()));
         Some(f.teks[r].to_string())
     }
 
     fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
-        let f = &self.filter().input;
+        let f = self.input();
         Some(UTF16Selection { range: f.utf16(f.pilihan()), reversed: f.awal > f.akhir })
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        let f = &self.filter().input;
+        let f = self.input();
         f.komposisi.clone().map(|r| f.utf16(r))
     }
 
     fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
-        self.filter_mut().input.komposisi = None;
+        self.input_mut().komposisi = None;
     }
 
     fn replace_text_in_range(&mut self, r: Option<Range<usize>>, teks: &str, _: &mut Window, cx: &mut Context<Self>) {
         let home = self.pusat.cfg.home.clone();
-        self.filter_mut().input.ganti(r, teks, &home);
-        self.hasil_berubah(cx);
+        self.input_mut().ganti(r, teks, &home);
+        self.input_berubah(cx);
     }
 
     fn replace_and_mark_text_in_range(&mut self, r: Option<Range<usize>>, teks: &str, pilih: Option<Range<usize>>, _: &mut Window, cx: &mut Context<Self>) {
         let home = self.pusat.cfg.home.clone();
-        let f = &mut self.filter_mut().input;
+        let f = self.input_mut();
         let i = f.ganti(r, teks, &home);
         f.komposisi = (!teks.is_empty()).then_some(i..f.akhir);
         if let Some(r) = pilih {
             f.awal = i + byte(teks, r.start);
             f.akhir = i + byte(teks, r.end);
         }
-        self.hasil_berubah(cx);
+        self.input_berubah(cx);
     }
 
     fn bounds_for_range(&mut self, r: Range<usize>, bounds: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
-        let f = &self.filter().input;
+        let f = self.input();
         let letak = f.letak.borrow();
         let (asal, line) = letak.as_ref()?;
         let r = f.rentang(r);
@@ -186,7 +203,7 @@ impl EntityInputHandler for Jendela {
     }
 
     fn character_index_for_point(&mut self, titik: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        let f = &self.filter().input;
+        let f = self.input();
         Some(f.teks[..f.posisi(titik.x)].encode_utf16().count())
     }
 }

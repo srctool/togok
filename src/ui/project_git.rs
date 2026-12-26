@@ -4,6 +4,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Pemeriksaan {
     tugas: Option<Task<()>>,
+    pub(super) menyiapkan: Option<Task<()>>,
     /// Repo yang diperiksa dan alasannya. None jika tidak ada repo.
     hasil: Option<(PathBuf, Vec<Teks>)>,
 }
@@ -49,7 +50,7 @@ impl Jendela {
         cx.notify();
     }
 
-    pub(super) fn alasan_git(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
+    pub(super) fn alasan_git(&self, p: &Palet, aktif: bool, cx: &mut Context<Self>) -> Div {
         let dasar = div().mx_3().mb_3().flex().flex_col().gap_1().keterangan().text_color(p.redup);
         if self.git_proyek.tugas.is_some() {
             return dasar.child(self.sedang(p, "baca-git", t!("Checking local Git history…")));
@@ -63,8 +64,11 @@ impl Jendela {
         let induk = self.git_proyek.hasil.as_ref().map(|h| &h.0).filter(|r| Some(*r) != self.proyek_terbuka());
         dasar.child(div().flex().items_center().justify_between()
             .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(warna).child(judul.to_string()))
-            .child(components::tautan(p, "ulang-git", t!("Check again")).debug_selector(|| "ulang-git".into())
-                .on_click(cx.listener(|s, _, _, cx| s.periksa_proyek(cx)))))
+            .child(div().flex().items_center().gap_3()
+                .when_some(self.git_proyek.hasil.as_ref(), |d, (repo, _)| d.child(self.tombol_commit(p, repo.clone(), aktif, cx)))
+                .child(components::tautan(p, "ulang-git", t!("Check again")).debug_selector(|| "ulang-git".into())
+                    .on_click(cx.listener(|s, _, _, cx| s.periksa_proyek(cx))))))
+            .when(self.git_proyek.menyiapkan.is_some(), |d| d.child(self.sedang(p, "cek-commit", t!("Checking files…"))))
             .children(induk.map(|r| div().debug_selector(|| "repo-induk".into())
                 .child(t!("Part of the repository {0}. These checks cover all of it.", self.pusat.cfg.singkat(r)).to_string())))
             .children(self.git_proyek.hasil.iter().flat_map(|h| &h.1).enumerate().map(|(n, alasan)| {

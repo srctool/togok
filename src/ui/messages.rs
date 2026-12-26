@@ -41,7 +41,7 @@ impl Jendela {
     /// True jika hasil pekerjaan ini ditampilkan di halaman yang sedang terbuka.
     fn tempat_hasil(&self, kerja: Kerja) -> bool {
         match kerja {
-            Kerja::Pindai => false,
+            Kerja::Pindai | Kerja::Commit => false,
             Kerja::Bersihkan => self.tampil_item(),
             Kerja::Pulihkan | Kerja::Hapus => self.layar == Layar::Karantina,
             Kerja::Copot => self.layar == Layar::Aplikasi,
@@ -68,6 +68,7 @@ pub(super) fn dilewati(p: &Palet, h: &Hasil) -> Option<Div> {
 pub(super) fn sebutan(kerja: Kerja) -> Teks {
     match kerja {
         Kerja::Pindai => t!("Scanning..."),
+        Kerja::Commit => t!("Working with Git…"),
         Kerja::Bersihkan | Kerja::Copot => t!("Stashing..."),
         Kerja::Pulihkan => t!("Restoring..."),
         Kerja::Hapus => t!("Deleting..."),
@@ -80,7 +81,7 @@ pub(super) fn sebutan(kerja: Kerja) -> Teks {
 pub(super) fn judul_hasil(kerja: Kerja, h: &Hasil) -> Option<String> {
     let (n, u) = (item(h.jumlah), ukuran_ui(h.ukuran));
     let berhasil = match kerja {
-        Kerja::Pindai => return None,
+        Kerja::Pindai | Kerja::Commit => return None,
         Kerja::Bersihkan | Kerja::Copot => t!("{0} stashed, {1}.", n, u),
         Kerja::Pulihkan => t!("{0} restored, {1}.", n, u),
         Kerja::Hapus | Kerja::KosongkanTrash => t!("{0} deleted, {1}.", n, u),

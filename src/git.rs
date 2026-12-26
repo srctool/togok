@@ -1,4 +1,5 @@
-//! Pertanyaan ke git. Semuanya hanya membaca.
+//! Pemeriksaan Git hanya membaca. Aksi yang dikonfirmasi pengguna ada di modul commit.
+pub(crate) mod commit;
 use crate::language::Teks;
 use crate::rules::Config;
 use crate::t;

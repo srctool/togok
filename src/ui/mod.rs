@@ -20,6 +20,7 @@ mod permissions;
 use permissions::Izin;
 mod project_editor;
 mod project_git;
+mod project_commit;
 mod project_rebuild;
 mod scroll;
 mod theme;
@@ -84,6 +85,7 @@ struct Jendela {
     jenis: Vec<String>,
     per_proyek: bool,
     git_proyek: project_git::Pemeriksaan,
+    commit: project_commit::Form,
     pemulihan: project_rebuild::Pemulihan,
     /// Indeks stabil selama jendela terbuka, termasuk saat ukuran berubah di tengah pindai.
     proyek_dev: Vec<Option<PathBuf>>,
@@ -197,6 +199,7 @@ impl Jendela {
             jenis: pusat.cfg.jenis(),
             per_proyek: false,
             git_proyek: Default::default(),
+            commit: Default::default(),
             pemulihan: Default::default(),
             proyek_dev: vec![None],
             folder_ada: pusat.cfg.proyek.kini().dev_roots.iter().filter(|p| p.is_dir()).cloned().collect(),
@@ -456,7 +459,9 @@ impl Render for Jendela {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.dialog.is_some() && self.fokus_sebelum_dialog.is_none() {
             self.fokus_sebelum_dialog = Some(window.focused(cx).unwrap_or_else(|| self.fokus.clone()));
-            self.fokus_dialog(window);
+            self.fokus_dialog(window, false);
+        } else if matches!(self.dialog, Some(Dialog::Commit)) && self.commit.hasil.is_some() && !self.fokus_batal.is_focused(window) {
+            self.fokus_batal.focus(window);
         } else if self.dialog.is_none() {
             if let Some(sebelum) = self.fokus_sebelum_dialog.take() {
                 sebelum.focus(window);
@@ -471,12 +476,12 @@ impl Render for Jendela {
         let dasar = div().size_full().relative().flex().bg(p.latar).text_color(p.teks).font_family(".SystemUIFont").track_focus(&self.fokus)
             .on_action(cx.listener(|s, _: &Berikutnya, w, cx| {
                 s.keyboard = true;
-                if s.sambutan && s.editor_proyek.is_none() { s.fokus_sambutan(w, false); } else if s.dialog.is_some() { s.fokus_dialog(w); } else { w.focus_next(); }
+                if s.sambutan && s.editor_proyek.is_none() { s.fokus_sambutan(w, false); } else if s.dialog.is_some() { s.fokus_dialog(w, false); } else { w.focus_next(); }
                 cx.notify();
             }))
             .on_action(cx.listener(|s, _: &Sebelumnya, w, cx| {
                 s.keyboard = true;
-                if s.sambutan && s.editor_proyek.is_none() { s.fokus_sambutan(w, true); } else if s.dialog.is_some() { s.fokus_dialog(w); } else { w.focus_prev(); }
+                if s.sambutan && s.editor_proyek.is_none() { s.fokus_sambutan(w, true); } else if s.dialog.is_some() { s.fokus_dialog(w, true); } else { w.focus_prev(); }
                 cx.notify();
             }))
             .capture_any_mouse_down(cx.listener(|s, _, _, cx| {
