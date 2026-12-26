@@ -4,7 +4,7 @@ Togok membantu developer Mac memahami apa yang memakan ruang, memilih apa yang b
 
 Rencana ini berangkat dari **v0.0.2**. Nomor versi menunjukkan urutan yang diusulkan dan bisa disesuaikan. Kerjakan satu kotak dalam satu waktu. Centang setelah hasilnya diuji.
 
-**Berikutnya** — Tambahkan **Abort Sync** pada konflik **Commit, Sync & Push** di rincian proyek Developer pada v0.0.5. Kembalikan repo ke keadaan sebelum sync dengan commit lokal dan perubahan yang belum di-commit tetap utuh, kenali sync terputus saat proyek dibuka lagi, dan ulangi sync tanpa force push jika remote berubah lagi sebelum push.
+**Berikutnya** — Di **Apps → Installed**, pisahkan **Uninstall** dari **Bersihkan data** agar pengguna bisa membersihkan cache tanpa memindahkan aplikasi atau pengaturannya.
 
 ## v0.0.3 · Tampilan dan interaksi macOS
 
@@ -57,7 +57,7 @@ Rencana ini berangkat dari **v0.0.2**. Nomor versi menunjukkan urutan yang diusu
 - [x] Sarankan perintah untuk membangun ulang dependensi berdasarkan manifest dan lockfile, termasuk pada monorepo. Tampilkan direktori kerjanya dan sediakan tombol salin.
 - [x] Tambahkan tombol **Commit** dengan dropdown di rincian proyek, berdampingan dengan peringatan Git. Pilihannya **Commit**, **Commit & Push**, dan **Commit, Sync & Push**, yang mengambil perubahan dari remote sebelum push. Tampilkan file yang ikut dan minta pesan commit sebelum menjalankannya. Jika push gagal, pertahankan commit lokal dan jelaskan langkah berikutnya.
 - [x] Saat **Commit, Sync & Push** menemukan konflik, berhenti sebelum push dan tampilkan daftar file yang bentrok. Untuk setiap file, sediakan **Keep Mine**, **Use Remote**, dan **Open in Editor**. Aktifkan **Continue & Push** setelah semua file selesai dan tidak ada penanda konflik yang tersisa.
-- [ ] Sediakan **Abort Sync** untuk kembali ke keadaan sebelum sync, dengan commit lokal dan perubahan yang belum di-commit tetap utuh. Jika Togok ditutup di tengah konflik, kenali sync yang belum selesai saat proyek dibuka lagi, lalu tawarkan untuk melanjutkan atau membatalkannya. Jika remote berubah lagi sebelum push, ulangi sync dan jangan gunakan force push.
+- [x] Sediakan **Abort Sync** untuk kembali ke keadaan sebelum sync, dengan commit lokal dan perubahan yang belum di-commit tetap utuh. Jika Togok ditutup di tengah konflik, kenali sync yang belum selesai saat proyek dibuka lagi, lalu tawarkan untuk melanjutkan atau membatalkannya. Jika remote berubah lagi sebelum push, ulangi sync dan jangan gunakan force push.
 
 **Uji selesai** — Coba proyek aktif, repositori lama dengan pekerjaan lokal, proyek tanpa Git, serta monorepo dengan lockfile di folder induk. Pastikan rekomendasi menjelaskan alasannya dan tidak menjalankan perintah otomatis. Di repositori uji, coba ketiga pilihan commit, termasuk saat remote belum ada dan remote lebih baru. Untuk konflik, coba file teks, file biner, dan file yang dihapus di salah satu sisi, lalu selesaikan, batalkan, dan tutup Togok di tengah proses. Pastikan tidak ada commit atau perubahan lokal yang hilang.
 

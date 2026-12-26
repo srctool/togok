@@ -164,8 +164,11 @@ Check the destination branch before confirming. A push includes earlier unpushed
 Togok requires a single push URL matching the fetch URL and never force pushes.
 
 Sync fetches and merges the remote branch before pushing. If tracked edits remain, Togok stops before
-merging. If a merge conflicts, resolve the listed files in Terminal, finish the merge and push.
-If sync or push fails, Togok keeps the local commit and shows what to do next.
+merging. If a merge conflicts, Togok lists the files so you can keep yours or use the remote for each
+one, then continue and push. **Abort Sync** returns to the state before the sync with your local commit
+and uncommitted changes kept. If Togok closes mid-conflict, opening the project again offers to
+continue or abort. When the remote changes again before pushing, Togok syncs again instead of force
+pushing. If sync or push fails, Togok keeps the local commit and shows what to do next.
 
 <img src="docs/images/developer.png" width="800" alt="Developer page: Android, Xcode and Swift, Flutter, JavaScript, Rust, Python, and Go, each with its size">
 

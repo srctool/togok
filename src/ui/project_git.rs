@@ -35,14 +35,29 @@ impl Jendela {
             let proyek = pusat.cfg.proyek.kini();
             let akar = proyek.akar_dari(&path)?;
             match repo_dari(&path, akar) {
-                Ok(repo) => repo.map(|r| { let m = crate::git::masalah(&r, &pusat.cfg); (r, m) }),
-                Err(_) => Some((path, vec![t!("Git metadata could not be read.")])),
+                Ok(repo) => repo.map(|r| {
+                    let tertunda = crate::git::commit::sync_tertunda(&r).ok().flatten();
+                    let m = crate::git::masalah(&r, &pusat.cfg);
+                    (r, m, tertunda)
+                }),
+                Err(_) => Some((path, vec![t!("Git metadata could not be read.")], None)),
             }
         });
         self.git_proyek.tugas = Some(cx.spawn(async move |ini, cx| {
             let hasil = baca.await;
             let _ = ini.update(cx, |s, cx| {
-                s.git_proyek.hasil = hasil;
+                if let Some((repo, m, tertunda)) = hasil {
+                    s.git_proyek.hasil = Some((repo.clone(), m));
+                    // Sync terputus dikenali saat proyek dibuka lagi: tawarkan lanjut atau batal.
+                    if let Some(k) = tertunda
+                        && s.sync_ditawarkan.as_ref() != Some(&repo)
+                        && s.dialog.is_none()
+                        && !s.sibuk()
+                    {
+                        s.sync_ditawarkan = Some(repo.clone());
+                        s.buka_konflik(repo, k, cx);
+                    }
+                }
                 s.git_proyek.tugas = None;
                 cx.notify();
             });

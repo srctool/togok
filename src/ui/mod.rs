@@ -131,6 +131,9 @@ struct Jendela {
     fokus: FocusHandle,
     fokus_batal: FocusHandle,
     fokus_lanjut: FocusHandle,
+    fokus_abort: FocusHandle,
+    /// Repo yang sudah ditawarkan lanjut/batalkan syncnya, agar dialog tidak muncul ulang.
+    sync_ditawarkan: Option<PathBuf>,
     fokus_sebelum_dialog: Option<FocusHandle>,
     letak: window_state::Catatan,
 }
@@ -251,6 +254,8 @@ impl Jendela {
             fokus,
             fokus_batal: cx.focus_handle(),
             fokus_lanjut,
+            fokus_abort: cx.focus_handle(),
+            sync_ditawarkan: None,
             fokus_sebelum_dialog: None,
             letak: Default::default(),
         }

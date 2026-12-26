@@ -1084,3 +1084,94 @@ fn sync_konflik_tampilkan_file_lalu_lanjut_dan_push() {
     klik_proyek(&mut u, "batal-commit");
     assert!(u.baca(|s| s.dialog.is_none()));
 }
+
+#[test]
+fn sync_konflik_batal_dan_tawarkan_saat_dibuka_lagi() {
+    let mut u = Uji::baru();
+    let repo = u.home.join("Development/Uji batal");
+    fs::create_dir_all(&repo).unwrap();
+    let jalan = |dir: &std::path::Path, args: &[&str]| {
+        let hasil = std::process::Command::new("git").current_dir(dir).args(args).output().unwrap();
+        assert!(hasil.status.success(), "{args:?}: {}", String::from_utf8_lossy(&hasil.stderr));
+        String::from_utf8(hasil.stdout).unwrap().trim().to_string()
+    };
+    let git = |args: &[&str]| jalan(&repo, args);
+    let setel = |dir: &std::path::Path| {
+        for (key, value) in [("user.name", "Tester"), ("user.email", "tester@example.org"), ("commit.gpgSign", "false"), ("core.hooksPath", "/dev/null")] {
+            jalan(dir, &["config", key, value]);
+        }
+    };
+    git(&["init", "-q", "-b", "main"]);
+    setel(&repo);
+    fs::write(repo.join("a.txt"), "awal").unwrap();
+    git(&["add", "a.txt"]);
+    git(&["commit", "-qm", "awal"]);
+    let remote = u.home.join("Development/uji-remote.git");
+    fs::create_dir(&remote).unwrap();
+    jalan(&remote, &["init", "-q", "--bare", "-b", "main"]);
+    git(&["remote", "add", "origin", remote.to_str().unwrap()]);
+    git(&["push", "-q", "-u", "origin", "main"]);
+    let lain = u.home.join("Development/uji-lain");
+    jalan(&u.home.join("Development"), &["clone", "-q", remote.to_str().unwrap(), lain.to_str().unwrap()]);
+    setel(&lain);
+    fs::write(lain.join("a.txt"), "remote").unwrap();
+    jalan(&lain, &["commit", "-qam", "remote"]);
+    jalan(&lain, &["push", "-q", "origin", "main"]);
+    fs::write(repo.join("a.txt"), "lokal").unwrap();
+    u.items(&[(1, Kategori::Dev, Level::Aman, "target", 800, "Rust")]);
+    u.keadaan(|k| k.items.get_mut(&1).unwrap().proyek = Some(repo.clone()));
+    u.cx.simulate_resize(size(px(800.), px(480.)));
+    u.buka(Layar::Developer);
+    klik_proyek(&mut u, "by-project");
+    klik_proyek(&mut u, "jenis:Uji batal");
+    u.ubah(|s, cx| s.siapkan_commit(repo.clone(), crate::git::commit::Cara::Sync, cx));
+    u.cx.simulate_input("Perbaiki konflik");
+    klik_proyek(&mut u, "kirim-commit");
+    assert!(u.baca(|s| s.commit.berjalan));
+    u.tunggu();
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    assert!(u.cx.debug_bounds("konflik-abort").is_some());
+    let sebelum = git(&["rev-parse", "HEAD"]);
+    let remote_kepala = jalan(&remote, &["rev-parse", "HEAD"]);
+    // Togok ditutup di tengah konflik: dialog hilang, merge dan penanda tinggal di disk.
+    klik_proyek(&mut u, "batal-commit");
+    assert!(u.baca(|s| s.dialog.is_none()));
+    fs::write(repo.join("z.txt"), "bebas").unwrap();
+    // Buka lagi: sync terputus dikenali dan dialog konflik ditawarkan.
+    klik_proyek(&mut u, "ulang-git");
+    let mut tampil = false;
+    for _ in 0..200 {
+        u.cx.update(|w, cx| w.draw(cx).clear());
+        u.cx.run_until_parked();
+        if u.baca(|s| s.dialog.is_some()) {
+            tampil = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(tampil, "dialog konflik harus ditawarkan saat proyek dibuka lagi");
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    assert!(u.cx.debug_bounds("konflik-lokal-0").is_some());
+    assert!(u.cx.debug_bounds("konflik-abort").is_some());
+    // Abort Sync: kembali ke keadaan sebelum sync, commit lokal dan file bebas utuh.
+    klik_proyek(&mut u, "konflik-abort");
+    assert!(u.baca(|s| s.commit.berjalan));
+    u.tunggu();
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    assert!(u.cx.debug_bounds("hasil-commit").is_some());
+    assert_eq!(git(&["rev-parse", "HEAD"]), sebelum);
+    assert!(!repo.join(".git/MERGE_HEAD").exists());
+    assert!(!repo.join(".git/togok-sync").exists());
+    assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "lokal");
+    assert_eq!(fs::read_to_string(repo.join("z.txt")).unwrap(), "bebas");
+    assert_eq!(jalan(&remote, &["rev-parse", "HEAD"]), remote_kepala);
+    assert_eq!(git(&["status", "--porcelain", "--untracked-files=no"]), "");
+    // Setelah batal, membuka ulang tidak menawarkan sync lagi.
+    klik_proyek(&mut u, "batal-commit");
+    klik_proyek(&mut u, "ulang-git");
+    for _ in 0..20 {
+        u.cx.update(|w, cx| w.draw(cx).clear());
+        u.cx.run_until_parked();
+    }
+    assert!(u.baca(|s| s.dialog.is_none()));
+}

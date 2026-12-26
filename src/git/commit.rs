@@ -107,6 +107,51 @@ fn head(repo: &Path) -> Option<String> {
     baca(repo, &["rev-parse", "--verify", "HEAD"]).ok().map(|x| x.trim_end().to_owned())
 }
 
+fn git_dir(repo: &Path) -> Result<PathBuf, Teks> {
+    Ok(PathBuf::from(baca(repo, &["rev-parse", "--absolute-git-dir"])?.trim_end()))
+}
+
+/// Penanda sync Togok di dalam folder Git. Isinya commit remote yang sedang digabung.
+fn penanda(repo: &Path) -> Result<PathBuf, Teks> {
+    Ok(git_dir(repo)?.join("togok-sync"))
+}
+
+fn tulis_penanda(repo: &Path, asal: &str) -> Result<(), Teks> {
+    fs::write(penanda(repo)?, asal).map_err(|_| t!("Could not record the sync. Check git status in Terminal."))
+}
+
+fn hapus_penanda(repo: &Path) {
+    if let Ok(p) = penanda(repo) {
+        let _ = fs::remove_file(p);
+    }
+}
+
+/// Sync Togok yang belum selesai: penanda masih ada dan merge masih berjalan.
+/// Penanda basi (merge sudah selesai atau dibatalkan di luar Togok) dihapus.
+pub(crate) fn sync_tertunda(repo: &Path) -> Result<Option<Konflik>, Teks> {
+    let Ok(penanda) = penanda(repo) else { return Ok(None) };
+    if !penanda.try_exists().unwrap_or(false) {
+        return Ok(None);
+    }
+    let Ok(isi) = fs::read_to_string(&penanda) else { return Ok(None) };
+    let asal = isi.trim().to_owned();
+    let berjalan = baca(repo, &["rev-parse", "--verify", "MERGE_HEAD"]).ok().map(|s| s.trim().to_owned());
+    if berjalan.as_deref() != Some(asal.as_str()) {
+        hapus_penanda(repo);
+        return Ok(None);
+    }
+    let Some(lokal) = head(repo) else { return Ok(None) };
+    Konflik::baca(repo, &lokal, &asal)
+}
+
+/// Tinjauan minimal untuk melanjutkan sync yang terputus. Tidak membuat commit baru,
+/// jadi daftar file kosong dan snapshot indeks tidak dipakai.
+pub(crate) fn tinjau_sinkron(repo: &Path) -> Result<Tinjauan, Teks> {
+    let cabang = cabang(repo)?;
+    let tujuan = tujuan(repo, &cabang);
+    Ok(Tinjauan { repo: repo.to_owned(), cabang, cara: Cara::Sync, tujuan, files: vec![], staged: false, awal: head(repo), indeks: vec![] })
+}
+
 fn tujuan(repo: &Path, branch: &str) -> Option<Tujuan> {
     let konfigurasi = |key: &str| baca(repo, &["config", "--get", &format!("branch.{branch}.{key}")]).ok().map(|s| s.trim_end().to_owned());
     let upstream = konfigurasi("remote").unwrap_or_else(|| "origin".to_owned());
@@ -258,60 +303,96 @@ fn periksa<'a>(r: &'a Tinjauan, oid: &str) -> Result<&'a Tujuan, Teks> {
 }
 
 fn kirim(r: &Tinjauan, id: &str) -> Result<Hasil, Teks> {
+    if r.cara != Cara::Sync {
+        return push(r, id, id).map_err(GalatPush::teks);
+    }
+    // Remote boleh berubah lagi sebelum push: ulangi sync, tanpa force push.
+    for _ in 0..5 {
+        if let Kembali::Selesai(hasil) = satu_sync(r, id)? {
+            // Konflik masih berjalan: penanda tetap ada agar bisa dilanjutkan setelah dibuka lagi.
+            if !matches!(hasil, Hasil::Konflik(_)) {
+                hapus_penanda(&r.repo);
+            }
+            return Ok(hasil);
+        }
+    }
+    Err(t!("The remote kept changing. Sync again in Terminal."))
+}
+
+enum Kembali {
+    Selesai(Hasil),
+    Ulangi,
+}
+
+/// Satu putaran sync: ambil remote, gabung, lalu push.
+fn satu_sync(r: &Tinjauan, id: &str) -> Result<Kembali, Teks> {
     let repo = &r.repo;
     let tuju = periksa(r, id)?;
     let remote = &tuju.remote;
     let acuan = format!("refs/heads/{}", tuju.cabang);
-    let mut commit = id.to_owned();
-    if r.cara == Cara::Sync {
-        let refs = git(repo, &["ls-remote", "--exit-code", "--heads", "--", remote, &acuan])?;
-        match refs.status.code() {
-            Some(2) => {} // cabang pertama di remote ini
-            Some(0) => {
-                if !git(repo, &["fetch", "--no-tags", "--no-recurse-submodules", "--", remote, &acuan])?.status.success() {
-                    return Err(t!("Fetch failed. Check remote access, then sync and push in Terminal."));
+    let refs = git(repo, &["ls-remote", "--exit-code", "--heads", "--", remote, &acuan])?;
+    match refs.status.code() {
+        Some(2) => push(r, id, id).map_err(GalatPush::teks).map(Kembali::Selesai), // cabang pertama di remote ini
+        Some(0) => {
+            if !git(repo, &["fetch", "--no-tags", "--no-recurse-submodules", "--", remote, &acuan])?.status.success() {
+                return Err(t!("Fetch failed. Check remote access, then sync and push in Terminal."));
+            }
+            let asal = baca(repo, &["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?;
+            if !refs.stdout.starts_with(format!("{}\t", asal.trim()).as_bytes()) {
+                return Ok(Kembali::Ulangi);
+            }
+            periksa(r, id)?;
+            if !baca(repo, &["status", "--porcelain=v1", "--untracked-files=no"])?.is_empty() {
+                return Err(t!("Tracked changes remain. Save them before syncing and pushing in Terminal."));
+            }
+            tulis_penanda(repo, asal.trim())?;
+            let merge = git(repo, &["merge", "--no-edit", "--no-autostash", "--no-overwrite-ignore", "--ff", asal.trim()])?;
+            if !merge.status.success() {
+                if let Some(k) = Konflik::baca(repo, id, asal.trim())? {
+                    return Ok(Kembali::Selesai(Hasil::Konflik(Box::new(k))));
                 }
-                let asal = baca(repo, &["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?;
-                if !refs.stdout.starts_with(format!("{}\t", asal.trim()).as_bytes()) {
-                    return Err(t!("The remote changed during fetch. Sync again in Terminal before pushing."));
-                }
-                periksa(r, id)?;
-                if !baca(repo, &["status", "--porcelain=v1", "--untracked-files=no"])?.is_empty() {
-                    return Err(t!("Tracked changes remain. Save them before syncing and pushing in Terminal."));
-                }
-                let merge = git(repo, &["merge", "--no-edit", "--no-autostash", "--no-overwrite-ignore", "--ff", asal.trim()])?;
-                if !merge.status.success() {
-                    if let Some(k) = Konflik::baca(repo, id, asal.trim())? {
-                        return Ok(Hasil::Konflik(Box::new(k)));
-                    }
-                    return Err(t!("Merge stopped before push. Check git status and finish the sync in Terminal."));
-                }
-                commit = head(repo).ok_or_else(|| t!("Could not verify the merge. Check git log before pushing."))?;
-                for induk in [id, asal.trim()] {
-                    if !git(repo, &["merge-base", "--is-ancestor", induk, &commit])?.status.success() {
-                        return Err(t!("The merge could not be verified. Check git log before pushing."));
-                    }
+                return Err(t!("Merge stopped before push. Check git status and finish the sync in Terminal."));
+            }
+            let commit = head(repo).ok_or_else(|| t!("Could not verify the merge. Check git log before pushing."))?;
+            for induk in [id, asal.trim()] {
+                if !git(repo, &["merge-base", "--is-ancestor", induk, &commit])?.status.success() {
+                    return Err(t!("The merge could not be verified. Check git log before pushing."));
                 }
             }
-            _ => return Err(t!("Cannot read the remote. Check access, then sync and push in Terminal.")),
+            push(r, id, &commit).map_err(GalatPush::teks).map(Kembali::Selesai)
         }
+        _ => Err(t!("Cannot read the remote. Check access, then sync and push in Terminal.")),
     }
-    push(r, id, &commit)
 }
 
-fn push(r: &Tinjauan, id: &str, commit: &str) -> Result<Hasil, Teks> {
+enum GalatPush {
+    /// Remote maju lagi sebelum push; sync diulang oleh pemanggil.
+    Ketinggalan,
+    Lain(Teks),
+}
+
+impl GalatPush {
+    fn teks(self) -> Teks {
+        match self {
+            Self::Ketinggalan => t!("Remote has newer commits. Fetch and merge them, then retry the push in Terminal."),
+            Self::Lain(e) => e,
+        }
+    }
+}
+
+fn push(r: &Tinjauan, id: &str, commit: &str) -> Result<Hasil, GalatPush> {
     let repo = &r.repo;
-    let tuju = periksa(r, commit)?;
+    let tuju = periksa(r, commit).map_err(GalatPush::Lain)?;
     let remote = &tuju.remote;
     let acuan = format!("refs/heads/{}", tuju.cabang);
     let refspec = format!("{commit}:{acuan}");
-    let push = git(repo, &["push", "--no-follow-tags", "--recurse-submodules=no", "--", remote, &refspec])?;
+    let push = git(repo, &["push", "--no-follow-tags", "--recurse-submodules=no", "--", remote, &refspec]).map_err(GalatPush::Lain)?;
     if !push.status.success() {
         let galat = String::from_utf8_lossy(&push.stderr);
         if galat.contains("non-fast-forward") || galat.contains("fetch first") {
-            return Err(t!("Remote has newer commits. Fetch and merge them, then retry the push in Terminal."));
+            return Err(GalatPush::Ketinggalan);
         }
-        return Err(t!("Push was not confirmed. Check remote access and branch protections, then verify the remote before retrying."));
+        return Err(GalatPush::Lain(t!("Push was not confirmed. Check remote access and branch protections, then verify the remote before retrying.")));
     }
     Ok(Hasil::Selesai(t!("Committed {0} and pushed to {1}/{2}.", &id[..8], remote, &tuju.cabang)))
 }

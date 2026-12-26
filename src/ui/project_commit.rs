@@ -93,14 +93,25 @@ impl Jendela {
         cx.notify();
     }
 
+    /// Tawarkan sync yang terputus saat proyek dibuka lagi: lanjut atau batal.
+    pub(super) fn buka_konflik(&mut self, repo: PathBuf, k: commit::Konflik, cx: &mut Context<Self>) {
+        match commit::tinjau_sinkron(&repo) {
+            Ok(r) => {
+                self.commit = Form { tinjauan: Some(Arc::new(r)), konflik: Some(Box::new(k)), ..Default::default() };
+                self.buka_dialog(Dialog::Commit, cx);
+            }
+            Err(e) => self.pemberitahuan = Some(e.into()),
+        }
+    }
+
     pub(super) fn fokus_commit(&self, w: &mut Window, balik: bool) {
         let f = &self.commit;
         if f.berjalan {
             return;
         }
-        // Saat konflik, hanya tombol batal dan lanjut yang tampil di dialog.
+        // Saat konflik, hanya tombol batal, Abort Sync, dan lanjut yang tampil di dialog.
         if let Some(k) = &f.konflik {
-            let mut tombol = vec![&self.fokus_batal];
+            let mut tombol = vec![&self.fokus_batal, &self.fokus_abort];
             if k.siap() {
                 tombol.push(&self.fokus_lanjut);
             }
@@ -278,6 +289,12 @@ impl Jendela {
                         .items_center()
                         .gap_2()
                         .child(div().flex_1().keterangan().text_color(p.redup).child(t!("{0} of {1} resolved", selesai, k.files.len()).to_string()))
+                        .child(
+                            components::tombol(p, "konflik-abort", t!("Abort Sync"), true)
+                                .debug_selector(|| "konflik-abort".into())
+                                .track_focus(&self.fokus_abort)
+                                .on_click(cx.listener(|s, _, _, cx| s.aksi_konflik(commit::Aksi::Batal, cx))),
+                        )
                         .child(tutup)
                         .child(
                             components::tombol_isi(p, "konflik-lanjut", t!("Continue & Push"), p.biru, f.siap_konflik())

@@ -311,6 +311,51 @@ fn konflik_perubahan_luar_ditolak() {
     assert!(e.contains("Staged files changed outside"), "{e}");
 }
 
+#[test]
+fn batal_kembali_ke_keadaan_sebelum_sync() {
+    let (_t, p, lain) = repo_dengan_remote();
+    let (r, k, lokal) = konflik(&p, &lain, "lokal", "remote");
+    let asal = jalan(&p, &["rev-parse", "origin/main"]);
+    // Setengah dikerjakan: satu file sudah dipilih, satu file bebas belum di-track.
+    fs::write(p.join("z"), "bebas").unwrap();
+    let Hasil::Konflik(k) = jalankan(&r, Tugas::Atasi(k, Aksi::Pilih(0, Pilihan::Lokal))).unwrap() else { panic!("harus konflik") };
+    let Hasil::Selesai(x) = jalankan(&r, Tugas::Atasi(k, Aksi::Batal)).unwrap() else { panic!("harus selesai") };
+    assert!(x.to_string().contains("aborted"), "{x}");
+    assert_eq!(jalan(&p, &["rev-parse", "HEAD"]), lokal);
+    assert!(!p.join(".git/MERGE_HEAD").exists());
+    assert!(!p.join(".git/togok-sync").exists());
+    assert_eq!(jalan(&p, &["status", "--porcelain", "--untracked-files=no"]), "");
+    assert_eq!(fs::read_to_string(p.join("a")).unwrap(), "lokal");
+    assert!(p.join("z").exists());
+    // Remote tidak tersentuh.
+    assert_eq!(jalan(&p, &["rev-parse", "origin/main"]), asal);
+}
+
+#[test]
+fn sync_tertunda_dikenali_dan_dilanjutkan_setelah_dibuka_lagi() {
+    let (_t, p, lain) = repo_dengan_remote();
+    let (_r, _k, _) = konflik(&p, &lain, "lokal", "remote");
+    // Togok ditutup: Konflik hilang dari memori, penanda dan merge tinggal di disk.
+    let k = sync_tertunda(&p).unwrap().expect("sync tertunda harus dikenali");
+    assert_eq!(k.files.len(), 1);
+    assert_eq!(k.files[0].path, "a");
+    let r = tinjau_sinkron(&p).unwrap();
+    let k = Box::new(k);
+    let Hasil::Konflik(k) = jalankan(&r, Tugas::Atasi(k, Aksi::Pilih(0, Pilihan::Lokal))).unwrap() else { panic!("harus konflik") };
+    let Hasil::Selesai(_) = jalankan(&r, Tugas::Atasi(k, Aksi::Lanjut)).unwrap() else { panic!("harus selesai") };
+    assert_eq!(jalan(&p, &["rev-parse", "HEAD"]), jalan(&p, &["rev-parse", "origin/main"]));
+    // Setelah push, tidak ada sync tertunda lagi.
+    assert!(sync_tertunda(&p).unwrap().is_none());
+}
+
+#[test]
+fn penanda_basi_dihapus_saat_diperiksa() {
+    let (_t, p, _lain) = repo_dengan_remote();
+    fs::write(p.join(".git/togok-sync"), "basi").unwrap();
+    assert!(sync_tertunda(&p).unwrap().is_none());
+    assert!(!p.join(".git/togok-sync").exists());
+}
+
 fn repo_dengan_remote() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let (t, p) = repo();
     let remote = pasang(&p);

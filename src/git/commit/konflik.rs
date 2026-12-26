@@ -14,6 +14,7 @@ pub(crate) enum Aksi {
     Pilih(usize, Pilihan),
     Editor(usize),
     Lanjut,
+    Batal,
 }
 
 #[derive(Clone)]
@@ -117,6 +118,10 @@ impl Konflik {
     }
 
     pub(super) fn jalankan(mut self: Box<Self>, r: &Tinjauan, aksi: Aksi) -> Result<Hasil, Teks> {
+        // Batal boleh setelah resolusi dikerjakan: resolusi itu bagian dari sync yang dibatalkan.
+        if matches!(aksi, Aksi::Batal) {
+            return self.batal(r);
+        }
         self.galat = None;
         self.periksa(r)?;
         let repo = &r.repo;
@@ -132,12 +137,32 @@ impl Konflik {
                 }
             }
             Aksi::Lanjut => match self.verifikasi(repo) {
-                Ok(()) => return self.lanjut(r).map_err(|e| t!("Local commit {0} kept. {1}", &self.lokal[..8], e)),
+                Ok(()) => {
+                    return self.lanjut(r).map_err(|e| t!("Local commit {0} kept. {1}", &self.lokal[..8], e))
+                }
                 Err(e) => Err(e),
             },
+            // Batal sudah ditangani di awal jalankan.
+            Aksi::Batal => Ok(()),
         };
         self.galat = hasil.err();
         Ok(Hasil::Konflik(self))
+    }
+
+    /// Kembali ke keadaan sebelum sync: commit lokal dan perubahan lain tetap utuh.
+    /// merge --abort adalah mekanisme Git sendiri untuk mengembalikan worktree dan
+    /// indeks ke keadaan sebelum merge ini dimulai.
+    fn batal(self, r: &Tinjauan) -> Result<Hasil, Teks> {
+        let repo = &r.repo;
+        periksa_merge(repo, &self.asal)?;
+        if !git(repo, &["merge", "--abort"])?.status.success() {
+            return Err(t!("The merge could not be aborted. Check git status in Terminal."));
+        }
+        if head(repo).as_deref() != Some(self.lokal.as_str()) || !baca(repo, &["ls-files", "-u", "-z"])?.is_empty() {
+            return Err(t!("The abort could not be verified. Check git status in Terminal."));
+        }
+        hapus_penanda(repo);
+        Ok(Hasil::Selesai(t!("Sync aborted. Your commit is kept. Nothing was pushed.")))
     }
 
     fn pilih(&mut self, repo: &Path, i: usize, pilihan: Pilihan) -> Result<(), Teks> {
@@ -216,6 +241,6 @@ impl Konflik {
         if detail.trim() != format!("{} {} {}", tree.trim(), self.lokal, self.asal) {
             return Err(t!("The merge differs from your reviewed changes. Check git show before pushing."));
         }
-        push(r, &self.lokal, &id)
+        push(r, &self.lokal, &id).map_err(GalatPush::teks)
     }
 }
