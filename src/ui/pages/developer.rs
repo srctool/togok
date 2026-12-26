@@ -99,11 +99,12 @@ impl Jendela {
 
     pub(in crate::ui) fn nama_kelompok(&self, j: usize) -> String {
         if !self.per_proyek { return self.jenis[j].clone(); }
-        let root = &self.pusat.cfg.proyek.kini().dev_root;
+        let proyek = self.pusat.cfg.proyek.kini();
         match &self.proyek_dev[j] {
             None => t!("Shared caches & SDKs").to_string(),
-            Some(p) if p == root => nama(p),
-            Some(p) => p.strip_prefix(root).unwrap_or(p).to_string_lossy().into_owned(),
+            Some(p) if proyek.dev_roots.len() > 1 => self.pusat.cfg.singkat(p),
+            Some(p) if p == &proyek.dev_roots[0] => nama(p),
+            Some(p) => p.strip_prefix(&proyek.dev_roots[0]).unwrap_or(p).display().to_string(),
         }
     }
 

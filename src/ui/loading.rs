@@ -24,7 +24,7 @@ impl Jendela {
 
     pub(super) fn pindai_lagi(&mut self, cx: &mut Context<Self>) {
         self.selesai = false;
-        self.periksa_git(cx);
+        self.periksa_proyek(cx);
         self.mulai(|x| x.pindai(), cx);
     }
 

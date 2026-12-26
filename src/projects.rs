@@ -4,6 +4,7 @@
 //! Jika keduanya berbeda, yang paling ketat berlaku: aplikasi bisa menambah perlindungan, tetapi tidak
 //! bisa melepas yang tertulis di `config.toml`. Di dalam satu file, tanda yang lebih khusus yang berlaku.
 pub(crate) mod activity;
+pub(crate) mod rebuild;
 use crate::language::Teks;
 use crate::rules::buka;
 use crate::t;
@@ -19,6 +20,10 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Isi {
+    /// Folder induk proyek pilihan aplikasi. Kosong atau tidak ada berarti kembali ke `config.toml`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dev_roots: Option<Vec<String>>,
+    /// Cara tulis lama dengan satu folder, tetap dibaca supaya pilihan lama tidak hilang.
     #[serde(skip_serializing_if = "Option::is_none")]
     dev_root: Option<String>,
     /// None sampai pengguna menentukan proyek mana yang masih aktif.
@@ -47,7 +52,9 @@ pub(crate) struct Dasar {
 /// Hasil gabungan yang berlaku sekarang.
 #[derive(Debug)]
 pub struct Daftar {
-    pub dev_root: PathBuf,
+    /// Pilihan unik, termasuk subfolder agar tetap dipilih jika induknya dilepas.
+    pub dev_roots: Vec<PathBuf>,
+    pub(crate) folder_dipilih: bool,
     pub aktif: Vec<PathBuf>,
     /// Termasuk semua proyek aktif.
     pub dilindungi: Vec<PathBuf>,
@@ -61,6 +68,25 @@ pub struct Daftar {
 }
 
 impl Daftar {
+    /// Telusuri dari luar agar repo dan lockfile induk tetap dikenali, apa pun urutan pilihan.
+    pub(crate) fn akar_pindai(&self) -> impl Iterator<Item = &PathBuf> {
+        self.dev_roots.iter().filter(|p| !self.dev_roots.iter().any(|q| q != *p && p.starts_with(q)))
+    }
+
+    pub fn akar_dari(&self, p: &Path) -> Option<&Path> {
+        self.dev_roots.iter().filter(|r| p.starts_with(r)).min_by_key(|r| r.components().count()).map(PathBuf::as_path)
+    }
+
+    /// True jika path ada di salah satu folder induk.
+    pub fn di_dalam_akar(&self, p: &Path) -> bool {
+        self.dev_roots.iter().any(|r| p.starts_with(r))
+    }
+
+    /// Folder induk yang dipilih tidak boleh ikut dipindahkan ke Stash.
+    pub(crate) fn memuat_akar(&self, p: &Path) -> bool {
+        self.dev_roots.iter().any(|r| di_dalam(r, p))
+    }
+
     /// Batas dari config.toml yang berlaku bagi proyek ini, termasuk dari induknya.
     pub(crate) fn batas(&self, path: &Path) -> Tanda {
         self.aturan.iter().filter(|(p, _)| di_dalam(path, p))
@@ -103,10 +129,17 @@ impl Proyek {
         &self.file
     }
 
-    /// Folder berisi semua proyek. None kembali ke `config.toml`, atau ke folder yang terdeteksi.
-    pub fn atur_folder(&self, folder: Option<&Path>) -> Result<(), Teks> {
-        let tulisan = folder.map(|p| self.tulisan(p)).transpose()?;
-        self.ubah(|i| i.dev_root = tulisan)
+    /// Ganti daftar folder induk proyek. Daftar kosong kembali ke `config.toml`, atau ke folder yang terdeteksi.
+    pub fn atur_folder(&self, folder: &[&Path]) -> Result<(), Teks> {
+        let mut tulisan = Vec::new();
+        for p in folder {
+            let s = self.tulisan(p)?;
+            if !tulisan.contains(&s) { tulisan.push(s); }
+        }
+        self.ubah(|i| {
+            i.dev_root = None; // cara tulis lama tidak dipakai lagi
+            i.dev_roots = (!tulisan.is_empty()).then_some(tulisan);
+        })
     }
 
     /// Tandai beberapa proyek sekaligus. Daftar kosong berarti pengguna sudah menjawab: tidak ada yang aktif.
@@ -204,18 +237,19 @@ fn terkunci(a: &Path, lindung: &[PathBuf], aktif: &[PathBuf]) -> bool {
 }
 
 fn gabung(home: &Path, dasar: &Dasar, isi: &Isi) -> Result<Daftar, Teks> {
-    let dev_root = match &isi.dev_root {
-        Some(s) => {
-            let p = nyata(&urai(home, s)?);
-            periksa_pilihan(home, &p)?;
-            p
-        }
-        None => dasar.dev_root.clone(),
-    };
+    let lokasi = isi.dev_roots.as_deref().unwrap_or(isi.dev_root.as_slice());
+    let mut dev_roots = Vec::new();
+    for s in lokasi {
+        let p = nyata(&urai(home, s)?);
+        // Lokasi khusus dari config.toml boleh dipertahankan saat menambah folder lain.
+        if p != dasar.dev_root { periksa_pilihan(home, &p)?; }
+        if !dev_roots.contains(&p) { dev_roots.push(p); }
+    }
+    if dev_roots.is_empty() { dev_roots.push(dasar.dev_root.clone()); }
     // Proyek di config.toml relatif terhadap dev_root miliknya sendiri, jadi tetap dilindungi setelah foldernya
     // diganti. Yang bernama sama di folder baru ikut dilindungi.
     let dari_config = |d: &[String]| -> Vec<PathBuf> {
-        let baru = d.iter().map(|s| dev_root.join(s)).filter(|p| p.exists());
+        let baru = dev_roots.iter().flat_map(|r| d.iter().map(|s| r.join(s))).filter(|p| p.exists());
         unik(d.iter().map(|s| dasar.dev_root.join(s)).chain(baru).map(|p| nyata(&p)))
     };
     let dari_aplikasi = |d: &[String]| d.iter().map(|s| urai(home, s).map(|p| nyata(&p))).collect::<Result<Vec<_>, _>>();
@@ -224,7 +258,7 @@ fn gabung(home: &Path, dasar: &Dasar, isi: &Isi) -> Result<Daftar, Teks> {
 
     let berbuild = c_aktif.iter().filter(|a| !terkunci(a, &a_lindung, &a_aktif))
         .chain(a_aktif.iter().filter(|a| !terkunci(a, &c_lindung, &c_aktif)))
-        .filter(|a| di_dalam(a, &dev_root)).cloned();
+        .filter(|a| dev_roots.iter().any(|r| a.starts_with(r))).cloned();
     let berbuild = unik(berbuild);
     let tanda = |aktif: &[PathBuf], lindung: &[PathBuf]| -> Vec<_> {
         lindung.iter().cloned().map(|p| (p, Tanda::Dilindungi))
@@ -238,7 +272,8 @@ fn gabung(home: &Path, dasar: &Dasar, isi: &Isi) -> Result<Daftar, Teks> {
         // proyek aktif selalu dilindungi, walau lupa ditulis di 'protected'
         dilindungi: unik(c_lindung.into_iter().chain(a_lindung).chain(aktif.iter().cloned())),
         diketahui: dasar.ada || isi.active.is_some(),
-        dev_root,
+        dev_roots,
+        folder_dipilih: !lokasi.is_empty(),
         aktif,
         berbuild,
     })

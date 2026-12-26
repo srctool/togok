@@ -24,15 +24,18 @@ markers = ["tox.ini", "pyproject.toml", "setup.cfg"]
 path = "~/Library/Caches/pip"
 level = "safe"
 reason = "pip cache"
+impact = ["download"]
 
 [[location]]
 path = "~/.cache/uv"
 level = "safe"
 reason = "uv's Python package cache"
+impact = ["download"]
 processes = ["=uv", "=uvx"]
 
 [[location]]
 path = "~/Library/Caches/pypoetry/cache"
 level = "safe"
 reason = "Poetry download cache"
+impact = ["download"]
 processes = ["=poetry"]

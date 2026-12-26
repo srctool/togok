@@ -5,6 +5,7 @@
 //! Aturan hanya menentukan apa yang DITAWARKAN. Daftar yang tidak boleh disentuh ada di
 //! `safety.rs`, supaya salah edit aturan tidak bisa membuka folder penting.
 use crate::exclude::Kecuali;
+use crate::impact::Dampak;
 use crate::language::Teks;
 use crate::projects::{Dasar, Proyek, periksa_dev_root};
 use crate::safety;
@@ -123,6 +124,9 @@ pub struct Artefak {
     pub alasan_aktif: String,
     #[serde(rename = "processes", alias = "proses", default)]
     pub proses: Vec<String>,
+    /// Jika tidak disebut: dependensi diunduh lagi, hasil build dibuat ulang.
+    #[serde(rename = "impact")]
+    pub dampak: Option<Dampak>,
 }
 
 impl Artefak {
@@ -176,6 +180,8 @@ pub struct Lokasi {
     /// Hanya ditawarkan jika isinya tidak berubah selama sekian hari.
     #[serde(rename = "unchanged_days", alias = "hari", default)]
     pub hari: i64,
+    #[serde(rename = "impact", default)]
+    pub dampak: Dampak,
 }
 
 /// Folder besar yang hanya disebut, tidak pernah dihapus.
@@ -262,6 +268,8 @@ pub struct DevTambahan {
     pub alasan: String,
     #[serde(rename = "group", alias = "jenis", default)]
     pub jenis: String,
+    #[serde(rename = "impact", default)]
+    pub dampak: Dampak,
 }
 
 #[derive(Debug, Deserialize)]
@@ -375,7 +383,10 @@ impl Aturan {
                 *j = if file.is_empty() { bawaan.to_string() } else { file.clone() };
             }
         };
-        self.artefak.iter_mut().for_each(|a| isi(&mut a.jenis, JENIS_LAIN));
+        for a in &mut self.artefak {
+            isi(&mut a.jenis, JENIS_LAIN);
+            a.dampak.get_or_insert(Dampak { bangun: !a.dependensi, unduh: a.dependensi, data: false });
+        }
         self.catatan.iter_mut().for_each(|c| isi(&mut c.jenis, ""));
         for l in &mut self.lokasi {
             isi(&mut l.jenis, match l.kategori {
@@ -622,7 +633,7 @@ impl Config {
         }
         let gagal = |e: std::io::Error| e.to_string();
         fs::create_dir_all(self.home.join(crate::channel::DATA_DIR).join("rules")).map_err(gagal)?;
-        let isi = CONTOH.replace("{{data_dir}}", crate::channel::DATA_DIR).replace("{{dev_root}}", &self.singkat(&self.proyek.kini().dev_root));
+        let isi = CONTOH.replace("{{data_dir}}", crate::channel::DATA_DIR).replace("{{dev_root}}", &self.singkat(&self.proyek.kini().dev_roots[0]));
         fs::write(&self.file_config, isi).map_err(gagal)?;
         Ok(self.file_config.clone())
     }

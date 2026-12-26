@@ -24,12 +24,16 @@ impl Jendela {
         }
     }
 
-    pub(super) fn periksa_git(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn periksa_proyek(&mut self, cx: &mut Context<Self>) {
         self.git_proyek = Pemeriksaan::default();
+        self.pemulihan = Default::default();
+        self.periksa_perintah(cx);
         let Some(path) = self.proyek_terbuka().cloned() else { return };
         let pusat = self.pusat.clone();
         let baca = cx.background_executor().spawn(async move {
-            match repo_dari(&path, &pusat.cfg.proyek.kini().dev_root) {
+            let proyek = pusat.cfg.proyek.kini();
+            let akar = proyek.akar_dari(&path)?;
+            match repo_dari(&path, akar) {
                 Ok(repo) => repo.map(|r| { let m = crate::git::masalah(&r, &pusat.cfg); (r, m) }),
                 Err(_) => Some((path, vec![t!("Git metadata could not be read.")])),
             }
@@ -60,7 +64,7 @@ impl Jendela {
         dasar.child(div().flex().items_center().justify_between()
             .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(warna).child(judul.to_string()))
             .child(components::tautan(p, "ulang-git", t!("Check again")).debug_selector(|| "ulang-git".into())
-                .on_click(cx.listener(|s, _, _, cx| s.periksa_git(cx)))))
+                .on_click(cx.listener(|s, _, _, cx| s.periksa_proyek(cx)))))
             .children(induk.map(|r| div().debug_selector(|| "repo-induk".into())
                 .child(t!("Part of the repository {0}. These checks cover all of it.", self.pusat.cfg.singkat(r)).to_string())))
             .children(self.git_proyek.hasil.iter().flat_map(|h| &h.1).enumerate().map(|(n, alasan)| {

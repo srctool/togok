@@ -103,8 +103,8 @@ pub fn alasan_tolak(item: &Item, cfg: &Config) -> Option<Teks> {
         return Some(s);
     }
     let proyek = cfg.proyek.kini();
-    let di_dev = di_dalam(&asli, &proyek.dev_root);
-    if di_dalam(&proyek.dev_root, &asli) {
+    let di_dev = proyek.di_dalam_akar(&asli);
+    if proyek.memuat_akar(&asli) {
         return tolak("a shared parent folder, not its contents");
     }
     // dev_root boleh berada di ~/Documents, jadi daftar terlarang hanya berlaku di luarnya

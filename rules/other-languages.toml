@@ -16,7 +16,7 @@ markers = ["Cargo.toml"]
 review_without_git = true
 search_inside = true
 active = true
-active_reason = "Rust build output; the next build starts from scratch"
+active_reason = "Rust build output"
 processes = ["=cargo", "=rustc"]
 
 [[artifact]]
@@ -36,13 +36,15 @@ path = "~/.cargo/registry/src"
 group = "Rust"
 level = "safe"
 reason = "unpacked Rust packages, rebuilt from the cache"
+impact = ["rebuild"]
 processes = ["=cargo", "=rustc"]
 
 [[location]]
 path = "~/.cargo/registry/cache"
 group = "Rust"
 level = "review"
-reason = "Rust package downloads; downloaded again on the next build"
+reason = "Rust package downloads"
+impact = ["download"]
 processes = ["=cargo", "=rustc"]
 
 [[location]]
@@ -50,13 +52,15 @@ path = "~/Library/Caches/go-build"
 group = "Go"
 level = "safe"
 reason = "Go build cache"
+impact = ["rebuild"]
 processes = ["=go"]
 
 [[location]]
 path = "~/go/pkg/mod"
 group = "Go"
 level = "review"
-reason = "Go modules; downloaded again on the next build"
+reason = "Go modules"
+impact = ["download"]
 processes = ["=go", "=gopls"]
 
 [[location]]
@@ -64,10 +68,12 @@ path = "~/Library/Caches/composer"
 group = "PHP"
 level = "safe"
 reason = "Composer cache"
+impact = ["download"]
 
 [[location]]
 path = "~/.m2/repository"
 group = "Java"
 level = "review"
 reason = "Maven packages; ones you installed locally (mvn install) are removed too"
+impact = ["download", "data-loss"]
 processes = ["org.codehaus.plexus", "GradleDaemon"]

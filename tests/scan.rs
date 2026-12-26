@@ -37,20 +37,40 @@ fn level_artefak() {
 }
 
 #[test]
+fn dampak_artefak_ikuti_aturan_dan_keraguan() {
+    let r = Rumah::baru();
+    r.proyek("bersih"); // node_modules: dependensi, unduh lagi
+    r.proyek_dengan("karat", "target\n");
+    tulis(r.dev.join("karat/Cargo.toml"), "{}");
+    tulis(r.dev.join("karat/target/x"), "x"); // hasil build, dibuat ulang
+    tulis(r.home.join(".m2/repository/a/b.jar"), "x"); // aturan: unduh + data-loss
+    tulis(r.dev.join("keraguan/Cargo.toml"), "{}");
+    tulis(r.dev.join("keraguan/target/a"), "x"); // tanpa git: isinya tak pasti
+    let h = pindai(&r.cfg(), Dev);
+    let m2 = pindai(&r.cfg(), Cache);
+    let d = |n: &str| h[&format!("~/Development/{n}")].dampak;
+    assert_eq!(d("bersih/node_modules"), togok::impact::Dampak { bangun: false, unduh: true, data: false });
+    assert_eq!(d("karat/target"), togok::impact::Dampak { bangun: true, unduh: false, data: false });
+    // target tanpa git bisa memuat apa saja, jadi risikonya data lokal
+    assert_eq!(d("keraguan/target"), togok::impact::Dampak { bangun: true, unduh: false, data: true });
+    assert_eq!(m2["~/.m2/repository"].dampak, togok::impact::Dampak { bangun: false, unduh: true, data: true });
+}
+
+#[test]
 fn tanpa_config_tidak_ada_artefak_yang_terpilih_otomatis() {
     let r = Rumah::baru();
     r.proyek("bersih");
     fs::remove_file(r.home.join(togok::channel::DATA_DIR).join("config.toml")).unwrap();
     let c = r.cfg();
     assert!(!c.proyek.kini().diketahui);
-    assert_eq!(c.proyek.kini().dev_root, r.dev);
+    assert_eq!(c.proyek.kini().dev_roots, [r.dev.clone()]);
     let h = pindai(&c, Dev);
     assert_eq!(h["~/Development/bersih/node_modules"].level, Level::Tinjau);
     // --init membuat config yang sah dan tidak menimpa
     c.buat_awal().unwrap();
     let c = r.cfg();
     assert!(c.proyek.kini().diketahui && c.proyek.kini().aktif.is_empty());
-    assert_eq!(c.proyek.kini().dev_root, r.dev);
+    assert_eq!(c.proyek.kini().dev_roots, [r.dev.clone()]);
     assert!(c.buat_awal().is_err());
 }
 

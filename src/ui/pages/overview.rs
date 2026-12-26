@@ -111,7 +111,7 @@ impl Jendela {
         drop(k);
         let n = self.jumlah_pilihan;
         let (teks, bisa) = ringkasan_pilihan(n, self.terpilih.iter().sum(), kerja);
-        let bilah = components::bilah(p, teks);
+        let bilah = components::bilah_dampak(p, teks, self.dampak_pilihan.clone());
         if kerja == Some(Kerja::Bersihkan) {
             return bilah.child(self.tombol_berjalan(p, "menyimpan", sebutan(Kerja::Bersihkan)));
         }

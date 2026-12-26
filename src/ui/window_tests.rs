@@ -500,15 +500,15 @@ fn sambutan_muat_di_jendela_terkecil() {
 #[test]
 fn lokasi_proyek_terdeteksi_dan_diganti_sebelum_pindai() {
     let mut u = Uji::profil(|home| fs::create_dir(home.join("Projects")).unwrap());
-    assert!(u.baca(|s| s.folder_ada && s.pusat.cfg.proyek.kini().dev_root == u.home.join("Projects")));
+    assert!(u.baca(|s| !s.folder_ada.is_empty() && s.pusat.cfg.proyek.kini().dev_roots == [u.home.join("Projects")]));
     let v = u.v();
     u.tekan("tab");
     assert!(u.cx.update(|w, cx| v.read(cx).fokus_folder.is_focused(w)));
     let baru = u.home.join("Kode Saya");
     fs::create_dir(&baru).unwrap();
-    u.ubah(|s, cx| s.atur_folder(Some(&baru), cx));
+    u.ubah(|s, cx| s.atur_folder(&[&baru], cx));
     assert!(u.baca(|s| s.sambutan && s.galat_folder.is_none()) && !sudah_pindai(&u));
-    assert_eq!(Config::muat_dari(&u.home).unwrap().proyek.kini().dev_root, baru);
+    assert_eq!(Config::muat_dari(&u.home).unwrap().proyek.kini().dev_roots, [baru]);
     u.tekan("escape");
     assert!(!sudah_pindai(&u));
     u.tekan("cmd-,");
@@ -516,19 +516,19 @@ fn lokasi_proyek_terdeteksi_dan_diganti_sebelum_pindai() {
     let reset = u.cx.debug_bounds("folder-asal").unwrap();
     u.cx.simulate_click(reset.center(), Modifiers::default());
     u.tunggu();
-    assert_eq!(Config::muat_dari(&u.home).unwrap().proyek.kini().dev_root, u.home.join("Projects"));
+    assert_eq!(Config::muat_dari(&u.home).unwrap().proyek.kini().dev_roots, [u.home.join("Projects")]);
     assert!(!sudah_pindai(&u));
 }
 
 #[test]
 fn folder_gagal_tidak_mengubah_pilihan_atau_memulai_scan() {
     let mut u = Uji::profil(|_| {});
-    assert!(!u.baca(|s| s.folder_ada));
-    let awal = u.baca(|s| s.pusat.cfg.proyek.kini().dev_root.clone());
+    assert!(u.baca(|s| s.folder_ada.is_empty()));
+    let awal = u.baca(|s| s.pusat.cfg.proyek.kini().dev_roots[0].clone());
     for folder in [u.home.join("hilang"), u.home.clone(), u.home.join("Library")] {
         if folder.ends_with("Library") { fs::create_dir_all(&folder).unwrap(); }
-        u.ubah(|s, cx| s.atur_folder(Some(&folder), cx));
-        assert!(u.baca(|s| s.galat_folder.is_some() && s.pusat.cfg.proyek.kini().dev_root == awal));
+        u.ubah(|s, cx| s.atur_folder(&[&folder], cx));
+        assert!(u.baca(|s| s.galat_folder.is_some() && s.pusat.cfg.proyek.kini().dev_roots[0] == awal));
         assert!(!sudah_pindai(&u));
     }
     u.cx.simulate_resize(size(px(window_state::TERKECIL.0), px(window_state::TERKECIL.1)));
@@ -544,10 +544,10 @@ fn ganti_folder_membuang_sasaran_lama_dan_memindai_ulang() {
     fs::create_dir(&baru).unwrap();
     u.items(&[(777, Kategori::Dev, Level::Aman, "lama", 200, "Rust")]);
     u.keadaan(|k| k.besar = Pencarian::Berjalan { lagi: false });
-    u.ubah(|s, cx| s.atur_folder(Some(&baru), cx));
+    u.ubah(|s, cx| s.atur_folder(&[&baru], cx));
     assert!(u.baca(|s| s.galat_folder.is_some() && s.dipilih.contains(&777)));
     u.keadaan(|k| k.besar = Pencarian::Belum);
-    u.ubah(|s, cx| s.atur_folder(Some(&baru), cx));
+    u.ubah(|s, cx| s.atur_folder(&[&baru], cx));
     u.tunggu();
     assert!(sudah_pindai(&u));
     assert!(u.baca(|s| s.galat_folder.is_none() && !s.dipilih.contains(&777) && !s.pusat.lihat().items.contains_key(&777)));
@@ -764,7 +764,7 @@ fn developer_berganti_mode_tanpa_mengubah_pilihan_atau_mencampur_cache() {
 #[test]
 fn proyek_dengan_dependensi_terlindung_saja_bisa_ditinjau() {
     let mut u = Uji::baru();
-    let root = u.baca(|s| s.pusat.cfg.proyek.kini().dev_root.join("mobile"));
+    let root = u.baca(|s| s.pusat.cfg.proyek.kini().dev_roots[0].join("mobile"));
     u.items(&[(1, Kategori::Active, Level::Catatan, "deps", 1 << 30, "JavaScript")]);
     u.keadaan(|k| {
         let i = k.items.get_mut(&1).unwrap();
@@ -815,7 +815,7 @@ fn saran_tidak_menyimpan_otomatis_dan_proyek_lama_bisa_disematkan() {
 #[test]
 fn periksa_git_di_proyek_dapat_disegarkan_tanpa_mengubah_pilihan() {
     let mut u = Uji::baru();
-    let root = u.baca(|s| s.pusat.cfg.proyek.kini().dev_root.join("git-ui"));
+    let root = u.baca(|s| s.pusat.cfg.proyek.kini().dev_roots[0].join("git-ui"));
     fs::create_dir_all(&root).unwrap();
     assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&root).status().unwrap().success());
     u.items(&[(1, Kategori::Dev, Level::Aman, "build", 800, "Rust")]);
@@ -836,7 +836,7 @@ fn periksa_git_di_proyek_dapat_disegarkan_tanpa_mengubah_pilihan() {
 #[test]
 fn proyek_di_dalam_monorepo_memakai_alasan_dari_repo_induknya() {
     let mut u = Uji::baru();
-    let akar = u.baca(|s| s.pusat.cfg.proyek.kini().dev_root.clone());
+    let akar = u.baca(|s| s.pusat.cfg.proyek.kini().dev_roots[0].clone());
     let [web, lepas] = ["mono/apps/web", "tanpa-git"].map(|x| akar.join(x));
     for p in [&web, &lepas] { fs::create_dir_all(p).unwrap(); }
     assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(akar.join("mono")).status().unwrap().success());
@@ -852,4 +852,98 @@ fn proyek_di_dalam_monorepo_memakai_alasan_dari_repo_induknya() {
     klik_proyek(&mut u, "jenis:mono/apps/web");
     u.cx.update(|w, cx| w.draw(cx).clear());
     assert!(u.cx.debug_bounds("repo-induk").is_some() && u.cx.debug_bounds("risiko-git-0").is_some());
+}
+
+#[test]
+fn beberapa_lokasi_di_sambutan_developer_dan_settings() {
+    let mut u = Uji::profil(|home| {
+        for nama in ["Projects", "Kode"] {
+            let app = home.join(nama).join("app");
+            fs::create_dir_all(app.join("node_modules")).unwrap();
+            fs::write(app.join("package.json"), "{}").unwrap();
+            fs::write(app.join("node_modules/index.js"), "x").unwrap();
+        }
+        let profil = home.join(crate::channel::DATA_DIR);
+        fs::create_dir_all(&profil).unwrap();
+        fs::write(profil.join("config.toml"), "min_mb = 0").unwrap();
+    });
+    u.cx.simulate_resize(size(px(800.), px(480.)));
+    let [awal, kedua, anak] = ["Projects", "Kode", "Kode/app"].map(|p| u.home.join(p));
+    u.ubah(|s, cx| s.tambah_folder(&[kedua.clone(), anak.clone(), awal.clone()], cx));
+    assert!(!sudah_pindai(&u));
+    assert_eq!(Config::muat_dari(&u.home).unwrap().proyek.kini().dev_roots, [awal.clone(), kedua.clone(), anak]);
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    let b = u.cx.debug_bounds("mulai-sambutan").unwrap();
+    assert!(b.bottom() < px(464.), "{b:?}");
+    klik_proyek(&mut u, "lepas-folder-1");
+    assert_eq!(u.baca(|s| s.pusat.cfg.proyek.kini().dev_roots.clone()), [awal.clone(), kedua.join("app")]);
+    u.ubah(|s, cx| s.tambah_folder(std::slice::from_ref(&kedua), cx));
+    klik_proyek(&mut u, "lepas-folder-1");
+    klik_proyek(&mut u, "atur-proyek");
+    klik_proyek(&mut u, "cari-aktif");
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    for id in ["saran-0", "saran-1"] { assert!(u.cx.debug_bounds(id).is_some(), "{id}"); }
+    u.tekan("escape");
+    klik_proyek(&mut u, "mulai-sambutan");
+    u.tunggu();
+    u.tekan("escape");
+    u.buka(Layar::Developer);
+    klik_proyek(&mut u, "by-project");
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    for id in ["jenis:~/Projects/app", "jenis:~/Kode/app"] { assert!(u.cx.debug_bounds(id).is_some(), "{id}"); }
+    u.buka(Layar::Setelan);
+    klik_proyek(&mut u, "lepas-folder-0");
+    u.tunggu();
+    assert_eq!(Config::muat_dari(&u.home).unwrap().proyek.kini().dev_roots, [kedua.clone()]);
+    let hasil = u.baca(|s| s.pusat.lihat().items.values().filter_map(|i| i.proyek.clone()).collect::<Vec<_>>());
+    assert_eq!(hasil, [kedua.join("app")]);
+    assert!(awal.join("app/node_modules/index.js").exists());
+}
+
+#[test]
+fn lokasi_offline_tidak_menghalangi_perubahan_folder_lain() {
+    let mut u = Uji::profil(|_| {});
+    let [satu, dua, tiga] = ["Satu", "Dua", "Tiga"].map(|p| u.home.join(p));
+    for p in [&satu, &dua, &tiga] { fs::create_dir(p).unwrap(); }
+    u.ubah(|s, cx| s.tambah_folder(&[satu.clone(), dua.clone()], cx));
+    fs::remove_dir(&satu).unwrap();
+    u.ubah(|s, cx| s.tambah_folder(std::slice::from_ref(&tiga), cx));
+    assert_eq!(Config::muat_dari(&u.home).unwrap().proyek.kini().dev_roots, [satu, dua.clone(), tiga.clone()]);
+    klik_proyek(&mut u, "atur-proyek");
+    assert!(u.baca(|s| s.editor_proyek.is_some()));
+    u.tekan("escape");
+    klik_proyek(&mut u, "lepas-folder-0");
+    assert_eq!(Config::muat_dari(&u.home).unwrap().proyek.kini().dev_roots, [dua, tiga]);
+}
+
+#[test]
+fn salin_perintah_workspace_dari_rincian_proyek_tanpa_menjalankannya() {
+    let mut u = Uji::baru();
+    let mono = u.home.join("Development/Tim Saya");
+    let web = mono.join("apps/web");
+    fs::create_dir_all(&web).unwrap();
+    fs::write(mono.join("package.json"), r#"{"private":true,"workspaces":["apps/*"]}"#).unwrap();
+    fs::write(mono.join("pnpm-lock.yaml"), "").unwrap();
+    fs::write(web.join("package.json"), "{}").unwrap();
+    u.items(&[(1, Kategori::Dev, Level::Aman, "deps", 600, "JavaScript")]);
+    u.keadaan(|k| {
+        let i = k.items.get_mut(&1).unwrap();
+        i.proyek = Some(web.clone());
+        i.path = web.join("node_modules");
+        i.dependensi = true;
+    });
+    u.cx.simulate_resize(size(px(800.), px(480.)));
+    u.buka(Layar::Developer);
+    klik_proyek(&mut u, "by-project");
+    klik_proyek(&mut u, "jenis:Tim Saya/apps/web");
+    klik_proyek(&mut u, "salin-perintah-0");
+    let clipboard = |u: &mut Uji| u.cx.update(|_, cx| cx.read_from_clipboard().and_then(|x| x.text()));
+    assert_eq!(clipboard(&mut u), Some(format!("cd '{}' && pnpm install --frozen-lockfile", mono.display())));
+    fs::write(web.join("package-lock.json"), "{}").unwrap();
+    klik_proyek(&mut u, "ulang-git");
+    klik_proyek(&mut u, "salin-perintah-0");
+    assert_eq!(clipboard(&mut u), Some(format!("cd '{}' && npm ci", web.display())));
+    assert_eq!(u.dipilih(), [1]);
+    assert!(!web.join("node_modules").exists() && !mono.join("node_modules").exists());
+    assert!(!u.baca(|s| s.menunggu_root || s.dialog.is_some()));
 }

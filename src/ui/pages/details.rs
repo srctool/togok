@@ -20,7 +20,7 @@ impl Jendela {
         let urutan: Arc<[Id]> = isi.iter().filter(|(_, i)| i.bisa()).map(|(id, _)| **id).collect();
         let kecuali = self.pusat.cfg.kecuali.daftar();
         let proyek = self.proyek_terbuka().is_some();
-        let mut d = div().flex().flex_col().when(proyek, |d| d.child(self.rekap_proyek(p, &isi)).child(self.alasan_git(p, cx)));
+        let mut d = div().flex().flex_col().when(proyek, |d| d.child(self.rekap_proyek(p, &isi)).child(self.alasan_git(p, cx)).child(self.perintah_proyek(p, cx)));
         let mut level = None;
         for (id, i) in isi {
             if level != Some(bagian(i)) {
@@ -31,7 +31,7 @@ impl Jendela {
                     _ if i.diabaikan => (t!("Ignored, not scanned"), p.redup),
                     _ if i.berisiko => (t!("Review local work before removing these projects"), p.galat),
                     Level::Aman => (t!("Safe, rebuilt automatically"), p.hijau),
-                    Level::Tinjau if i.kategori == Kategori::Active => (t!("In active projects, the next build takes longer"), p.kuning),
+                    Level::Tinjau if i.kategori == Kategori::Active => (t!("In active projects, needs your review"), p.kuning),
                     Level::Tinjau => (t!("Needs your review"), p.kuning),
                     Level::Catatan if i.kategori == Kategori::Active => (t!("In active projects, protected"), p.redup),
                     Level::Catatan if i.kategori == Kategori::Project => (t!("Protected, cannot be selected"), p.redup),
@@ -48,6 +48,8 @@ impl Jendela {
                 format!("{jenis} · {} · {ket}", i.jenis)
             } else { ket };
             let folder = self.layar == Layar::Besar && i.folder;
+            // alasan proyek berisiko sudah menyebutnya, dan di Big files sama untuk semua baris
+            let dampak = jelaskan([i]).filter(|_| i.level != Level::Catatan && !i.berisiko && i.kategori != Kategori::Besar);
             d = d.child(
                 div().id(("item", id as usize)).group(BARIS).flex().items_center().gap_3().px_3().py(px(6.)).rounded_lg()
                     .menu_path(&lokasi, boleh_kecuali, cx)
@@ -64,6 +66,9 @@ impl Jendela {
                             .when(folder, |d| d.child(div().text_color(p.kuning).font_weight(FontWeight::SEMIBOLD).child(t!("Entire folder").to_string())))
                             .child(components::path(p, self.pusat.cfg.singkat(&i.path)))
                             .child(div().keterangan().when(i.berisiko, |d| d.text_color(p.galat)).child(ket))
+                            .children(dampak.map(|(teks, berisiko)| {
+                                div().debug_selector(move || format!("dampak-{id}")).keterangan().when(berisiko, |d| d.text_color(p.kuning)).child(teks.to_string())
+                            }))
                             .children(match (&i.dipakai, k.tertahan.get(&id)) {
                                 (Some(s), _) => Some((p.kuning, s.clone())),
                                 (None, Some(s)) => Some((p.galat, t!("Not moved: {0}", s.clone()))),
@@ -94,6 +99,7 @@ impl Jendela {
         }
         let (ids, ukuran): (Vec<Id>, Vec<u64>) = k.items.iter().filter(|(id, i)| self.tampil(**id, i) && i.bisa() && self.dipilih.contains(id)).map(|(id, i)| (*id, i.ukuran)).unzip();
         let folder = ids.iter().filter(|id| k.items[id].folder).count();
+        let dampak = jelaskan(sasaran_utama(ids.iter().map(|id| &k.items[id])));
         drop(k);
         let kerja = self.kerja();
         let bisa = !ids.is_empty() && kerja.is_none();
@@ -102,7 +108,7 @@ impl Jendela {
             t!("Files: {0} · Entire folders: {1} · {2} selected", ids.len() - folder, folder, ukuran_ui(ukuran.iter().sum()))
         } else { teks };
         // hanya yang terlihat di halaman ini, bukan pilihan di halaman lain
-        let bilah = components::bilah(p, teks);
+        let bilah = components::bilah_dampak(p, teks, dampak);
         if kerja == Some(Kerja::Bersihkan) {
             return Some(bilah.child(self.tombol_berjalan(p, "menyimpan", sebutan(Kerja::Bersihkan))));
         }

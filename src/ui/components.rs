@@ -196,8 +196,19 @@ pub(super) fn selisih(p: &Palet, aksi: Aksi, ukuran: u64) -> (String, Rgba) {
 
 /// Isi footer milik satu halaman: keterangan sebaris di kiri, tombol ditambahkan di kanannya.
 pub(super) fn bilah(p: &Palet, teks: Teks) -> Div {
+    bilah_dampak(p, teks, None)
+}
+
+/// Sama, dengan akibat dari pilihannya di baris kedua. Muat di tinggi footer yang tetap.
+pub(super) fn bilah_dampak(p: &Palet, teks: Teks, dampak: Option<(Teks, bool)>) -> Div {
     div().flex_1().min_w_0().flex().items_center().gap_2()
-        .child(div().flex_1().min_w_0().truncate().text_sm().text_color(p.redup).child(teks.to_string()))
+        .child(div().flex_1().min_w_0()
+            .child(div().truncate().text_sm().text_color(p.redup).child(teks.to_string()))
+            .children(dampak.map(|(teks, berisiko)| {
+                let baris = div().id("dampak-pilihan").debug_selector(|| "dampak-pilihan".into()).keterangan().truncate()
+                    .text_color(if berisiko { p.kuning } else { p.redup }).child(teks.to_string());
+                petunjuk(baris, teks)
+            })))
 }
 
 impl From<Teks> for SharedString {

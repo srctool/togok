@@ -25,28 +25,41 @@ impl Editor {
     fn buka(proyek: Arc<Daftar>) -> Result<Self, Teks> {
         let mut editor = Self { proyek, baris: vec![], gulir: Gulir::default(), galat: None, pencarian: None, terbatas: None };
         let gagal = |e: std::io::Error| t!("Could not list projects. {0}", e.to_string());
-        let akar = &editor.proyek.dev_root;
         let mut paths = HashSet::new();
-        for entri in std::fs::read_dir(akar).map_err(gagal)? {
-            let entri = entri.map_err(gagal)?;
-            if entri.file_type().map_err(gagal)?.is_dir() && !entri.file_name().to_string_lossy().starts_with('.') {
-                paths.insert(entri.path());
+        let mut terbaca = false;
+        for akar in &editor.proyek.dev_roots {
+            let isi = match std::fs::read_dir(akar) {
+                Ok(isi) => isi,
+                Err(e) => {
+                    editor.galat = Some(t!("Could not open {0}. {1}", akar.display().to_string(), e.to_string()));
+                    continue;
+                }
+            };
+            terbaca = true;
+            for entri in isi {
+                let entri = entri.map_err(gagal)?;
+                if entri.file_type().map_err(gagal)?.is_dir() && !entri.file_name().to_string_lossy().starts_with('.') {
+                    paths.insert(entri.path());
+                }
             }
+            if akar.join(".git").exists() { paths.insert(akar.clone()); }
         }
+        if !terbaca && let Some(e) = editor.galat.take() { return Err(e); }
         // Tanda lama dan proyek bertingkat tetap bisa dikelola saat editor dibuka lagi.
         for p in &editor.proyek.dilindungi {
-            if p.starts_with(akar) && p.is_dir() { paths.insert(p.clone()); }
+            if editor.proyek.di_dalam_akar(p) && p.is_dir() { paths.insert(p.clone()); }
         }
-        if akar.join(".git").exists() { paths.insert(akar.clone()); }
         for p in paths { editor.tambah(p); }
         editor.urutkan();
         Ok(editor)
     }
 
     fn tambah(&mut self, path: PathBuf) {
-        let akar = &self.proyek.dev_root;
-        let nama = if path == *akar { t!("Projects folder").to_string() }
-            else { path.strip_prefix(akar).unwrap_or(&path).display().to_string() };
+        let nama = match self.proyek.dev_roots.as_slice() {
+            [akar] if path == *akar => t!("Projects folder").to_string(),
+            [akar] => path.strip_prefix(akar).unwrap_or(&path).display().to_string(),
+            _ => path.display().to_string(),
+        };
         let batas = self.proyek.batas(&path);
         let lama = self.proyek.pilihan.iter().rev().find(|(p, _)| *p == path).map_or(Tanda::Biasa, |(_, t)| *t);
         self.baris.push(Baris { path, nama, batas, lama, tanda: lama, saran: None });
@@ -54,8 +67,8 @@ impl Editor {
 
     fn sertakan(&mut self, path: &Path) {
         let path = nyata(path);
-        if !path.starts_with(&self.proyek.dev_root) || !path.is_dir() {
-            self.galat = Some(t!("Choose a folder inside your projects folder."));
+        if !self.proyek.di_dalam_akar(&path) || !path.is_dir() {
+            self.galat = Some(t!("Choose a folder inside one of your project locations."));
             return;
         }
         self.galat = None;
@@ -95,7 +108,7 @@ impl Editor {
         let kembali = cx.listener(|s, _, w, cx| s.tutup_proyek(w, cx));
         let mut daftar = div().id("daftar-proyek").flex().flex_col().pr_4();
         if self.baris.is_empty() {
-            daftar = daftar.child(div().py_4().text_color(p.redup).child(t!("No project folders found. Choose a subfolder or change your projects folder.").to_string()));
+            daftar = daftar.child(div().py_4().text_color(p.redup).child(t!("No project folders found. Choose a subfolder or add another location.").to_string()));
         }
         for (n, baris) in self.baris.iter().enumerate() {
             let aktif = if baris.tanda == Tanda::Aktif { t!("Pinned active") } else { t!("Pin Active") };
@@ -106,7 +119,8 @@ impl Editor {
                 Tanda::Dilindungi => Some(t!("Protected in config.toml")),
             };
             let saran = baris.saran.filter(|_| baris.tanda == Tanda::Biasa && baris.batas == Tanda::Biasa);
-            let lokasi = div().id(("nama-proyek", n)).flex_1().min_w_0().truncate().child(baris.nama.clone())
+            let nama = if self.proyek.dev_roots.len() > 1 { cfg.singkat(&baris.path) } else { baris.nama.clone() };
+            let lokasi = div().id(("nama-proyek", n)).flex_1().min_w_0().truncate().child(nama)
                 .children(saran.map(|a| {
                     let alasan = match (a.git > 0, a.sumber > 0) {
                         (true, true) => t!("Git {0} · Source {1}", tanggal(a.git), tanggal(a.sumber)),
@@ -147,7 +161,10 @@ impl Editor {
                 })));
         }
         let simpan = !self.baris.is_empty() && (!self.proyek.diketahui || self.baris.iter().any(|b| b.lama != b.tanda));
-        let akar = cfg.singkat(&self.proyek.dev_root);
+        let akar = match self.proyek.dev_roots.as_slice() {
+            [akar] => cfg.singkat(akar),
+            daftar => t!("{0} project locations", daftar.len()).to_string(),
+        };
         let perubahan = self.baris.iter().filter(|b| b.lama != b.tanda).count();
         let ringkas = match perubahan {
             0 if !self.proyek.diketahui && simpan => t!("Save to confirm you have no active projects."),

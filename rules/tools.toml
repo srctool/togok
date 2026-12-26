@@ -3,11 +3,13 @@
 path = "~/Library/Caches/Homebrew"
 level = "safe"
 reason = "Homebrew downloads"
+impact = ["download"]
 
 [[location]]
 path = "~/.cache/trunk"
 level = "safe"
 reason = "Trunk (linter) cache"
+impact = ["download"]
 
 [[location]]
 path = "~/Library/Application Support/Code/CachedExtensionVSIXs"
@@ -24,17 +26,20 @@ processes = ["IntelliJ IDEA", "WebStorm.app", "PyCharm", "GoLand.app", "PhpStorm
 [[location]]
 path = "~/.cache/huggingface"
 level = "review"
-reason = "AI models; many GB to download again if still used"
+reason = "AI models"
+impact = ["download"]
 
 [[location]]
 path = "~/.cache/whisper"
 level = "review"
-reason = "Whisper models; downloaded again if still used"
+reason = "Whisper models"
+impact = ["download"]
 
 [[location]]
 path = "~/.local/share/opencode/snapshot/*"
 level = "review"
 reason = "OpenCode snapshot, only used to undo its edits from back then"
+impact = ["data-loss"]
 unchanged_days = 30   # newer ones may still be needed for undo
 
 [[note]]

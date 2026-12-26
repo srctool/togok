@@ -111,4 +111,5 @@ path = "~/Library/Application Support/VoiceStudio/runtime/.uv-cache"
 category = "junk"
 level = "review"
 reason = "VoiceStudio package cache, downloaded again if it reinstalls its engine"
+impact = ["download"]
 processes = ["VoiceStudio.app/Contents/MacOS"]

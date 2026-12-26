@@ -2,6 +2,7 @@
 use crate::apps::{self, Aplikasi};
 use crate::big_files;
 use crate::history::{self, Pencatat};
+use crate::impact::jelaskan;
 use crate::leftovers;
 use crate::quarantine::{self, Isi, jenis_isi};
 use crate::removed_apps;
@@ -238,6 +239,9 @@ fn cetak(cfg: &Config, items: &[Item]) {
         let level = warna(&format!("{:<7}", i.level.teks()), warna_level(i.level));
         let ukuran = if i.diabaikan || i.terkunci { "-".into() } else { manusia(i.ukuran) };
         println!("{no}  {ukuran:>7}  {level}  {:<10}  {}\n{:28}{}", i.terakhir, cfg.singkat(&i.path), "", i.alasan);
+        if let Some((s, berisiko)) = jelaskan([i]).filter(|_| i.level != Level::Catatan) {
+            println!("{:28}{}", "", warna(&s.to_string(), if berisiko { KUNING } else { REDUP }));
+        }
         if let Some(s) = &i.dipakai {
             println!("{:28}{}", "", warna(&s.to_string(), KUNING));
         }
@@ -309,7 +313,7 @@ fn pindai(cfg: &Config, o: &Opsi) -> Result<Vec<Item>, String> {
             .iter()
             .map(|i| {
                 serde_json::json!({"category": i.kategori.kode(), "type": i.jenis, "path": i.path, "level": i.level.teks(),
-                    "size": i.ukuran, "last_changed": i.terakhir, "at_risk": i.berisiko, "reason": i.alasan.to_string(),
+                    "size": i.ukuran, "last_changed": i.terakhir, "at_risk": i.berisiko, "reason": i.alasan.to_string(), "impact": i.dampak.kode(),
                     "in_use": i.dipakai.as_ref().map(|s| s.to_string()), "blocked": i.terkunci})
             })
             .collect();
@@ -426,6 +430,9 @@ fn bersihkan(cfg: &Config, o: &Opsi) -> Result<(), String> {
         }
     }
     println!("Total {} in {}.", manusia(dipilih.iter().map(|i| i.ukuran).sum()), item(dipilih.len()));
+    if let Some((s, berisiko)) = jelaskan(&dipilih) {
+        println!("{}", warna(&s.to_string(), if berisiko { KUNING } else { REDUP }));
+    }
     if tanya("Type 'yes' to continue: ").to_lowercase() != "yes" {
         println!("Cancelled.");
         return Ok(());
@@ -599,7 +606,8 @@ fn aturan(cfg: &Config) -> Result<(), String> {
     println!("{}", warna("Config of this computer", TEBAL));
     let proyek = cfg.proyek.kini();
     let ada = if cfg.file_config.exists() { "" } else { "  (none yet, create one with --init)" };
-    println!("  file        {}{ada}\n  dev_root    {}", cfg.singkat(&cfg.file_config), cfg.singkat(&proyek.dev_root));
+    println!("  file        {}{ada}", cfg.singkat(&cfg.file_config));
+    for akar in &proyek.dev_roots { println!("  dev_root    {}", cfg.singkat(akar)); }
     for (judul, d) in [("active", &proyek.aktif), ("protected", &proyek.dilindungi)] {
         println!("  {judul:<10}  {}", d.iter().map(|p| cfg.singkat(p)).collect::<Vec<_>>().join(", "));
     }

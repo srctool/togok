@@ -46,6 +46,10 @@ fn kurang_terlihat(atas: f32, lewat: f32) -> f32 {
 }
 
 impl Gulir {
+    pub(super) fn ke_baris(&self, indeks: usize) {
+        self.pegangan.scroll_to_item(indeks);
+    }
+
     pub(super) fn ke_atas(&self) {
         self.pulihkan(Point::default());
     }

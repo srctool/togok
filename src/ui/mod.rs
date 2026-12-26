@@ -20,6 +20,7 @@ mod permissions;
 use permissions::Izin;
 mod project_editor;
 mod project_git;
+mod project_rebuild;
 mod scroll;
 mod theme;
 mod updates;
@@ -29,6 +30,7 @@ mod window_tests;
 
 use crate::apps::Aplikasi;
 use crate::history::Aksi;
+use crate::impact::jelaskan;
 use crate::language::Teks;
 use crate::leftovers::{self, Cara};
 use crate::rules::{Config, Kategori, Level};
@@ -62,7 +64,9 @@ struct Jendela {
     /// Layar sambutan sedang menggantikan seluruh isi jendela.
     sambutan: bool,
     ringkasan_pertama: bool,
-    folder_ada: bool,
+    folder_ada: HashSet<PathBuf>,
+    fokus_lepas: Vec<FocusHandle>,
+    gulir_folder: Gulir,
     galat_folder: Option<Teks>,
     fokus_folder: FocusHandle,
     fokus_proyek: FocusHandle,
@@ -80,6 +84,7 @@ struct Jendela {
     jenis: Vec<String>,
     per_proyek: bool,
     git_proyek: project_git::Pemeriksaan,
+    pemulihan: project_rebuild::Pemulihan,
     /// Indeks stabil selama jendela terbuka, termasuk saat ukuran berubah di tengah pindai.
     proyek_dev: Vec<Option<PathBuf>>,
     dialog: Option<Dialog>,
@@ -112,6 +117,7 @@ struct Jendela {
     /// Ukuran terpilih per grup.
     terpilih: [u64; N],
     jumlah_pilihan: usize,
+    dampak_pilihan: Option<(Teks, bool)>,
     disorot: Option<usize>,
     /// Dari mana isi halaman ini masuk.
     arah: (f32, f32),
@@ -191,8 +197,11 @@ impl Jendela {
             jenis: pusat.cfg.jenis(),
             per_proyek: false,
             git_proyek: Default::default(),
+            pemulihan: Default::default(),
             proyek_dev: vec![None],
-            folder_ada: pusat.cfg.proyek.kini().dev_root.is_dir(),
+            folder_ada: pusat.cfg.proyek.kini().dev_roots.iter().filter(|p| p.is_dir()).cloned().collect(),
+            fokus_lepas: pusat.cfg.proyek.kini().dev_roots.iter().map(|_| cx.focus_handle()).collect(),
+            gulir_folder: Gulir::default(),
             galat_folder: None,
             fokus_folder: cx.focus_handle(),
             fokus_proyek: cx.focus_handle().tab_stop(true),
@@ -229,6 +238,7 @@ impl Jendela {
             fokus_cari: cx.focus_handle().tab_index(0),
             terpilih: [0; N],
             jumlah_pilihan: 0,
+            dampak_pilihan: None,
             disorot: None,
             arah: (0., 0.),
             keyboard: false,
@@ -292,6 +302,7 @@ impl Jendela {
         self.hitung(&k);
         let terpasang = k.pembaruan.tahap == Tahap::Terpasang;
         drop(k);
+        self.periksa_perintah(cx);
         cx.notify();
         if terpasang && !std::mem::replace(&mut self.dibuka_ulang, true) {
             cx.restart();
@@ -304,7 +315,9 @@ impl Jendela {
             .filter(|i| grup(i).is_some() && i.bisa());
         let mut baru = [0; N];
         self.jumlah_pilihan = 0;
-        for i in sasaran_utama(pilihan) {
+        let sasaran = sasaran_utama(pilihan);
+        self.dampak_pilihan = jelaskan(sasaran.iter().copied());
+        for i in sasaran {
             if let Some(g) = grup(i) {
                 baru[g] += i.ukuran;
                 self.jumlah_pilihan += 1;
@@ -347,7 +360,7 @@ impl Jendela {
             None => self.gulir.ke_atas(),
         }
         (self.layar, self.disorot, self.pemberitahuan) = (l, None, None);
-        self.periksa_git(cx);
+        self.periksa_proyek(cx);
         if l == Layar::Aplikasi && self.pusat.lihat().aplikasi.is_none() {
             self.pusat.muat_aplikasi(true);
         }

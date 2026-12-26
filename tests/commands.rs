@@ -72,6 +72,7 @@ fn alur_penuh_di_terminal() {
     tulis(nm.join("besar"), vec![1; 2 * MB]);
     let bersih = || perintah(&r, &["--clean", "--category", "dev", "--min-size", "1"]);
     assert!(terminal(bersih(), &[("cancel:", "safe"), ("continue:", "no")]).contains("Cancelled"));
+    assert!(terminal(bersih(), &[("cancel:", "safe"), ("continue:", "no")]).contains("Impact: may need internet"));
     assert!(nm.exists());
     terminal(bersih(), &[("cancel:", "safe"), ("continue:", "yes")]);
     assert!(!nm.exists());
@@ -131,6 +132,7 @@ fn json_rules_dan_config_rusak() {
     let h = polos(&r, &["--scan", "--json", "--category=dev", "--min-size=0"]);
     let d: serde_json::Value = serde_json::from_slice(&h.stdout).unwrap();
     assert_eq!((d[0]["category"].as_str(), d[0]["level"].as_str()), (Some("dev"), Some("safe")));
+    assert_eq!(d[0]["impact"], serde_json::json!(["download"])); // node_modules diunduh lagi
     let k = String::from_utf8(polos(&r, &["--rules"]).stdout).unwrap();
     assert!(k.contains("node_modules") && k.contains("~/Development/github/kerja"));
     assert!(!polos(&r, &["--init"]).status.success()); // tidak menimpa

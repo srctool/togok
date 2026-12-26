@@ -13,55 +13,55 @@ if_missing = "no lockfile"
 name = ".next"
 markers = ["package.json"]
 active = true
-active_reason = "build output; the next build starts from scratch"
+active_reason = "build output"
 
 [[artifact]]
 name = ".open-next"
 markers = ["package.json"]
 active = true
-active_reason = "build output; the next build starts from scratch"
+active_reason = "build output"
 
 [[artifact]]
 name = ".nuxt"
 markers = ["package.json"]
 active = true
-active_reason = "build output; the next build starts from scratch"
+active_reason = "build output"
 
 [[artifact]]
 name = ".output"
 markers = ["package.json"]
 active = true
-active_reason = "build output; the next build starts from scratch"
+active_reason = "build output"
 
 [[artifact]]
 name = ".turbo"
 markers = ["package.json"]
 active = true
-active_reason = "build output; the next build starts from scratch"
+active_reason = "build output"
 
 [[artifact]]
 name = ".nx"
 markers = ["package.json"]
 active = true
-active_reason = "build output; the next build starts from scratch"
+active_reason = "build output"
 
 [[artifact]]
 name = ".svelte-kit"
 markers = ["package.json"]
 active = true
-active_reason = "build output; the next build starts from scratch"
+active_reason = "build output"
 
 [[artifact]]
 name = ".parcel-cache"
 markers = ["package.json"]
 active = true
-active_reason = "build output; the next build starts from scratch"
+active_reason = "build output"
 
 [[artifact]]
 name = ".angular"
 markers = ["angular.json"]
 active = true
-active_reason = "build output; the next build starts from scratch"
+active_reason = "build output"
 
 [[artifact]]
 name = "dist"
@@ -72,41 +72,48 @@ search_inside = true
 [[location]]
 path = "~/.npm/_cacache"
 level = "safe"
-reason = "npm cache, downloaded again when needed"
+reason = "npm cache"
+impact = ["download"]
 processes = ["=npm", "npm-cli.js"]
 
 [[location]]
 path = "~/.npm/_npx"
 level = "review"
 reason = "packages that were run through npx"
+impact = ["download"]
 processes = ["=npx", "/_npx/"]
 
 [[location]]
 path = "~/Library/Caches/Yarn"
 level = "safe"
 reason = "Yarn cache"
+impact = ["download"]
 processes = ["yarn.js"]
 
 [[location]]
 path = "~/.bun/install/cache"
 level = "safe"
 reason = "Bun package cache"
+impact = ["download"]
 processes = ["=bun"]
 
 [[location]]
 path = "~/.cache/puppeteer"
 level = "review"
-reason = "Chrome for Puppeteer, downloaded again on the next install"
+reason = "Chrome for Puppeteer; reinstall with npx puppeteer browsers install"
+impact = ["download"]
 
 [[location]]
 path = "~/Library/Caches/ms-playwright"
 level = "review"
 reason = "browsers for Playwright; reinstall with npx playwright install"
+impact = ["download"]
 
 [[location]]
 path = "~/Library/Caches/Cypress"
 level = "review"
 reason = "Cypress app; reinstall with npx cypress install"
+impact = ["download"]
 
 [[note]]
 path = "~/Library/pnpm"

@@ -115,10 +115,10 @@ fn folder_lama_tetap_dilindungi_setelah_diganti() {
     }
     let c = r.cfg();
     assert!(pindai(&c, Dev).contains_key("~/Development/alat/keluaran"));
-    c.proyek.atur_folder(Some(&kode)).unwrap();
+    c.proyek.atur_folder(&[&kode]).unwrap();
     for c in [&c, &r.cfg()] {
         let k = c.proyek.kini();
-        assert_eq!(k.dev_root, kode);
+        assert_eq!(k.dev_roots, [kode.clone()]);
         for p in [r.dev.join("github/kerja"), r.dev.join("gitlab.tim"), r.dev.join("worktrees"), kode.join("github/kerja")] {
             assert!(k.dilindungi.contains(&p), "{}", p.display());
         }
@@ -126,28 +126,28 @@ fn folder_lama_tetap_dilindungi_setelah_diganti() {
         assert!(pindai(c, Dev).is_empty()); // aturan sendiri tidak pindah ke folder bernama sama
         assert!(!k.boleh_build(&r.dev.join("github/kerja")) && k.boleh_build(&kode.join("github/kerja")));
     }
-    c.proyek.atur_folder(None).unwrap();
-    assert_eq!(c.proyek.kini().dev_root, r.dev);
+    c.proyek.atur_folder(&[]).unwrap();
+    assert_eq!(c.proyek.kini().dev_roots, [r.dev.clone()]);
 }
 
 #[test]
 fn folder_yang_tidak_aman_ditolak() {
     let r = Rumah::baru();
     let c = r.cfg();
-    c.proyek.atur_folder(Some(&r.home.join("Documents/GitHub"))).unwrap();
+    c.proyek.atur_folder(&[&r.home.join("Documents/GitHub")]).unwrap();
     let sebelum = fs::read(data(&r, "projects.json")).unwrap();
     std::os::unix::fs::symlink(r.home.join("Library"), r.home.join("pintas")).unwrap();
     fs::create_dir_all(r.home.join("Library/x")).unwrap();
     for p in ["", "Library", "library/x", "pintas/x", ".config/x", "Applications", "Pictures", ".togok/stash", ".togok-dev", "Kode/../Library"] {
-        assert!(c.proyek.atur_folder(Some(&r.home.join(p))).is_err(), "{p}");
+        assert!(c.proyek.atur_folder(&[&r.home.join(p)]).is_err(), "{p}");
     }
     for p in ["/", "/Applications", "/Volumes", "/Users/Shared/togok-root", "/usr/local", "kode"] {
-        assert!(c.proyek.atur_folder(Some(Path::new(p))).is_err(), "{p}");
+        assert!(c.proyek.atur_folder(&[Path::new(p)]).is_err(), "{p}");
     }
-    assert_eq!(c.proyek.kini().dev_root, r.home.join("Documents/GitHub"));
+    assert_eq!(c.proyek.kini().dev_roots, [r.home.join("Documents/GitHub")]);
     assert_eq!(fs::read(data(&r, "projects.json")).unwrap(), sebelum);
-    c.proyek.atur_folder(Some(Path::new("/Volumes/Tidak Terpasang/kode"))).unwrap();
-    assert_eq!(r.cfg().proyek.kini().dev_root, Path::new("/Volumes/Tidak Terpasang/kode"));
+    c.proyek.atur_folder(&[Path::new("/Volumes/Tidak Terpasang/kode")]).unwrap();
+    assert_eq!(r.cfg().proyek.kini().dev_roots, [Path::new("/Volumes/Tidak Terpasang/kode")]);
 }
 
 #[test]
@@ -157,14 +157,14 @@ fn memilih_folder_saja_belum_menjawab_proyek_aktif() {
     fs::remove_file(data(&r, "config.toml")).unwrap();
     let c = r.cfg();
     let level = |c: &Config| pindai(c, Dev)["~/Development/lama/node_modules"];
-    c.proyek.atur_folder(Some(&r.dev)).unwrap();
+    c.proyek.atur_folder(&[&r.dev]).unwrap();
     assert!(!c.proyek.kini().diketahui && level(&c) == Level::Tinjau);
     c.proyek.tandai(&[]).unwrap(); // sudah dijawab: tidak ada yang aktif
     for c in [&c, &r.cfg()] {
         assert!(c.proyek.kini().diketahui && level(c) == Level::Aman);
     }
     c.buat_awal().unwrap(); // --init masih bisa dipakai sesudahnya
-    assert_eq!(r.cfg().proyek.kini().dev_root, r.dev);
+    assert_eq!(r.cfg().proyek.kini().dev_roots, [r.dev.clone()]);
 }
 
 #[test]
@@ -192,4 +192,95 @@ fn file_yang_rusak_tidak_diabaikan_atau_ditimpa() {
     fs::create_dir(file.with_extension("tmp")).unwrap();
     assert!(c.proyek.tandai(&[(r.dev.join("a"), Biasa)]).unwrap_err().to_string().starts_with("could not save the projects"));
     assert!(!file.exists() && lindung(&c) == [true; 3]);
+}
+
+#[test]
+fn lokasi_bertumpuk_dan_alias_tidak_menggandakan_proyek() {
+    let r = Rumah::baru();
+    let mono = r.proyek("tim/app");
+    let anak = mono.join("packages");
+    tulis(anak.join("web/package.json"), "{}");
+    tulis(anak.join("web/node_modules/x"), "x");
+    let kode = r.home.join("Kode Saya");
+    let kedua = r.proyek("kedua");
+    fs::create_dir(&kode).unwrap();
+    fs::rename(kedua, kode.join("app")).unwrap();
+    let alias = r.home.join("pintas");
+    std::os::unix::fs::symlink(&kode, &alias).unwrap();
+    let mut c = r.cfg();
+    (c.min_mb, c.umur_proyek_hari) = (0, -1);
+    for daftar in [[&anak, &kode, &r.dev, &alias, &r.dev], [&r.dev, &anak, &kode, &r.dev, &alias]] {
+        c.proyek.atur_folder(&daftar.map(PathBuf::as_path)).unwrap();
+        assert_eq!(c.proyek.kini().dev_roots.len(), 3);
+        assert_eq!(r.cfg().proyek.kini().dev_roots, c.proyek.kini().dev_roots);
+        let items = pindai_semua(&c, &[Dev, Project], 0, &|_| {});
+        let dev: Vec<_> = items.iter().filter(|i| i.kategori == Dev).collect();
+        assert_eq!(dev.len(), 3, "{dev:?}");
+        for (p, pemilik) in [
+            (mono.join("node_modules"), mono.clone()),
+            (anak.join("web/node_modules"), mono.clone()),
+            (kode.join("app/node_modules"), kode.join("app")),
+        ] {
+            let i = dev.iter().find(|i| i.path == p).unwrap();
+            assert_eq!(i.proyek.as_ref(), Some(&pemilik));
+            assert_eq!(i.level, Level::Aman, "{}", i.alasan);
+            assert_eq!(tolak(&p, Dev, &c), "boleh");
+        }
+        assert_eq!(items.iter().filter(|i| i.kategori == Project).count(), 2);
+        for p in [&r.dev, &kode, &anak, &mono] {
+            assert!(tolak(p, Project, &c).contains("shared parent"));
+        }
+    }
+    let hasil = Command::new(env!("CARGO_BIN_EXE_togok")).env("HOME", &r.home).arg("--rules").output().unwrap();
+    let teks = String::from_utf8(hasil.stdout).unwrap();
+    assert!(hasil.status.success() && teks.contains("~/Kode Saya") && teks.contains("~/Development/tim/app/packages"));
+    c.proyek.atur_folder(&[&anak]).unwrap();
+    assert_eq!(pindai(&c, Dev).len(), 1);
+    assert_eq!(tolak(kode.join("app/node_modules"), Dev, &c), "outside the allowed locations");
+}
+
+#[test]
+fn pilihan_lama_migrasi_dan_perlindungan_di_lokasi_kedua() {
+    let r = Rumah::baru();
+    let file = data(&r, "projects.json");
+    tulis(&file, r#"{"dev_root":"~/Kode","protected":["~/Kode/arsip"]}"#);
+    let kode = r.home.join("Kode");
+    let p = berbuild(&r, "mobile");
+    fs::create_dir_all(kode.join("github/kerja")).unwrap();
+    let mobile = kode.join("github/kerja/mobile");
+    fs::rename(p, &mobile).unwrap();
+    let c = r.cfg();
+    assert_eq!(c.proyek.kini().dev_roots, [kode.clone()]);
+    c.proyek.atur_folder(&[&r.dev, &kode]).unwrap();
+    let isi = fs::read_to_string(&file).unwrap();
+    assert!(isi.contains("\"dev_roots\"") && !isi.contains("\"dev_root\""));
+    assert!(c.proyek.atur_folder(&[&r.dev, &r.home.join("Library")]).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), isi);
+    for cfg in [&c, &r.cfg()] {
+        let k = cfg.proyek.kini();
+        assert!(k.dilindungi.contains(&kode.join("arsip")));
+        assert!(k.boleh_build(&mobile));
+        assert!(pindai(cfg, Dev).is_empty());
+        assert_eq!(pindai(cfg, Active)["~/Kode/github/kerja/mobile/build"], Level::Tinjau);
+        assert_eq!(tolak(mobile.join("build"), Active, cfg), "boleh");
+        assert_eq!(tolak(mobile.join("node_modules"), Dev, cfg), "protected folder");
+    }
+    tulis(&file, r#"{"dev_roots":[]}"#);
+    assert_eq!(r.cfg().proyek.kini().dev_roots, [r.dev]);
+}
+
+#[test]
+fn lokasi_bernama_seperti_artefak_tetap_ditelusuri() {
+    let r = Rumah::baru();
+    let app = r.proyek("mono");
+    tulis(app.join("pubspec.yaml"), "");
+    let build = app.join("build");
+    let web = r.proyek("mono/build/web");
+    let mut c = r.cfg();
+    (c.min_mb, c.umur_proyek_hari) = (0, -1);
+    c.proyek.atur_folder(&[&r.dev, &build]).unwrap();
+    let hasil = pindai_semua(&c, &[Dev, Project], 0, &|_| {});
+    assert!(!hasil.iter().any(|i| i.path == build));
+    assert!(hasil.iter().any(|i| i.path == web.join("node_modules") && i.proyek.as_ref() == Some(&web)));
+    assert!(hasil.iter().any(|i| i.path == app && !i.bisa()));
 }

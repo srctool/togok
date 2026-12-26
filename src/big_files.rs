@@ -29,6 +29,7 @@ pub fn cari(cfg: &Config) -> Vec<Item> {
         };
         let mut i = Item::baru(Kategori::Besar, path, level, alasan);
         i.ukuran = ukuran;
+        i.dampak.data = true;
         i.abaikan(cfg);
         i
     })
@@ -123,6 +124,6 @@ fn perlu_dimasuki(p: &Path, cfg: &Config) -> bool {
     let n = nama(p);
     let punya_halaman = p.parent() == Some(&cfg.home) && PUNYA_HALAMAN.contains(&n.as_str());
     // hasil build sudah diurus halaman Developer
-    let hasil_build = di_dalam(p, &cfg.proyek.kini().dev_root) && cfg.aturan.nama_artefak(&n);
+    let hasil_build = cfg.aturan.nama_artefak(&n) && cfg.proyek.kini().di_dalam_akar(p);
     !punya_halaman && !hasil_build && n != ".git" && !berakhiran(p, &cfg.aturan.berkas.paket) && !cfg.kecuali.memuat(p)
 }

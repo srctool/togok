@@ -7,21 +7,21 @@ markers = ["build.gradle", "build.gradle.kts"]
 review_without_git = true
 search_inside = true
 active = true
-active_reason = "debug APKs, library dSYMs, libflutter.so; the next build starts from scratch"
+active_reason = "debug APKs, library dSYMs, libflutter.so"
 processes = ["GradleWrapperMain", "gradle-wrapper.jar", "xcodebuild", "flutter_tools.snapshot run", "flutter_tools.snapshot build", "flutter_tools.snapshot test", "flutter_tools.snapshot attach", "flutter_tools.snapshot assemble", "flutter_tools.snapshot drive", "flutter_tools.snapshot install"]
 
 [[artifact]]
 name = ".gradle"
 markers = ["settings.gradle", "settings.gradle.kts", "gradlew"]
 active = true
-active_reason = "Gradle and native build cache of this project; the next build is slower"
+active_reason = "Gradle and native build cache of this project"
 processes = ["GradleDaemon", "GradleWrapperMain", "gradle-wrapper.jar"]
 
 [[artifact]]
 name = ".cxx"
 markers = ["build.gradle", "build.gradle.kts"]
 active = true
-active_reason = "Gradle and native build cache of this project; the next build is slower"
+active_reason = "Gradle and native build cache of this project"
 processes = ["GradleDaemon", "GradleWrapperMain", "gradle-wrapper.jar"]
 
 [[location]]
@@ -29,6 +29,7 @@ path = "~/Library/Android/sdk/system-images/*/*"
 category = "android"
 level = "review"
 reason = "system image, not used by any AVD"
+impact = ["download"]
 check = "avd"   # skip the ones an emulator still uses
 processes = ["qemu-system"]
 
@@ -37,6 +38,7 @@ path = "~/Library/Android/sdk/ndk/*"
 category = "android"
 level = "review"
 reason = "NDK, not referenced by Flutter or active projects; Gradle downloads it again if a plugin needs it"
+impact = ["download"]
 check = "ndk"   # skip versions that Flutter or an active project asks for
 processes = ["GradleDaemon", "GradleWrapperMain"]
 
@@ -44,7 +46,8 @@ processes = ["GradleDaemon", "GradleWrapperMain"]
 path = "~/.gradle/caches"
 category = "android"
 level = "safe"
-reason = "Gradle cache; the next Android build is slower and needs internet"
+reason = "Gradle packages and build cache"
+impact = ["rebuild", "download"]
 processes = ["GradleDaemon", "GradleWrapperMain", "Android Studio.app/Contents/MacOS"]
 
 [[location]]

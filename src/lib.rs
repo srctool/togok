@@ -8,6 +8,7 @@ pub mod channel;
 pub mod exclude;
 pub mod git;
 pub mod history;
+pub mod impact;
 pub mod language;
 pub mod leftovers;
 pub mod projects;

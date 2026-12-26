@@ -43,8 +43,7 @@ pub(crate) struct Hasil {
 /// Akarkan file pada repo terdalam atau folder yang ditambahkan lewat Finder.
 pub(crate) fn cari(cfg: &Config, daftar: HashSet<PathBuf>, lewati: HashSet<PathBuf>, batal: impl Fn() -> bool + Sync) -> Hasil {
     let proyek = cfg.proyek.kini();
-    let root = &proyek.dev_root;
-    let mut antre = vec![(root.clone(), None::<PathBuf>)];
+    let mut antre: Vec<_> = proyek.akar_pindai().map(|r| (r.clone(), None::<PathBuf>)).collect();
     let tambahan: HashSet<_> = cfg.dev_tambahan.iter().map(|d| &d.path).collect();
     let mut aktivitas = HashMap::<PathBuf, Saran>::new();
     let mut repo = HashSet::new();
@@ -82,7 +81,7 @@ pub(crate) fn cari(cfg: &Config, daftar: HashSet<PathBuf>, lewati: HashSet<PathB
         }
         // Dalam monorepo, manifest anak tidak memecah saran untuk repo yang sama.
         let dalam_repo = induk.as_ref().is_some_and(|p| repo.contains(p));
-        let calon = daftar.contains(&folder) || (manifest && folder != *root);
+        let calon = daftar.contains(&folder) || (manifest && !proyek.dev_roots.contains(&folder));
         let milik = if git || (calon && !dalam_repo) { Some(folder.clone()) } else { induk };
         if git { repo.insert(folder); }
         if let Some(p) = &milik {

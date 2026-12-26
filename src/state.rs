@@ -299,14 +299,17 @@ impl Pusat {
 
     /// Hasil dari folder lama tidak boleh tetap menjadi sasaran Stash.
     /// Kembalikan true jika sebelumnya sudah ada pemindaian yang perlu diulang.
-    pub fn atur_folder(&self, folder: Option<&std::path::Path>) -> Result<bool, Teks> {
+    pub fn atur_folder(&self, folder: &[&std::path::Path]) -> Result<bool, Teks> {
         self.ubah_proyek(|| {
-            if let Some(p) = folder {
-                std::fs::read_dir(p).map_err(|e| t!("Could not open this folder. {0}", e.to_string()))?;
-            }
             let lama = self.cfg.proyek.kini();
+            // Disk yang dilepas tidak boleh menghalangi perubahan pada folder lain.
+            for p in folder {
+                if !lama.dev_roots.iter().any(|r| r == p) {
+                    std::fs::read_dir(p).map_err(|e| t!("Could not open {0}. {1}", self.cfg.singkat(p), e.to_string()))?;
+                }
+            }
             self.cfg.proyek.atur_folder(folder)?;
-            Ok(self.cfg.proyek.kini().dev_root != lama.dev_root)
+            Ok(self.cfg.proyek.kini().dev_roots != lama.dev_roots)
         })
     }
 
@@ -314,7 +317,7 @@ impl Pusat {
         self.ubah_proyek(|| {
             let proyek = self.cfg.proyek.kini();
             for (path, _) in daftar {
-                if !path.starts_with(&proyek.dev_root) || !path.is_dir() || crate::util::nyata(path) != *path {
+                if !proyek.di_dalam_akar(path) || !path.is_dir() || crate::util::nyata(path) != *path {
                     return Err(t!("A project folder changed. Reopen the list and try again."));
                 }
             }

@@ -19,15 +19,17 @@ build output of old projects, tool caches, big files, and data of apps you no lo
 2. **Stash** moves what you chose to `~/.togok/stash`, like `git stash`. Disk space is not freed yet, and everything can be restored.
 3. **Delete** removes stashed items from the disk and frees the space. It always asks first, and there is no way back.
 
-The welcome screen shows the projects folder Togok found. Use **Choose Folder…** to pick another folder in Finder. **Start scan** begins the first scan. **Skip** opens the app without scanning. After that, Togok scans each time it opens.
+The welcome screen shows the project location Togok detected. Use **Add Folders…** to select one or more parent folders in Finder. You can repeat this for folders on other disks. **Start scan** begins the first scan. **Skip** opens the app without scanning. After that, Togok scans each time it opens.
 
 The first completed scan shows the number and size of items available for review, folders blocked by macOS,
 and projects covered by Active or Protected rules. The size is an estimate of what you can review, not space
 already freed. Once you dismiss this summary, it stays closed for that profile.
 
-You can change the projects folder in **Settings**. **Reset** returns to the folder in `config.toml` or the automatically detected location. Togok saves your choice in the current profile’s `projects.json` and leaves `config.toml` intact. Changing the folder after a completed scan clears the old results and starts a new scan.
+Manage **Project locations** on the welcome screen or in **Settings**. To replace a location, add the new folder and choose **Remove** next to the old one. This only changes the scan list. Files stay in place. **Reset** in Settings returns to the folder in `config.toml` or the automatically detected location.
 
-Choose **Manage Projects…** on the welcome screen or in **Settings**. Togok lists the folders directly under your projects folder. For a nested project, use **Add Folder…** and choose its directory in Finder.
+Togok saves locations in the current profile’s `projects.json` and keeps reading older single-folder settings. It leaves `config.toml` intact. Changing the list after a completed scan clears the old results and starts a new scan.
+
+Choose **Manage Projects…** on the welcome screen or in **Settings**. Togok lists the folders directly under each project location. For a nested project, use **Add Folder…** and choose its directory in Finder.
 
 - **Default** follows the parent folder and your configuration. Safe build output can be selected automatically after you save.
 - **Pin Active** protects the project and lets you review its build output manually. Pinned projects appear first when you reopen the list. Choose **Default** and save to unpin.
@@ -69,7 +71,7 @@ Togok runs on macOS 12 or later, on Apple silicon and Intel.
 
 1. Download `Togok-<version>-macos-universal.zip` from [Releases](https://github.com/srctool/togok/releases/latest) and open it.
 2. Move `Togok.app` to your Applications folder and open it.
-3. Check your projects folder, choose **Manage Projects…**, and choose **Pin Active** for the projects you still work on. Save your choices, then choose **Start scan**.
+3. Check your project locations, choose **Manage Projects…**, and choose **Pin Active** for the projects you still work on. Save your choices, then choose **Start scan**.
 
 > [!NOTE]
 > Togok is not signed with an Apple Developer ID, so macOS blocks a downloaded copy the first time. Open it once, then
@@ -122,15 +124,27 @@ It never installs or replaces either app. Only enable that feature when delibera
 
 ### Developer
 
+Togok scans all selected locations. If you select both `~/Projects` and `~/Projects/client`, each project is counted once. Removing `~/Projects` from the list keeps `~/Projects/client` selected. Projects with the same name in different locations have separate rows with their paths.
+
 **By Technology** groups build folders, caches, and SDKs by toolchain. **By Project** groups local build folders
 and dependencies by the nearest Git repository or active project. Without either, Togok checks for project markers
-such as Cargo.toml, then falls back to the first folder under your projects folder. **Shared caches & SDKs** appear once, separately from projects. Switching views keeps
+such as Cargo.toml, then falls back to the first folder under the outermost selected location. **Shared caches & SDKs** appear once, separately from projects. Switching views keeps
 your selections. Open a group to review or stash only its selected items.
 
 Open a project to see the sizes of build output and dependencies. **Scanned folders** covers the artifact
 folders in the results, including protected dependencies and folders in use. **Available** counts only items
 eligible for cleanup. **Last change** uses the newest file modification seen in the project, including build
 output and dependencies. A rebuild or package install can change this date.
+
+**Reinstall dependencies** shows suggested commands, their working directories and the files that informed
+the suggestion. In a monorepo, packages using the same command and workspace lockfile share one row.
+For example, a package under `apps/web` can use the root `pnpm-lock.yaml`. A nearer lockfile takes
+precedence. Togok stops at the Git repository or the configured project location.
+
+**Copy command** copies a `cd` to the working directory followed by the command. Togok never runs it.
+Review it before pasting into Terminal. Package managers can run project scripts, and `npm ci` replaces
+existing `node_modules`. If a JavaScript project has no lockfile, check the suggested package manager and
+versions. Conflicting package managers prompt a review. **Check again** refreshes the suggestions.
 
 Project details check Git in the background. If the project is a folder inside a larger repository, the checks cover
 the whole repository. **Check again** refreshes the warnings after you commit or push.
@@ -261,6 +275,7 @@ What Togok looks for is written in `rules/*.toml` and built into the app. Rules 
 path = "~/.cache/some-tool"
 level = "safe"                # safe, or review
 reason = "some-tool cache"
+impact = ["download"]         # optional: rebuild, download, or data-loss; shown before anything is moved
 unchanged_days = 30           # optional: only if nothing in it changed for 30 days
 processes = ["Some Tool.app/"] # optional: not while a program with this in its command is running
 
@@ -270,6 +285,10 @@ group = "SomeTool"            # group on the Developer page
 markers = ["some-tool.json"]  # one of these must exist next to it
 dependency = false            # true groups this folder with dependencies in project details
 ```
+
+`impact` is what moving it costs: `rebuild` (the next build starts from scratch), `download` (fetched from the
+internet again, and the total size is a large download), or `data-loss` (may be the only copy). If an artifact
+leaves `impact` out, Togok assumes `rebuild` for build output and `download` for dependencies.
 
 | File | What it holds |
 |---|---|
@@ -295,7 +314,7 @@ The tests use a temporary home folder and never touch your files.
 | `src/safety.rs` | safety checks before anything is moved |
 | `src/running.rs` | which programs are open, and the files they use |
 | `src/rules.rs` | the rules and the config |
-| `src/projects.rs` | the projects folder, and active and protected projects: `config.toml` combined with `projects.json` |
+| `src/projects.rs` | project locations and active and protected projects: `config.toml` combined with `projects.json` |
 | `src/scan.rs`, `src/big_files.rs` | the scanner and big files |
 | `src/apps.rs`, `src/removed_apps.rs`, `src/leftovers.rs` | installed apps, removed apps, and what they left behind |
 | `src/quarantine.rs`, `src/history.rs` | stash, restore, delete, and the history |
