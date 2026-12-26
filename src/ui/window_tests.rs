@@ -18,9 +18,15 @@ struct Uji {
 }
 
 impl Uji {
+    /// Profil yang sudah melewati layar sambutan.
     fn baru() -> Self {
+        Self::profil(|home| Config::muat_dari(home).unwrap().setelan.sambutan_selesai().unwrap())
+    }
+
+    fn profil(siapkan: impl FnOnce(&std::path::Path)) -> Self {
         let t = tempfile::tempdir().unwrap();
         let home = fs::canonicalize(t.path()).unwrap();
+        siapkan(&home);
         let mut cfg = Config::muat_dari(&home).unwrap();
         assert!(!cfg.mac_asli);
         (cfg.folder_aplikasi, cfg.path_perintah) = (vec![], vec![]);
@@ -106,6 +112,14 @@ impl Uji {
     fn klik(&mut self, baris: &'static str, tombol: Modifiers) {
         let b = self.cx.debug_bounds(baris).unwrap_or_else(|| panic!("{baris} tidak tampil"));
         self.cx.simulate_click(point(b.left() + px(60.), b.center().y), tombol);
+    }
+
+    /// Tekan lalu lepas. GPUI baru menganggap Return sebagai klik saat tombolnya dilepas.
+    fn tekan(&mut self, tombol: &str) {
+        for t in tombol.split(' ') {
+            self.cx.simulate_keystrokes(t);
+            self.cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(t).unwrap() });
+        }
     }
 
     fn dipilih(&self) -> Vec<Id> {
@@ -410,4 +424,68 @@ fn ukuran_jendela_disimpan_setelah_jeda_dan_saat_keluar() {
     u.cx.update(|w, _| w.remove_window()); // ditutup sebelum jedanya habis
     u.cx.run_until_parked();
     assert_eq!(lebar(&file), Some(1100.));
+}
+
+/// Yang akan terjadi jika aplikasinya dibuka lagi.
+fn disambut_lagi(u: &Uji) -> bool {
+    Config::muat_dari(&u.home).unwrap().setelan.perlu_sambutan()
+}
+
+fn sudah_pindai(u: &Uji) -> bool {
+    u.baca(|s| s.pusat.lihat().sudah_pindai)
+}
+
+#[test]
+fn sambutan_menahan_pindai_sampai_dimulai() {
+    let mut u = Uji::profil(|_| {});
+    assert!(u.baca(|s| s.sambutan) && !sudah_pindai(&u) && disambut_lagi(&u));
+    for aksi in [&menu::PindaiLagi as &dyn Action, &menu::BukaSetelan, &menu::KeHalaman(3), &menu::PilihSemua] {
+        assert!(!u.tersedia(aksi));
+    }
+    u.cx.simulate_keystrokes("cmd-r cmd-4");
+    u.tunggu();
+    assert!(u.baca(|s| s.sambutan && s.layar == Layar::Utama) && !sudah_pindai(&u));
+    let b = u.cx.debug_bounds("mulai-sambutan").unwrap();
+    u.cx.simulate_click(b.center(), Modifiers::default());
+    u.tunggu();
+    assert!(!u.baca(|s| s.sambutan) && sudah_pindai(&u) && !disambut_lagi(&u));
+    u.cx.simulate_keystrokes("cmd-4"); // fokusnya kembali ke jendela
+    assert_eq!(u.baca(|s| s.layar), Layar::Besar);
+}
+
+#[test]
+fn sambutan_dilewati_tanpa_memindai() {
+    for tombol in ["escape", "tab enter", "shift-tab enter", "tab tab tab enter"] {
+        let mut u = Uji::profil(|_| {});
+        u.tekan(tombol);
+        u.tunggu();
+        assert!(!u.baca(|s| s.sambutan) && !sudah_pindai(&u) && !disambut_lagi(&u), "{tombol}");
+        assert!(u.tersedia(&menu::PindaiLagi));
+    }
+    let mut u = Uji::profil(|_| {});
+    let b = u.cx.debug_bounds("lewati-sambutan").unwrap();
+    u.cx.simulate_click(b.center(), Modifiers::default());
+    assert!(!u.baca(|s| s.sambutan) && !sudah_pindai(&u) && !disambut_lagi(&u));
+    let mut u = Uji::profil(|_| {});
+    u.tekan("enter"); // tombol utamanya sudah difokus
+    u.tunggu();
+    assert!(sudah_pindai(&u));
+}
+
+#[test]
+fn sambutan_tetap_bisa_dilewati_jika_gagal_disimpan() {
+    let mut u = Uji::profil(|home| fs::create_dir_all(home.join(crate::channel::DATA_DIR).join("settings.tmp")).unwrap());
+    u.tekan("enter");
+    u.tunggu();
+    assert!(!u.baca(|s| s.sambutan) && sudah_pindai(&u) && disambut_lagi(&u));
+    assert!(u.baca(|s| s.pemberitahuan.as_ref().is_some_and(|k| k.teks.to_string().starts_with("could not save the setting"))));
+}
+
+#[test]
+fn sambutan_muat_di_jendela_terkecil() {
+    let mut u = Uji::profil(|_| {});
+    u.cx.simulate_resize(size(px(window_state::TERKECIL.0), px(window_state::TERKECIL.1)));
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    let b = u.cx.debug_bounds("mulai-sambutan").unwrap();
+    assert!(f32::from(b.bottom()) < window_state::TERKECIL.1 - 16., "{b:?}");
 }

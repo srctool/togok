@@ -19,6 +19,8 @@ build output of old projects, tool caches, big files, and data of apps you no lo
 2. **Stash** moves what you chose to `~/.togok/stash`, like `git stash`. Disk space is not freed yet, and everything can be restored.
 3. **Delete** removes stashed items from the disk and frees the space. It always asks first, and there is no way back.
 
+The first time you open Togok, a short screen explains these steps. Nothing is scanned until you choose **Start scan**. **Skip** opens the app without scanning. After that, Togok scans each time it opens.
+
 Items marked *safe* are rebuilt automatically and are selected for you. Items that *need review* are never selected for you.
 
 ### Selecting items

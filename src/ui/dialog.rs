@@ -25,7 +25,7 @@ pub(super) struct IsiDialog {
 }
 
 impl Jendela {
-    /// Tab dan Shift-Tab hanya berputar di antara tombol dialog.
+    /// Tab dan Shift-Tab hanya berputar di antara tombol dialog, juga di layar sambutan.
     pub(super) fn fokus_dialog(&self, w: &mut Window) {
         if matches!(self.dialog, Some(Dialog::PerintahTersalin(_))) || self.fokus_batal.is_focused(w) {
             self.fokus_lanjut.focus(w);

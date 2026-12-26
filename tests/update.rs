@@ -307,3 +307,24 @@ fn setelan_disimpan_tanpa_menghapus_yang_lain() {
     let s = r.cfg().setelan;
     assert_eq!((s.periksa_otomatis(), s.min_besar_mb()), (false, 500));
 }
+
+#[test]
+fn sambutan_hanya_untuk_profil_baru() {
+    let r = Rumah::baru();
+    let data = r.home.join(togok::channel::DATA_DIR);
+    assert!(r.cfg().setelan.perlu_sambutan());
+    tulis(data.join("config.toml"), ""); // dibuat --init sebelum aplikasinya dibuka
+    let s = r.cfg().setelan;
+    s.atur_min_besar(500).unwrap(); // setelan lain tidak menandai sambutannya selesai
+    assert!(s.perlu_sambutan() && r.cfg().setelan.perlu_sambutan());
+    s.sambutan_selesai().unwrap();
+    let s = r.cfg().setelan;
+    assert!(!s.perlu_sambutan() && s.min_besar_mb() == 500);
+
+    // yang sudah memakai versi sebelumnya tidak disambut lagi
+    for (file, isi) in [("settings.json", r#"{"big_file_mb": 250}"#), ("exclude", ""), ("history.jsonl", ""), ("stash/20261224-205441-1/isi", "")] {
+        let r = Rumah::baru();
+        tulis(r.home.join(togok::channel::DATA_DIR).join(file), isi);
+        assert!(!r.cfg().setelan.perlu_sambutan(), "{file}");
+    }
+}

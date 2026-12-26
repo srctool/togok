@@ -3,6 +3,14 @@ use super::*;
 use motion::{CEPAT, TENANG, bergerak};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
+/// Lambang aplikasi, warnanya mengikuti profil.
+pub(super) fn logo(besar: f32) -> Div {
+    let s = move |x: f32| px(x * besar / 24.);
+    let garis = |lebar: f32, warna: u32| div().w(s(lebar)).h(s(2.5)).rounded_full().bg(rgb(warna));
+    div().flex_none().size(px(besar)).rounded(s(6.)).bg(if crate::channel::PRODUCTION { rgb(0x3f6fe0) } else { rgb(0x7653cc) }).flex().flex_col().justify_center().gap(s(2.5)).pl(s(4.5))
+        .child(garis(15., 0xffffff)).child(garis(10., 0xd9e2fa)).child(garis(5.5, 0xaec1f3))
+}
+
 pub(super) fn tombol(p: &Palet, id: impl Into<ElementId>, teks: impl Into<SharedString>, aktif: bool) -> Stateful<Div> {
     let d = div().id(id).flex_none().px_2().py(px(2.)).rounded_md().bg(p.sorot).border_1().border_color(p.sorot)
         .text_size(px(11.5)).text_color(p.teks).whitespace_nowrap().child(teks.into());

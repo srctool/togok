@@ -23,6 +23,7 @@ fn profil_terpisah_dari_config_hingga_stash() {
     assert_eq!(cfg.karantina(), data.join("stash"));
     assert_eq!(history::file(&cfg), data.join("history.jsonl"));
     assert_eq!(cfg.sumber.kerja, data.join("update"));
+    assert!(cfg.setelan.perlu_sambutan()); // profil lain yang sudah dipakai tidak ikut dihitung
     cfg.setelan.atur_min_besar(250).unwrap();
     cfg.kecuali.tambah(&r.dev.join("skip")).unwrap();
     quarantine::pindahkan_folder_lama(&cfg).unwrap();

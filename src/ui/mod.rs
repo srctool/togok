@@ -54,6 +54,8 @@ actions!(togok, [Keluar, Kembali, Berikutnya, Sebelumnya]);
 struct Jendela {
     pusat: Arc<Pusat>,
     layar: Layar,
+    /// Layar sambutan sedang menggantikan seluruh isi jendela.
+    sambutan: bool,
     /// Item yang sudah pernah muncul; item aman terpilih otomatis hanya saat pertama kali terlihat.
     dikenal: HashSet<Id>,
     patokan: selection::Patokan,
@@ -160,14 +162,18 @@ impl Jendela {
             })
             .detach();
         }
-        pusat.pindai();
+        let sambutan = pusat.cfg.setelan.perlu_sambutan();
+        if !sambutan {
+            pusat.pindai();
+        }
         window.set_rem_size(px(14.)); // semua ukuran teks dan jarak mengikuti ini
-        let fokus = cx.focus_handle();
-        fokus.focus(window);
+        let (fokus, fokus_lanjut) = (cx.focus_handle(), cx.focus_handle());
+        if sambutan { &fokus_lanjut } else { &fokus }.focus(window);
         Self {
             jenis: pusat.cfg.jenis(),
             pusat,
             layar: Layar::Utama,
+            sambutan,
             dikenal: HashSet::new(),
             patokan: Default::default(),
             dipilih: HashSet::new(),
@@ -202,7 +208,7 @@ impl Jendela {
             gulir_dialog: Gulir::default(),
             fokus,
             fokus_batal: cx.focus_handle(),
-            fokus_lanjut: cx.focus_handle(),
+            fokus_lanjut,
             fokus_sebelum_dialog: None,
             letak: Default::default(),
         }
@@ -403,12 +409,31 @@ impl Render for Jendela {
                 sebelum.focus(window);
             }
         }
-        let judul = self.judul_halaman();
+        let judul = if self.sambutan { t!("Welcome") } else { self.judul_halaman() };
         let nama = format!("{} — {judul}", crate::channel::NAME);
         if window.window_title() != nama {
             window.set_window_title(&nama);
         }
         let p = Palet { keyboard: self.keyboard, ..palet(window) };
+        let dasar = div().size_full().relative().flex().bg(p.latar).text_color(p.teks).font_family(".SystemUIFont").track_focus(&self.fokus)
+            .on_action(cx.listener(|s, _: &Berikutnya, w, cx| {
+                s.keyboard = true;
+                if s.sambutan || s.dialog.is_some() { s.fokus_dialog(w); } else { w.focus_next(); }
+                cx.notify();
+            }))
+            .on_action(cx.listener(|s, _: &Sebelumnya, w, cx| {
+                s.keyboard = true;
+                if s.sambutan || s.dialog.is_some() { s.fokus_dialog(w); } else { w.focus_prev(); }
+                cx.notify();
+            }))
+            .capture_any_mouse_down(cx.listener(|s, _, _, cx| {
+                if std::mem::take(&mut s.keyboard) {
+                    cx.notify();
+                }
+            }));
+        if self.sambutan {
+            return self.gambar_sambutan(&p, dasar, cx);
+        }
         let gulir = |d: Div| self.gulir.bungkus(&p, div().id(("isi", self.layar.nomor())).px(px(12.)).pb_4().child(d)).size_full();
         let isi = match self.layar {
             Layar::Utama => self.utama(&p, cx).size_full(),
@@ -423,7 +448,6 @@ impl Render for Jendela {
             Layar::Setelan => gulir(self.setelan(&p, cx)),
             Layar::Tindakan(n) => gulir(self.tindakan(&p, n, cx)),
         };
-        let dasar = div().size_full().relative().flex().bg(p.latar).text_color(p.teks).font_family(".SystemUIFont").track_focus(&self.fokus);
         self.layani_menu(dasar, window, cx)
             .on_action(cx.listener(|s, _: &Kembali, w, cx| {
                 if s.fokus_cari.is_focused(w) && s.dialog.is_none() {
@@ -436,21 +460,6 @@ impl Render for Jendela {
                     s.buka(s.layar.induk(), cx);
                 }
                 cx.notify();
-            }))
-            .on_action(cx.listener(|s, _: &Berikutnya, w, cx| {
-                s.keyboard = true;
-                if s.dialog.is_some() { s.fokus_dialog(w); } else { w.focus_next(); }
-                cx.notify();
-            }))
-            .on_action(cx.listener(|s, _: &Sebelumnya, w, cx| {
-                s.keyboard = true;
-                if s.dialog.is_some() { s.fokus_dialog(w); } else { w.focus_prev(); }
-                cx.notify();
-            }))
-            .capture_any_mouse_down(cx.listener(|s, _, _, cx| {
-                if std::mem::take(&mut s.keyboard) {
-                    cx.notify();
-                }
             }))
             .child(self.sidebar(&p, cx))
             .child(

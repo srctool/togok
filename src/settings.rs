@@ -10,6 +10,8 @@ use std::sync::{Mutex, MutexGuard};
 
 /// Batas Big files yang ditawarkan di halaman Settings.
 pub const PILIHAN_MB: [u64; 6] = [100, 250, 500, 1024, 2048, 5120];
+/// Yang hanya ada setelah togok dipakai. `config.toml` tidak termasuk: --init membuatnya sebelum aplikasi dibuka.
+const JEJAK: [&str; 4] = ["history.jsonl", "stash", "karantina", "exclude"];
 /// Di bawah ini daftarnya terlalu panjang untuk berguna.
 const TERKECIL_MB: u64 = 50;
 
@@ -18,11 +20,13 @@ const TERKECIL_MB: u64 = 50;
 struct Isi {
     big_file_mb: u64,
     check_updates: bool,
+    welcome_done: bool,
 }
 
 impl Default for Isi {
     fn default() -> Self {
-        Self { big_file_mb: 1024, check_updates: true }
+        // settings.json yang belum mencatat sambutan berasal dari versi lama, jadi profilnya sudah dipakai
+        Self { big_file_mb: 1024, check_updates: true, welcome_done: true }
     }
 }
 
@@ -33,11 +37,12 @@ pub struct Setelan {
 
 impl Setelan {
     pub fn muat(home: &Path) -> Result<Self, String> {
-        let file = home.join(crate::channel::DATA_DIR).join("settings.json");
+        let folder = home.join(crate::channel::DATA_DIR);
+        let file = folder.join("settings.json");
         let salah = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
         let isi = match fs::read(&file) {
             Ok(b) => serde_json::from_slice(&b).map_err(|e| salah(&e))?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Isi::default(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Isi { welcome_done: JEJAK.iter().any(|x| folder.join(x).exists()), ..Isi::default() },
             Err(e) => return Err(salah(&e)),
         };
         Ok(Self { isi: Mutex::new(isi), file })
@@ -63,6 +68,15 @@ impl Setelan {
 
     pub fn atur_periksa_otomatis(&self, nyala: bool) -> Result<(), Teks> {
         self.ubah(|i| i.check_updates = nyala)
+    }
+
+    /// True di profil baru sampai layar sambutannya dijawab.
+    pub fn perlu_sambutan(&self) -> bool {
+        !self.lihat().welcome_done
+    }
+
+    pub fn sambutan_selesai(&self) -> Result<(), Teks> {
+        self.ubah(|i| i.welcome_done = true)
     }
 
     /// Yang gagal disimpan tidak berlaku.

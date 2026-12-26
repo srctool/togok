@@ -11,3 +11,4 @@ mod quarantine;
 mod root;
 mod settings;
 mod trash;
+mod welcome;

@@ -12,6 +12,7 @@ impl AssetSource for Ikon {
             "terminal" => include_bytes!("../../assets/menu/terminal.svg"),
             "apps" => include_bytes!("../../assets/menu/apps.svg"),
             "stash" => include_bytes!("../../assets/menu/stash.svg"),
+            "restore" => include_bytes!("../../assets/menu/restore.svg"),
             "trash" => include_bytes!("../../assets/menu/trash.svg"),
             "history" => include_bytes!("../../assets/menu/history.svg"),
             "root" => include_bytes!("../../assets/menu/root.svg"),

@@ -64,10 +64,7 @@ impl Jendela {
             }
         }
         let terpakai = if total > 0 { 1. - kosong as f32 / total as f32 } else { 0. };
-        let garis = |lebar: f32, warna: u32| div().w(px(lebar)).h(px(2.5)).rounded_full().bg(rgb(warna));
-        let logo = div().flex_none().size(px(24.)).rounded(px(6.)).bg(if crate::channel::PRODUCTION { rgb(0x3f6fe0) } else { rgb(0x7653cc) }).flex().flex_col().justify_center().gap(px(2.5)).pl(px(4.5))
-            .child(garis(15., 0xffffff)).child(garis(10., 0xd9e2fa)).child(garis(5.5, 0xaec1f3));
-        let merek = div().flex_none().flex().items_center().gap_2().px_2().pb_3().child(logo).child(
+        let merek = div().flex_none().flex().items_center().gap_2().px_2().pb_3().child(components::logo(24.)).child(
             div().child(div().text_size(px(14.)).line_height(px(16.)).font_weight(FontWeight::BOLD).child(crate::channel::NAME))
                 .child(div().text_size(px(10.)).line_height(px(13.)).text_color(p.redup).child(if crate::channel::PRODUCTION { t!("Keep your Mac light") } else { t!("Local build") }.to_string())),
         );
