@@ -273,7 +273,7 @@ pub fn jenis_isi(c: &Isi, cfg: &Config) -> String {
 /// Jenis item karantina, dibaca dari lokasi asalnya.
 pub fn jenis(asal: &Path, cfg: &Config) -> Teks {
     let (n, xcode) = (nama(asal), cfg.home.join("Library/Developer/Xcode"));
-    if di_dalam(asal, &cfg.dev_root) {
+    if di_dalam(asal, &cfg.proyek.kini().dev_root) {
         return if cfg.aturan.nama_artefak(&n) { t!("{0} (project)", n) } else { t!("Other in the projects folder") };
     }
     if let Some(x) = asal.strip_prefix(&xcode).ok().and_then(|r| r.components().next()) {

@@ -102,8 +102,9 @@ pub fn alasan_tolak(item: &Item, cfg: &Config) -> Option<Teks> {
     if let Some(s) = cfg.kecuali.alasan(p) {
         return Some(s);
     }
-    let di_dev = di_dalam(&asli, &cfg.dev_root);
-    if di_dalam(&cfg.dev_root, &asli) {
+    let proyek = cfg.proyek.kini();
+    let di_dev = di_dalam(&asli, &proyek.dev_root);
+    if di_dalam(&proyek.dev_root, &asli) {
         return tolak("a shared parent folder, not its contents");
     }
     // dev_root boleh berada di ~/Documents, jadi daftar terlarang hanya berlaku di luarnya
@@ -135,13 +136,13 @@ pub fn alasan_tolak(item: &Item, cfg: &Config) -> Option<Teks> {
     if meta.uid() != unsafe { libc::getuid() } {
         return tolak("not owned by you (needs root)");
     }
-    for l in &cfg.dilindungi {
+    for l in &proyek.dilindungi {
         if di_dalam(l, &asli) {
             return tolak("contains a protected folder");
         }
         if di_dalam(&asli, l) {
             let boleh = item.kategori == Kategori::Active
-                && cfg.aktif.iter().any(|a| di_dalam(&asli, a))
+                && proyek.boleh_build(&asli)
                 && cfg.aturan.artefak.iter().any(|a| a.aktif && a.cocok(p))
                 && git::status(p) == Status::Diabaikan;
             if !boleh {
@@ -219,12 +220,12 @@ pub fn folder_data(p: &Path, cfg: &Config) -> Option<PathBuf> {
 }
 
 fn dari_tambahan(p: &Path, cfg: &Config) -> bool {
-    cfg.dev_tambahan.iter().any(|t| cfg.dev_root.join(&t.path) == p)
+    cfg.dev_tambahan.iter().any(|t| t.path == p)
 }
 
 /// Worktree git milik proyek yang dilindungi di dalam folder, sampai 6 tingkat.
 pub fn worktree_dilindungi(folder: &Path, cfg: &Config) -> Option<PathBuf> {
-    let dasar = folder.components().count();
+    let (dasar, proyek) = (folder.components().count(), cfg.proyek.kini());
     let mut temu = None;
     jelajah(folder, |akar, dirs, files| {
         if temu.is_some() {
@@ -235,7 +236,7 @@ pub fn worktree_dilindungi(folder: &Path, cfg: &Config) -> Option<PathBuf> {
                 Err(_) => true, // tidak bisa dipastikan: anggap dilindungi
                 Ok(b) => String::from_utf8_lossy(&b).trim().strip_prefix("gitdir:").is_some_and(|t| {
                     let tujuan = nyata(&akar.join(t.trim()));
-                    cfg.dilindungi.iter().any(|l| di_dalam(&tujuan, l))
+                    proyek.dilindungi.iter().any(|l| di_dalam(&tujuan, l))
                 }),
             };
             if dilindungi {

@@ -15,7 +15,7 @@ fn profil_terpisah_dari_config_hingga_stash() {
     };
     let data = r.home.join(aktif);
     let lain = r.home.join(lain);
-    for file in ["config.toml", "settings.json", "exclude", "rules/test.toml", "history.jsonl", "karantina/old/test"] {
+    for file in ["config.toml", "projects.json", "settings.json", "exclude", "rules/test.toml", "history.jsonl", "karantina/old/test"] {
         tulis(lain.join(file), "invalid");
     }
     let cfg = r.cfg();
@@ -26,8 +26,9 @@ fn profil_terpisah_dari_config_hingga_stash() {
     assert!(cfg.setelan.perlu_sambutan()); // profil lain yang sudah dipakai tidak ikut dihitung
     cfg.setelan.atur_min_besar(250).unwrap();
     cfg.kecuali.tambah(&r.dev.join("skip")).unwrap();
+    cfg.proyek.tandai(&[(r.dev.join("app"), togok::projects::Tanda::Aktif)]).unwrap();
     quarantine::pindahkan_folder_lama(&cfg).unwrap();
-    for file in ["settings.json", "exclude"] {
+    for file in ["projects.json", "settings.json", "exclude"] {
         assert!(data.join(file).is_file());
         assert_eq!(fs::read_to_string(lain.join(file)).unwrap(), "invalid");
     }

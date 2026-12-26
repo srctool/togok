@@ -93,17 +93,18 @@ pub fn nilai_artefak(folder: &Path, cfg: &Config) -> Option<(Level, Teks)> {
     if folder.join(".git").exists() {
         ragu.push(t!("contains its own git repository"));
     }
+    let proyek = cfg.proyek.kini();
     if !aturan.butuh.is_empty() {
         let cukup = induk
             .ancestors()
-            .take_while(|p| di_dalam(p, &cfg.dev_root))
+            .take_while(|p| di_dalam(p, &proyek.dev_root))
             .take(if aturan.butuh_sampai_akar { usize::MAX } else { 1 })
             .any(|p| ada(p, &aturan.butuh));
         if !cukup {
             ragu.push(if aturan.jika_tanpa.is_empty() { t!("no {0}", aturan.butuh.join("/")) } else { Teks::kunci(aturan.jika_tanpa.clone(), vec![]) });
         }
     }
-    if !cfg.ada_config {
+    if !proyek.diketahui {
         ragu.push(t!("no config yet, so active projects are unknown"));
     }
     Some(if ragu.is_empty() { (Level::Aman, t!("can be rebuilt")) } else { (Level::Tinjau, Teks::gabung(ragu, "; ")) })
@@ -111,9 +112,9 @@ pub fn nilai_artefak(folder: &Path, cfg: &Config) -> Option<(Level, Teks)> {
 
 /// Satu kali jalan di dev_root: kumpulkan folder artefak dan repo git.
 fn cari_dev(cfg: &Config) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let (mut artefak, mut repo) = (Vec::new(), Vec::new());
-    jelajah(&cfg.dev_root, |akar, dirs, files| {
-        if cfg.dilindungi.iter().any(|l| di_dalam(akar, l)) || cfg.kecuali.memuat(akar) {
+    let (mut artefak, mut repo, proyek) = (Vec::new(), Vec::new(), cfg.proyek.kini());
+    jelajah(&proyek.dev_root, |akar, dirs, files| {
+        if proyek.dilindungi.iter().any(|l| di_dalam(akar, l)) || cfg.kecuali.memuat(akar) {
             return vec![];
         }
         if dirs.iter().chain(files).any(|x| x == ".git") {
@@ -148,9 +149,10 @@ fn pindai_dev(cfg: &Config, artefak: Vec<PathBuf>) -> Vec<Item> {
     .into_iter()
     .flatten()
     .collect();
+    let dev_root = &cfg.proyek.kini().dev_root;
     for t in &cfg.dev_tambahan {
-        let p = cfg.dev_root.join(&t.path);
-        if p.is_dir() && !items.iter().any(|i| i.path == p) && git::status(&p) != Status::Terlacak {
+        let p = t.path.clone();
+        if di_dalam(&p, dev_root) && p.is_dir() && !items.iter().any(|i| i.path == p) && git::status(&p) != Status::Terlacak {
             let jenis = if t.jenis.is_empty() { JENIS_LAIN } else { &t.jenis };
             items.push(Item::baru(Kategori::Dev, p, Level::Tinjau, Teks::kunci(t.alasan.clone(), vec![])).berjenis(jenis));
         }
@@ -159,10 +161,12 @@ fn pindai_dev(cfg: &Config, artefak: Vec<PathBuf>) -> Vec<Item> {
 }
 
 fn pindai_aktif(cfg: &Config) -> Vec<Item> {
-    let mut items = Vec::new();
-    for akar_aktif in &cfg.aktif {
+    let (mut items, proyek) = (Vec::<Item>::new(), cfg.proyek.kini());
+    // proyek di dalam proyek lain bisa ditandai di kedua file; masing-masing cukup dijelajah sekali
+    let mut sudah = HashSet::new();
+    for akar_aktif in &proyek.berbuild {
         jelajah(akar_aktif, |akar, dirs, _| {
-            if cfg.kecuali.memuat(akar) {
+            if cfg.kecuali.memuat(akar) || !proyek.boleh_build(akar) || !sudah.insert(akar.to_path_buf()) {
                 return vec![];
             }
             let mut lanjut = Vec::new();
@@ -256,7 +260,7 @@ fn ndk_dibutuhkan(cfg: &Config) -> HashSet<String> {
             berkas.push(sdk.join(ekor));
         }
     }
-    for akar_aktif in &cfg.aktif {
+    for akar_aktif in &cfg.proyek.kini().aktif {
         jelajah(akar_aktif, |akar, dirs, files| {
             berkas.extend(files.iter().filter(|f| *f == "build.gradle" || *f == "build.gradle.kts").map(|f| akar.join(f)));
             dirs.into_iter().filter(|d| d != ".git" && !cfg.aturan.nama_artefak(d) && !cfg.lewati.contains(d)).collect()
@@ -274,7 +278,7 @@ fn ndk_dibutuhkan(cfg: &Config) -> HashSet<String> {
 fn fvm_dipakai(cfg: &Config) -> HashSet<String> {
     let json = |p: &Path| fs::read(p).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).unwrap_or_default();
     let mut proyek: Vec<PathBuf> = json(&cfg.di("~/fvm/projects.json"))["projects"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).map(PathBuf::from).collect();
-    for akar_aktif in &cfg.aktif {
+    for akar_aktif in &cfg.proyek.kini().aktif {
         jelajah(akar_aktif, |akar, dirs, files| {
             if files.iter().any(|f| f == ".fvmrc") || dirs.iter().any(|d| d == ".fvm") {
                 proyek.push(akar.to_path_buf());

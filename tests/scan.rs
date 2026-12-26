@@ -42,15 +42,15 @@ fn tanpa_config_tidak_ada_artefak_yang_terpilih_otomatis() {
     r.proyek("bersih");
     fs::remove_file(r.home.join(togok::channel::DATA_DIR).join("config.toml")).unwrap();
     let c = r.cfg();
-    assert!(!c.ada_config);
-    assert_eq!(c.dev_root, r.dev);
+    assert!(!c.proyek.kini().diketahui);
+    assert_eq!(c.proyek.kini().dev_root, r.dev);
     let h = pindai(&c, Dev);
     assert_eq!(h["~/Development/bersih/node_modules"].level, Level::Tinjau);
     // --init membuat config yang sah dan tidak menimpa
     c.buat_awal().unwrap();
     let c = r.cfg();
-    assert!(c.ada_config && c.aktif.is_empty());
-    assert_eq!(c.dev_root, r.dev);
+    assert!(c.proyek.kini().diketahui && c.proyek.kini().aktif.is_empty());
+    assert_eq!(c.proyek.kini().dev_root, r.dev);
     assert!(c.buat_awal().is_err());
 }
 
@@ -187,7 +187,7 @@ not_apps = ["B"]
     let baca = |config: &str| {
         tulis(r.home.join(togok::channel::DATA_DIR).join("config.toml"), config);
         let c = r.cfg();
-        format!("{:?}", (&c.aturan, &c.aktif, &c.dilindungi, &c.lewati, &c.dev_tambahan, (c.umur_sisa_app_hari, c.umur_masih_dipakai_hari, c.umur_proyek_hari, c.sisa_catatan_mb)))
+        format!("{:?}", (&c.aturan, &c.proyek.kini(), &c.lewati, &c.dev_tambahan, (c.umur_sisa_app_hari, c.umur_masih_dipakai_hari, c.umur_proyek_hari, c.sisa_catatan_mb)))
     };
     let baru = baca(BARU);
     assert_eq!(baca(LAMA), baru);

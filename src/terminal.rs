@@ -287,7 +287,7 @@ fn catatan_kecuali(cfg: &Config) {
 }
 
 fn tanpa_config(cfg: &Config) {
-    if !cfg.ada_config {
+    if !cfg.proyek.kini().diketahui {
         println!("{}", warna("\nNo config yet, so your active projects are unknown. Create one with: --init", KUNING));
     }
 }
@@ -597,10 +597,14 @@ fn root(cfg: &Config) -> Result<(), String> {
 
 fn aturan(cfg: &Config) -> Result<(), String> {
     println!("{}", warna("Config of this computer", TEBAL));
-    let ada = if cfg.ada_config { "" } else { "  (none yet, create one with --init)" };
-    println!("  file        {}{ada}\n  dev_root    {}", cfg.singkat(&cfg.file_config), cfg.singkat(&cfg.dev_root));
-    for (judul, d) in [("active", &cfg.aktif), ("protected", &cfg.dilindungi)] {
+    let proyek = cfg.proyek.kini();
+    let ada = if cfg.file_config.exists() { "" } else { "  (none yet, create one with --init)" };
+    println!("  file        {}{ada}\n  dev_root    {}", cfg.singkat(&cfg.file_config), cfg.singkat(&proyek.dev_root));
+    for (judul, d) in [("active", &proyek.aktif), ("protected", &proyek.dilindungi)] {
         println!("  {judul:<10}  {}", d.iter().map(|p| cfg.singkat(p)).collect::<Vec<_>>().join(", "));
+    }
+    if cfg.proyek.file().exists() {
+        println!("  from the app  {}", cfg.singkat(cfg.proyek.file()));
     }
     println!("\n{}", warna("Build folders, recognised by a marker in their parent folder", TEBAL));
     for a in &cfg.aturan.artefak {

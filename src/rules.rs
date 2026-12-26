@@ -6,6 +6,7 @@
 //! `safety.rs`, supaya salah edit aturan tidak bisa membuka folder penting.
 use crate::exclude::Kecuali;
 use crate::language::Teks;
+use crate::projects::{Dasar, Proyek, periksa_dev_root};
 use crate::safety;
 use crate::settings::Setelan;
 use crate::update::{self, Sumber};
@@ -253,7 +254,7 @@ pub struct Aturan {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DevTambahan {
-    pub path: String,
+    pub path: PathBuf,
     #[serde(rename = "reason", alias = "alasan")]
     pub alasan: String,
     #[serde(rename = "group", alias = "jenis", default)]
@@ -320,9 +321,8 @@ impl Default for ConfigMentah {
 
 pub struct Config {
     pub home: PathBuf,
-    pub dev_root: PathBuf,
-    pub aktif: Vec<PathBuf>,
-    pub dilindungi: Vec<PathBuf>,
+    /// Folder pengembangan, proyek aktif, dan yang dilindungi. Bisa berubah selagi aplikasi terbuka.
+    pub proyek: Proyek,
     pub lewati: Vec<String>,
     pub min_mb: u64,
     pub umur_sisa_app_hari: i64,
@@ -342,8 +342,6 @@ pub struct Config {
     pub catatan_instalasi: PathBuf,
     /// False jika dijalankan dengan HOME tiruan: folder sistem milik Mac ini tidak ikut dinilai.
     pub mac_asli: bool,
-    /// False jika komputer ini belum punya config: proyek aktif belum diketahui.
-    pub ada_config: bool,
     pub file_config: PathBuf,
 }
 
@@ -483,7 +481,7 @@ impl Config {
             return Err("Togok and Togok Dev must have separate data folders".into());
         }
         let file_config = home.join(crate::channel::DATA_DIR).join("config.toml");
-        let (c, ada_config) = match fs::read_to_string(&file_config) {
+        let (mut c, ada) = match fs::read_to_string(&file_config) {
             Ok(t) => (baca::<ConfigMentah>(&t, &file_config.to_string_lossy())?, true),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (ConfigMentah::default(), false),
             Err(e) => return Err(format!("{}: {e}", file_config.display())),
@@ -518,23 +516,15 @@ impl Config {
             s => buka(&home, s).ok_or(t!("dev_root must start with ~/ or /: {0}", s).to_string())?,
         };
         let dev_root = nyata(&dev_root);
-        if di_dalam(&dev_root, &prod) || di_dalam(&dev_root, &dev) {
-            return Err("dev_root cannot be inside Togok data".into());
-        }
-        if di_dalam(&home, &dev_root) {
-            return Err(t!("dev_root cannot be the home folder or its parent").to_string());
-        }
+        periksa_dev_root(&home, &dev_root).map_err(|e| e.to_string())?;
         let mac_asli = home_asli(&home);
         let (folder_aplikasi, catatan_instalasi) = if mac_asli {
             (vec!["/Applications".into(), home.join("Applications"), "/System/Applications".into()], "/Library/Receipts/InstallHistory.plist".into())
         } else {
             (vec![home.join("Applications")], home.join("InstallHistory.plist"))
         };
-        let di_dev = |daftar: &[String]| daftar.iter().map(|p| nyata(&dev_root.join(p))).collect::<Vec<_>>();
-        let aktif = di_dev(&c.aktif);
-        // proyek aktif selalu dilindungi, walau lupa ditulis di 'dilindungi'
-        let mut dilindungi = di_dev(&c.dilindungi);
-        dilindungi.extend(aktif.iter().filter(|a| !dilindungi.contains(a)).cloned().collect::<Vec<_>>());
+        // aturan sendiri tetap menunjuk ke folder yang sama walau dev_root diganti dari aplikasi
+        c.dev_tambahan.iter_mut().for_each(|t| t.path = dev_root.join(&t.path));
 
         Ok(Self {
             kecuali: Kecuali::muat(&home)?,
@@ -551,12 +541,9 @@ impl Config {
             umur_proyek_hari: c.umur_proyek_hari,
             sisa_catatan_mb: c.sisa_catatan_mb,
             dev_tambahan: c.dev_tambahan,
+            proyek: Proyek::muat(&home, Dasar { ada, dev_root, aktif: c.aktif, dilindungi: c.dilindungi })?,
             home,
-            dev_root,
-            aktif,
-            dilindungi,
             aturan,
-            ada_config,
             file_config,
         })
     }
@@ -632,7 +619,7 @@ impl Config {
         }
         let gagal = |e: std::io::Error| e.to_string();
         fs::create_dir_all(self.home.join(crate::channel::DATA_DIR).join("rules")).map_err(gagal)?;
-        let isi = CONTOH.replace("{{data_dir}}", crate::channel::DATA_DIR).replace("{{dev_root}}", &self.singkat(&self.dev_root));
+        let isi = CONTOH.replace("{{data_dir}}", crate::channel::DATA_DIR).replace("{{dev_root}}", &self.singkat(&self.proyek.kini().dev_root));
         fs::write(&self.file_config, isi).map_err(gagal)?;
         Ok(self.file_config.clone())
     }

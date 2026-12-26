@@ -185,6 +185,7 @@ restored, `-` is deleted. **Clear** removes the records only; the stash stays as
 - Folders with keys, settings, or personal data are blocked in the code, so a mistake in a rule cannot open them.
 - What an open app uses is not moved. Togok checks this again right before it moves anything.
 - Active projects are protected. Only their build folders are offered, and you have to choose them yourself.
+- A protected folder inside an active project is never touched, not even its build folders.
 - **Settings > Exclude** holds folders and files that Togok leaves alone. You can also point at an item in any list and
   choose **Exclude**. The list is `~/.togok/exclude`, one path per line.
 - Togok never runs `sudo`. **Needs root** explains what is left in system folders, and its terminal icon copies the command
@@ -260,6 +261,7 @@ The tests use a temporary home folder and never touch your files.
 | `src/safety.rs` | safety checks before anything is moved |
 | `src/running.rs` | which programs are open, and the files they use |
 | `src/rules.rs` | the rules and the config |
+| `src/projects.rs` | the projects folder, and active and protected projects: `config.toml` combined with `projects.json` |
 | `src/scan.rs`, `src/big_files.rs` | the scanner and big files |
 | `src/apps.rs`, `src/removed_apps.rs`, `src/leftovers.rs` | installed apps, removed apps, and what they left behind |
 | `src/quarantine.rs`, `src/history.rs` | stash, restore, delete, and the history |

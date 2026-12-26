@@ -10,6 +10,7 @@ pub mod git;
 pub mod history;
 pub mod language;
 pub mod leftovers;
+pub mod projects;
 pub mod quarantine;
 pub mod removed_apps;
 pub mod rules;

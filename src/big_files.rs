@@ -51,7 +51,7 @@ fn hanya_dilihat(p: &Path, cfg: &Config) -> Option<Teks> {
     if safety::proyek_aplikasi(&cfg.home, p) {
         return Some(t!("part of an app project; remove it in the app itself"));
     }
-    if cfg.dilindungi.iter().any(|l| di_dalam(p, l)) {
+    if cfg.proyek.kini().dilindungi.iter().any(|l| di_dalam(p, l)) {
         return Some(t!("in an active or protected project"));
     }
     if p.components().any(|c| c.as_os_str() == ".git") || git::status(p) == Status::Terlacak {
@@ -123,6 +123,6 @@ fn perlu_dimasuki(p: &Path, cfg: &Config) -> bool {
     let n = nama(p);
     let punya_halaman = p.parent() == Some(&cfg.home) && PUNYA_HALAMAN.contains(&n.as_str());
     // hasil build sudah diurus halaman Developer
-    let hasil_build = di_dalam(p, &cfg.dev_root) && cfg.aturan.nama_artefak(&n);
+    let hasil_build = di_dalam(p, &cfg.proyek.kini().dev_root) && cfg.aturan.nama_artefak(&n);
     !punya_halaman && !hasil_build && n != ".git" && !berakhiran(p, &cfg.aturan.berkas.paket) && !cfg.kecuali.memuat(p)
 }

@@ -4,7 +4,7 @@ Togok membantu developer Mac memahami apa yang memakan ruang, memilih apa yang b
 
 Rencana ini berangkat dari **v0.0.2**. Nomor versi menunjukkan urutan yang diusulkan dan bisa disesuaikan. Kerjakan satu kotak dalam satu waktu. Centang setelah hasilnya diuji.
 
-**Berikutnya** — Simpan konfigurasi dari GUI tanpa menimpa aturan khusus dalam `config.toml` pada v0.0.4. Pilihan folder dan proyek membutuhkannya. Gunakan [audit visual](docs/audit-visual.md) sebagai konteks untuk keputusan desain sebelumnya.
+**Berikutnya** — Tampilkan folder pengembangan yang terdeteksi dan izinkan pengguna memilih lokasi lain melalui Finder pada v0.0.4. Penyimpanannya sudah ada di `src/projects.rs`. Gunakan [audit visual](docs/audit-visual.md) sebagai konteks untuk keputusan desain sebelumnya.
 
 ## v0.0.3 · Tampilan dan interaksi macOS
 
@@ -38,7 +38,7 @@ Rencana ini berangkat dari **v0.0.2**. Nomor versi menunjukkan urutan yang diusu
 - [x] Buat layar sambutan singkat yang menjelaskan Scan, Stash, Restore, dan Delete. Sediakan pilihan untuk melewatinya.
 - [ ] Tampilkan folder pengembangan yang terdeteksi dan izinkan pengguna memilih lokasi lain melalui Finder.
 - [ ] Buat daftar proyek yang dapat ditandai aktif atau dilindungi. Sediakan pengaturan yang sama di Settings.
-- [ ] Simpan konfigurasi dari GUI tanpa menimpa aturan khusus dalam `config.toml`. Baca konfigurasi lama jika sudah ada.
+- [x] Simpan konfigurasi dari GUI tanpa menimpa aturan khusus dalam `config.toml`. Baca konfigurasi lama jika sudah ada.
 - [ ] Tampilkan izin yang diperlukan, alasan permintaan, dan dampak jika ditolak. Sediakan tautan ke System Settings dan periksa ulang akses saat pengguna kembali.
 - [ ] Ringkas hasil pemindaian pertama, termasuk lokasi yang belum bisa dibaca dan proyek yang dilindungi.
 

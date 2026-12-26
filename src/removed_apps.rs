@@ -106,7 +106,7 @@ fn tambah_bernama(a: &mut Aplikasi, p: &Path, cfg: &Config) {
 /// Data di home yang ID-nya tidak cocok dengan aplikasi mana pun, satu kelompok per pembuat.
 fn kelompok(cfg: &Config, apps: &AplikasiTerpasang, pernah: &[Pernah]) -> Vec<Aplikasi> {
     let perintah: HashSet<String> = perintah_dengan_lokasi(cfg).into_iter().map(|x| x.0).collect();
-    let aktif: Vec<String> = cfg.aktif.iter().map(|p| norm(&nama(p))).filter(|n| n.len() >= 5).collect();
+    let aktif: Vec<String> = cfg.proyek.kini().aktif.iter().map(|p| norm(&nama(p))).filter(|n| n.len() >= 5).collect();
     let aturan = &cfg.aturan;
     let sudah_diurus = leftovers::sudah_diurus(cfg);
     let milik_aktif = |n: &str| aktif.iter().any(|a| norm(n).contains(a.as_str()));
