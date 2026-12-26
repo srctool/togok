@@ -12,6 +12,7 @@ production = []
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 glob = "0.3"
+futures-channel = "0.3"
 # 0.3 butuh Rust yang lebih baru dari 1.99. runtime_shaders: shader dikompilasi saat
 # aplikasi dibuka, jadi Metal Toolchain tidak perlu dipasang.
 gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "runtime_shaders"] }
@@ -22,7 +23,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.9"
 
+[build-dependencies]
+cc = "1"
+
 [dev-dependencies]
+# Hanya untuk uji: jendela tanpa layar dengan klik dan pintasan tiruan.
+gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "runtime_shaders", "test-support"] }
 tempfile = "3"
 
 [profile.dev]

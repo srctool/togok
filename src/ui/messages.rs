@@ -57,7 +57,7 @@ pub(super) fn dilewati(p: &Palet, h: &Hasil) -> Option<Div> {
     }
     let sisa = h.lewat.len().saturating_sub(4);
     Some(
-        div().flex().flex_col().gap_1().text_size(px(11.)).text_color(p.redup)
+        div().flex().flex_col().gap_1().keterangan().text_color(p.redup)
             .child(div().text_color(p.galat).child(t!("{0} skipped:", h.lewat.len()).to_string()))
             .children(h.lewat.iter().take(4).map(|(a, s)| div().child(format!("{a}: {s}"))))
             .when(sisa > 0, |d| d.child(t!("and {0} more", sisa).to_string())),

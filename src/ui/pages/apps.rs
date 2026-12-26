@@ -30,23 +30,28 @@ impl Jendela {
             div().id(id).flex().gap(px(6.)).px_2().py(px(2.)).rounded_md().text_size(px(12.)).text_color(if aktif { p.teks } else { p.redup }).cursor_pointer().tab_index(0)
                 .when(aktif, |d| d.bg(sorot).font_weight(FontWeight::MEDIUM)).hover(move |s| s.text_color(terang)).fokus(p, move |s| s.text_color(terang).bg(sorot))
                 .on_click(cx.listener(move |s, _, _, cx| {
+                    s.patokan.bekas = None;
                     (s.lihat_bekas, s.aplikasi_terbuka) = (bekas, None);
-                    cx.notify();
+                    s.hasil_berubah(cx);
                 }))
                 .child(judul.to_string())
                 .child(div().text_color(p.redup).font_weight(FontWeight::NORMAL).child(n.to_string()))
         };
-        let daftar: Vec<&Aplikasi> = semua.iter().filter(|a| a.bekas == self.lihat_bekas).collect();
+        let mut daftar: Vec<&Aplikasi> = semua.iter().filter(|a| a.bekas == self.lihat_bekas && self.filter_app.app(a)).collect();
+        self.filter_app.urut_app(&mut daftar);
+        let urutan: Arc<[PathBuf]> = daftar.iter().filter(|a| a.bekas && a.bisa_dibereskan()).map(|a| a.path.clone()).collect();
         let kecuali = self.pusat.cfg.kecuali.daftar();
         let total = ukuran_ui(daftar.iter().map(|a| a.total()).sum());
         let ringkas = if mengukur {
             self.sedang(p, "mengukur", t!("Measuring..."))
+        } else if self.filter_app.aktif() {
+            div().child(t!("{0} matching apps · {1}", daftar.len(), total).to_string())
         } else if self.lihat_bekas {
             div().child(t!("{0} left behind by apps that are no longer on this Mac. Nothing is selected for you.", total).to_string())
         } else {
             div().child(t!("{0} with their data. Apple apps are not listed.", total).to_string())
         };
-        let mut d = div().flex().flex_col().text_sm()
+        let d = div().flex().flex_col().text_sm()
             .child(
                 div().flex().items_center().gap_1().px_1()
                     .child(tab("terpasang", t!("Installed"), false))
@@ -54,7 +59,7 @@ impl Jendela {
                     .child(div().flex_1())
                     .when(!mengukur && !sibuk, |d| {
                         d.child(
-                            div().id("segarkan").px_2().text_size(px(11.)).text_color(p.redup).cursor_pointer().tab_index(0)
+                            div().id("segarkan").px_2().keterangan().text_color(p.redup).cursor_pointer().tab_index(0)
                                 .hover(move |s| s.text_color(terang)).fokus(p, move |s| s.text_color(terang))
                                 .child(t!("Refresh").to_string())
                                 .on_click(cx.listener(|s, _, _, cx| {
@@ -64,9 +69,15 @@ impl Jendela {
                         )
                     }),
             )
-            .child(ringkas.px_3().pt_2().pb_1().text_size(px(11.)).text_color(p.redup));
-        if daftar.is_empty() && !mengukur {
-            d = d.child(components::kosong(p, if self.lihat_bekas { t!("No data of removed apps was found.") } else { t!("No apps found.") }));
+            .child(ringkas.px_3().pt_2().pb_1().keterangan().text_color(p.redup));
+        if daftar.is_empty() {
+            if self.filter_app.aktif() && !mengukur { return d.child(self.kosong_filter(p)); }
+            if mengukur { return d.child(self.daftar_bayangan(p)); }
+            return d.child(if self.lihat_bekas {
+                components::keadaan(p, "apps", t!("No leftover data found"), t!("Check Installed to review apps that are still on your Mac."))
+            } else {
+                components::keadaan(p, "apps", t!("No apps found"), t!("Refresh after installing an app in Applications. Apple apps are excluded."))
+            });
         }
         let mut isi = div().flex().flex_col();
         for (n, a) in daftar.into_iter().enumerate() {
@@ -80,7 +91,7 @@ impl Jendela {
             };
             let gambar = match self.ikon.get(&a.path) {
                 Some(g) => img(g.clone()).size(px(18.)).into_any_element(),
-                None => svg().path("apps").size(px(13.)).text_color(p.redup).into_any_element(),
+                None => svg().path("apps").size(px(IKON)).text_color(p.redup).into_any_element(),
             };
             let tanda = if self.pilih_bekas.contains(&a.path) { "✓" } else { "" };
             // yang terpasang diwakili bundelnya; yang sudah dihapus tinggal datanya
@@ -94,18 +105,27 @@ impl Jendela {
                 }
                 (milik, t!("Data of {0}", &a.nama).to_string())
             };
+            let bisa = a.bekas && a.bisa_dibereskan();
+            let baris = urutan.clone();
             let dipindah = kerja == Some(Kerja::Copot) && self.dicopot.contains(&a.path);
             isi = isi.child(
                 components::baris_tipis(p, motion::baris_dari(&lipatan(&a.path))).group(BARIS)
-                    .on_click(cx.listener(move |s, _, _, cx| s.buka_aplikasi(&path, cx)))
+                    .menu_grup(untuk_finder(a).or_else(|| milik.first().cloned()), milik.clone(), sebutan.clone(), cx)
+                    .on_click(cx.listener(move |s, ev: &ClickEvent, _, cx| {
+                        let tombol = ev.modifiers();
+                        if bisa && (tombol.shift || tombol.platform) {
+                            selection::pilih(&mut s.pilih_bekas, &mut s.patokan.bekas, &baris, &path, tombol);
+                            cx.notify();
+                        } else {
+                            s.buka_aplikasi(&path, cx);
+                        }
+                    }))
                     .when(a.bekas, |d| {
-                        let bisa = a.bisa_dibereskan();
+                        let urutan = urutan.clone();
                         d.child(div().id(("centang-app", n)).when(bisa, |d| d.tab_index(0).fokus(p, move |s| s.bg(sorot))).flex_none().p_1().when(!bisa, |d| d.opacity(0.3)).child(components::kotak(p, tanda)).when(bisa, |d| {
-                            d.on_click(cx.listener(move |s, _, _, cx| {
+                            d.on_click(cx.listener(move |s, ev: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
-                                if !s.pilih_bekas.remove(&centang) {
-                                    s.pilih_bekas.insert(centang.clone());
-                                }
+                                selection::pilih(&mut s.pilih_bekas, &mut s.patokan.bekas, &urutan, &centang, ev.modifiers());
                                 cx.notify();
                             }))
                         }))
@@ -113,9 +133,9 @@ impl Jendela {
                     .child(div().flex_none().size(px(18.)).flex().items_center().justify_center().child(gambar))
                     .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(a.nama.clone()))
                     .when(!milik.is_empty(), |d| d.child(Self::kecualikan_ini(p, ("kecuali-app", n), sebutan, milik, &kecuali, cx)))
-                    .when(a.bekas && a.peringatan().next().is_some(), |d| d.child(div().flex_none().text_color(p.kuning).child(t!("Review").to_string())))
-                    .when(a.butuh_root(), |d| d.child(div().flex_none().text_size(px(11.)).text_color(p.kuning).child(t!("needs root").to_string())))
-                    .children(kapan.map(|t| div().flex_none().text_size(px(11.)).text_color(p.redup).child(t.to_string())))
+                    .when(a.peringatan().next().is_some(), |d| d.child(components::status(p.kuning, t!("Review"))))
+                    .when(a.butuh_root(), |d| d.child(components::status(p.kuning, t!("Needs root"))))
+                    .children(kapan.map(|t| div().flex_none().keterangan().text_color(p.redup).child(t.to_string())))
                     .child(if a.terukur { components::ukuran(a.total()) } else { self.ukuran_menyusul(p, ("app-menyusul", n)) })
                     .child(if dipindah { self.pemutar(p, ("dipindah", n)) } else { components::panah(p, terbuka).into_any_element() }),
             );
@@ -146,7 +166,7 @@ impl Jendela {
         let mut nomor = 0usize;
         let mut baris = |path: &PathBuf, kiri: String, kanan: String, bisa: bool| {
             nomor += 1;
-            div().group(BARIS).flex().gap_3()
+            div().group(BARIS).flex().gap_3().menu_path(path, bisa, cx)
                 .child(div().flex_1().min_w_0().truncate().child(kiri))
                 .when(path.is_absolute(), |d| {
                     let lihat = path.clone();
@@ -175,7 +195,7 @@ impl Jendela {
         let copot = a.path.clone();
         // aplikasi yang terkunci baru bisa dilanjutkan setelah dibuang lewat Finder
         let bisa = !sibuk && a.terukur && if ada { a.kunci.is_none() } else { a.bisa_dibereskan() };
-        div().flex().flex_col().gap(px(2.)).ml_3().mr_3().mb_2().pl_3().py_1().border_l_1().border_color(p.garis).text_size(px(11.)).text_color(p.redup)
+        div().flex().flex_col().gap(px(2.)).ml_3().mr_3().mb_2().pl_3().py_1().border_l_1().border_color(p.garis).keterangan().text_color(p.redup)
             .children(daftar)
             .children(a.peringatan().map(|s| div().text_color(p.kuning).child(s.to_string())))
             .child(
@@ -183,7 +203,7 @@ impl Jendela {
                     .child(div().flex_1().min_w_0().child(if ada { t!("Everything above moves to the stash, except what is kept.") } else { t!("The app is gone. Its data was found by the name {0}.", &a.id) }.to_string()))
                     .children(untuk_finder(a).map(|x| components::tombol(p, ("lihat-app", n), t!("Show in Finder"), true).on_click(move |_, _, cx| cx.reveal_path(&x))))
                     .child(if dipindah {
-                        self.tombol_berjalan(p, ("menyalin", n), if ada { t!("Uninstalling...") } else { sebutan(Kerja::Copot) }).text_size(px(11.5)).into_any_element()
+                        self.tombol_berjalan(p, ("menyalin", n), if ada { t!("Uninstalling...") } else { sebutan(Kerja::Copot) }).keterangan().into_any_element()
                     } else {
                         components::tombol(p, ("copot", n), if ada { t!("Uninstall") } else { if a.data.is_empty() { t!("Review command…") } else { t!("Stash {0} data", &a.nama) } }, bisa)
                             .when(bisa, |d| d.on_click(cx.listener(move |s, _, _, cx| s.bereskan_aplikasi(vec![copot.clone()], cx))))
@@ -210,16 +230,23 @@ impl Jendela {
         }
     }
 
+    /// Yang baru saja berubah mungkin masih dipakai, jadi harus dipilih sendiri.
+    pub(in crate::ui) fn bekas_disarankan(&self) -> HashSet<PathBuf> {
+        let k = self.pusat.lihat();
+        let tampil = k.aplikasi.iter().flatten().filter(|a| a.bekas && a.bisa_dibereskan() && self.filter_app.app(a));
+        tampil.filter(|a| a.peringatan().next().is_none()).map(|a| a.path.clone()).collect()
+    }
+
     /// Hanya di tab Removed: di sana beberapa aplikasi bisa dipilih sekaligus.
     pub(in crate::ui) fn bilah_aplikasi(&self, p: &Palet, cx: &mut Context<Self>) -> Option<Div> {
+        let aman = self.bekas_disarankan();
         let k = self.pusat.lihat();
-        let semua: Vec<&Aplikasi> = k.aplikasi.iter().flatten().filter(|a| self.lihat_bekas && a.bekas && a.bisa_dibereskan()).collect();
+        let semua: Vec<&Aplikasi> = k.aplikasi.iter().flatten().filter(|a| self.lihat_bekas && a.bekas && a.bisa_dibereskan() && self.filter_app.app(a)).collect();
         if semua.is_empty() {
             return None;
         }
-        // yang baru saja berubah mungkin masih dipakai, jadi harus dipilih sendiri
-        let aman: HashSet<PathBuf> = semua.iter().filter(|a| a.peringatan().next().is_none()).map(|a| a.path.clone()).collect();
         let kena: Vec<PathBuf> = semua.iter().map(|a| a.path.clone()).filter(|p| self.pilih_bekas.contains(p)).collect();
+        let hapus = kena.clone();
         let jumlah = |f: fn(&Aplikasi) -> u64| semua.iter().filter(|a| self.pilih_bekas.contains(&a.path)).map(|a| f(a)).sum::<u64>();
         let hanya_sistem = !kena.is_empty() && semua.iter().filter(|a| self.pilih_bekas.contains(&a.path)).all(|a| a.data.is_empty());
         let (u, akar) = (jumlah(Aplikasi::total), jumlah(Aplikasi::ukuran_root));
@@ -243,7 +270,12 @@ impl Jendela {
             bilah
                 .child(components::tombol(p, "pilih-semua", if kosongkan { t!("Select none") } else { t!("Select recommended ({0})", aman.len()) }, bisa_pilih).when(bisa_pilih, |d| {
                     d.on_click(cx.listener(move |s, _, _, cx| {
-                        s.pilih_bekas = if kosongkan { HashSet::new() } else { aman.clone() };
+                        s.patokan.bekas = None;
+                        if kosongkan {
+                            for path in &hapus { s.pilih_bekas.remove(path); }
+                        } else {
+                            s.pilih_bekas.extend(aman.iter().cloned());
+                        }
                         cx.notify();
                     }))
                 }))

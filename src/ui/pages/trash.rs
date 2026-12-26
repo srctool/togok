@@ -19,15 +19,22 @@ impl Jendela {
         let melihat = self.pusat.melihat_sampah();
         let k = self.pusat.lihat();
         let isi = match &k.sampah {
+            Some(Ok(isi)) if !isi.is_empty() => isi,
             None => return self.memuat(p, t!("Looking in the Trash...")),
-            Some(Err(Galat::Dilarang)) => return Self::sampah_tertutup(p),
-            Some(Err(Galat::Lain(s))) => return components::kosong(p, t!("The Trash could not be opened: {0}", s.clone())),
-            Some(Ok(isi)) if isi.is_empty() => return components::kosong(p, t!("The Trash is empty.")),
-            Some(Ok(isi)) => isi,
+            Some(_) if melihat => return self.memuat(p, t!("Checking Finder Trash...")),
+            Some(hasil) => {
+                let pesan = match hasil {
+                    Err(Galat::Dilarang) => Self::sampah_tertutup(p),
+                    Err(Galat::Lain(s)) => components::keadaan(p, "trash", t!("Couldn’t open Finder Trash"), s.clone()),
+                    Ok(_) => components::keadaan(p, "trash", t!("Finder Trash is empty"), t!("Items moved to the Trash in Finder will appear here.")),
+                };
+                return pesan.child(components::tombol(p, "ulang-trash", t!("Refresh"), true)
+                    .on_click(cx.listener(|s, _, _, _| s.pusat.muat_sampah())));
+            }
         };
         div().flex().flex_col().text_sm()
             .child(
-                div().flex().items_center().gap_3().px_3().pb_1().text_size(px(11.)).text_color(p.redup)
+                div().flex().items_center().gap_3().px_3().pb_1().keterangan().text_color(p.redup)
                     .child(div().flex_1().child(t!("Everything you moved to the Trash in Finder.").to_string()))
                     .child(if melihat {
                         self.pemutar(p, "melihat-trash")
@@ -40,15 +47,15 @@ impl Jendela {
                     .child(div().flex_1().min_w_0().truncate().child(b.nama.clone()))
                     .child(match b.ukuran {
                         Some(u) => components::ukuran(u),
-                        None => div().flex_none().text_size(px(11.)).text_color(p.redup).child(t!("size unknown").to_string()),
+                        None => div().flex_none().keterangan().text_color(p.redup).child(t!("size unknown").to_string()),
                     })
             }))
     }
 
     /// macOS belum mengizinkan; hanya pengguna yang bisa mengubahnya.
     fn sampah_tertutup(p: &Palet) -> Div {
-        components::kosong(p, t!("macOS does not let Togok see the Trash yet.")).flex().flex_col().items_center().gap_2()
-            .child(div().max_w(px(380.)).text_size(px(11.)).child(t!("Turn on Finder under {0} in System Settings > Privacy & Security > Automation, then open this page again.", crate::channel::NAME).to_string()))
+        components::keadaan(p, "trash", t!("Finder access required"),
+            t!("Turn on Finder under {0} in System Settings > Privacy & Security > Automation, then refresh.", crate::channel::NAME))
             .child(components::tombol(p, "izin-trash", t!("Open Settings"), true).on_click(|_, _, cx| cx.open_url(IZIN_AUTOMATION)))
     }
 

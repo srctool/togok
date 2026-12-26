@@ -1,10 +1,16 @@
 //! Jendela aplikasi (GPUI). Semua keputusan aman atau tidak tetap diambil oleh `safety.rs`;
 //! di sini hanya tampilan dan pilihan pengguna.
 mod components;
+mod context_menu;
+use context_menu::MenuPath;
 mod dialog;
 mod exclude;
+mod filter;
+mod search;
+mod selection;
 mod frame;
 mod loading;
+mod menu;
 mod messages;
 mod motion;
 mod navigation;
@@ -12,6 +18,9 @@ mod pages;
 mod scroll;
 mod theme;
 mod updates;
+mod window_state;
+#[cfg(test)]
+mod window_tests;
 
 use crate::apps::Aplikasi;
 use crate::history::Aksi;
@@ -47,6 +56,7 @@ struct Jendela {
     layar: Layar,
     /// Item yang sudah pernah muncul; item aman terpilih otomatis hanya saat pertama kali terlihat.
     dikenal: HashSet<Id>,
+    patokan: selection::Patokan,
     dipilih: HashSet<Id>,
     pilih_karantina: HashSet<PathBuf>,
     /// Kelompok karantina yang isinya sedang ditampilkan: (sesi, jenis).
@@ -77,6 +87,9 @@ struct Jendela {
     versi: u64,
     /// Yang tampil di Big files, dihitung sekali setiap datanya berubah.
     di_besar: HashSet<Id>,
+    filter_file: filter::Filter,
+    filter_app: filter::Filter,
+    fokus_cari: FocusHandle,
     /// Ukuran terpilih per grup.
     terpilih: [u64; N],
     jumlah_pilihan: usize,
@@ -92,11 +105,16 @@ struct Jendela {
     fokus_batal: FocusHandle,
     fokus_lanjut: FocusHandle,
     fokus_sebelum_dialog: Option<FocusHandle>,
+    letak: window_state::Catatan,
 }
 
 impl Jendela {
     fn baru(pusat: Arc<Pusat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        motion::perbarui_gerak();
         cx.observe_window_appearance(window, |_, _, cx| cx.notify()).detach();
+        // baris yang diklik hilang bersama halamannya; tanpa fokus, Escape, Tab, dan pintasan tidak sampai ke jendela
+        Self::ingat_letak(window, cx);
+        cx.on_focus_lost(window, |s, w, _| s.fokus.focus(w)).detach();
         cx.observe_window_activation(window, |s, window, cx| {
             let kembali = window.is_window_active() && !s.di_depan;
             s.di_depan = window.is_window_active();
@@ -151,6 +169,7 @@ impl Jendela {
             pusat,
             layar: Layar::Utama,
             dikenal: HashSet::new(),
+            patokan: Default::default(),
             dipilih: HashSet::new(),
             pilih_karantina: HashSet::new(),
             terbuka: HashSet::new(),
@@ -170,6 +189,9 @@ impl Jendela {
             ikon: HashMap::new(),
             versi: 0,
             di_besar: HashSet::new(),
+            filter_file: Default::default(),
+            filter_app: Default::default(),
+            fokus_cari: cx.focus_handle().tab_index(0),
             terpilih: [0; N],
             jumlah_pilihan: 0,
             disorot: None,
@@ -182,10 +204,16 @@ impl Jendela {
             fokus_batal: cx.focus_handle(),
             fokus_lanjut: cx.focus_handle(),
             fokus_sebelum_dialog: None,
+            letak: Default::default(),
         }
     }
 
     fn sinkron(&mut self, cx: &mut Context<Self>) {
+        if motion::perbarui_gerak() {
+            self.dilipat.clear();
+            self.dialog_memudar = None;
+            cx.notify();
+        }
         let pusat = self.pusat.clone();
         let k = pusat.lihat();
         if k.versi == self.versi {
@@ -206,12 +234,15 @@ impl Jendela {
         }
         self.pilih_karantina.retain(|p| k.karantina.iter().any(|c| c.isi.karantina == *p));
         let apps = k.aplikasi.as_deref().unwrap_or_default();
-        self.pilih_bekas.retain(|p| apps.iter().any(|a| a.path == *p && a.bisa_dibereskan()));
+        self.pilih_bekas.retain(|p| apps.iter().any(|a| a.bekas && a.path == *p && a.bisa_dibereskan()));
         for a in apps {
             if let Some(b) = a.ikon.as_ref().filter(|_| !self.ikon.contains_key(&a.path)) {
                 self.ikon.insert(a.path.clone(), Arc::new(Image::from_bytes(ImageFormat::Png, b.to_vec())));
             }
         }
+        self.patokan.item = self.patokan.item.filter(|id| self.dipilih.contains(id));
+        self.patokan.bekas = self.patokan.bekas.take().filter(|x| self.pilih_bekas.contains(x));
+        self.patokan.stash = self.patokan.stash.take().filter(|x| self.pilih_karantina.contains(x));
         self.di_besar = k.tampil_besar();
         self.hitung(&k);
         let terpasang = k.pembaruan.tahap == Tahap::Terpasang;
@@ -238,6 +269,7 @@ impl Jendela {
     }
 
     fn pilihan_berubah(&mut self, cx: &mut Context<Self>) {
+        self.selesai = false;
         let pusat = self.pusat.clone();
         self.hitung(&pusat.lihat());
         cx.notify();
@@ -261,6 +293,7 @@ impl Jendela {
     }
 
     fn buka(&mut self, l: Layar, cx: &mut Context<Self>) {
+        self.patokan = Default::default();
         self.arah = motion::arah(self.layar, l);
         self.posisi.insert(self.layar.nomor(), self.gulir.posisi());
         // kembali dari rincian: daftarnya masih di tempat tadi
@@ -311,7 +344,7 @@ impl Jendela {
             Layar::Developer => grup(i) == Some(DEVELOPER),
             Layar::Jenis(j) => i.jenis == self.jenis[j],
             Layar::Info => i.kategori == Kategori::Note,
-            Layar::Besar => self.di_besar.contains(&id),
+            Layar::Besar => self.di_besar.contains(&id) && self.filter_file.file(i),
             _ => false,
         }
     }
@@ -323,6 +356,7 @@ impl Jendela {
             Layar::Aplikasi => k.aplikasi.is_none(),
             Layar::Root => k.root.is_none(),
             Layar::Sampah => k.sampah.is_none(),
+            Layar::Besar => self.di_besar.is_empty(),
             _ => self.tampil_item() && !k.items.iter().any(|(id, i)| self.tampil(*id, i)),
         }
     }
@@ -369,6 +403,11 @@ impl Render for Jendela {
                 sebelum.focus(window);
             }
         }
+        let judul = self.judul_halaman();
+        let nama = format!("{} — {judul}", crate::channel::NAME);
+        if window.window_title() != nama {
+            window.set_window_title(&nama);
+        }
         let p = Palet { keyboard: self.keyboard, ..palet(window) };
         let gulir = |d: Div| self.gulir.bungkus(&p, div().id(("isi", self.layar.nomor())).px(px(12.)).pb_4().child(d)).size_full();
         let isi = match self.layar {
@@ -382,11 +421,17 @@ impl Render for Jendela {
             Layar::Riwayat => gulir(self.riwayat(&p, cx)),
             Layar::Aplikasi => gulir(self.aplikasi(&p, cx)),
             Layar::Setelan => gulir(self.setelan(&p, cx)),
-            Layar::Tindakan(n) => gulir(self.tindakan(&p, n)),
+            Layar::Tindakan(n) => gulir(self.tindakan(&p, n, cx)),
         };
-        div().size_full().relative().flex().bg(p.latar).text_color(p.teks).font_family(".SystemUIFont")
-            .track_focus(&self.fokus)
-            .on_action(cx.listener(|s, _: &Kembali, _, cx| {
+        let dasar = div().size_full().relative().flex().bg(p.latar).text_color(p.teks).font_family(".SystemUIFont").track_focus(&self.fokus);
+        self.layani_menu(dasar, window, cx)
+            .on_action(cx.listener(|s, _: &Kembali, w, cx| {
+                if s.fokus_cari.is_focused(w) && s.dialog.is_none() {
+                    s.filter_mut().input = Default::default();
+                    s.fokus.focus(w);
+                    s.hasil_berubah(cx);
+                    return;
+                }
                 if s.tutup_dialog(cx).is_none() {
                     s.buka(s.layar.induk(), cx);
                 }
@@ -410,7 +455,8 @@ impl Render for Jendela {
             .child(self.sidebar(&p, cx))
             .child(
                 div().flex_1().min_w_0().h_full().flex().flex_col()
-                    .child(self.kepala(&p, cx))
+                    .child(self.kepala(&p, judul, cx))
+                    .children(self.alat_filter(&p, cx))
                     .children(self.pesan(&p, cx))
                     .child(div().flex_1().min_h_0().overflow_hidden().child(motion::masuk((if self.belum_berisi() { "bayangan" } else { "layar" }, self.layar.nomor()), self.arah, isi)))
                     .child(self.kaki(&p, cx)),
@@ -425,7 +471,7 @@ impl Render for Kesalahan {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let p = palet(window);
         div().size_full().flex().flex_col().gap_3().p_8().pt(px(48.)).bg(p.latar).text_color(p.teks).font_family(".SystemUIFont")
-            .child(div().text_lg().font_weight(FontWeight::BOLD).child(t!("The togok config could not be read").to_string()))
+            .child(div().judul_halaman().child(t!("The togok config could not be read").to_string()))
             .child(div().text_sm().child(self.0.clone()))
             .child(div().text_sm().text_color(p.redup).child(t!("Fix that file, then open the app again. Nothing was changed.").to_string()))
     }
@@ -434,7 +480,7 @@ impl Render for Kesalahan {
 fn opsi(cx: &App, lebar: f32, tinggi: f32) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(lebar), px(tinggi)), cx))),
-        window_min_size: Some(size(px(800.), px(480.))),
+        window_min_size: Some(size(px(window_state::TERKECIL.0), px(window_state::TERKECIL.1))),
         titlebar: Some(TitlebarOptions { title: Some(crate::channel::NAME.into()), appears_transparent: true, traffic_light_position: None }),
         ..Default::default()
     }
@@ -454,7 +500,7 @@ fn umum(cx: &mut App) {
         KeyBinding::new("tab", Berikutnya, None),
         KeyBinding::new("shift-tab", Sebelumnya, None),
     ]);
-    cx.set_menus(vec![Menu { name: crate::channel::NAME.into(), items: vec![MenuItem::action(t!("Quit"), Keluar)] }]);
+    menu::pasang(cx);
     cx.on_window_closed(|cx| {
         if cx.windows().is_empty() {
             cx.quit();
@@ -474,7 +520,7 @@ pub fn jalankan(cfg: Config) -> i32 {
             }
         });
         umum(cx);
-        let o = opsi(cx, 900., 540.);
+        let o = window_state::opsi_awal(&pusat.cfg, cx);
         let hasil = cx.open_window(o, |window, cx| {
             let p = pusat.clone();
             window.on_window_should_close(cx, move |_, _| !jangan_putus(&p));

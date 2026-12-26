@@ -16,7 +16,7 @@ impl Jendela {
         };
         let (sorot, terang) = (p.jalur, p.teks);
         let d = div().pb_2().child(
-            div().id("pembaruan").flex().items_center().gap_2().h(px(TINGGI_TANDA)).px_2().rounded_md().text_size(px(11.)).text_color(p.teks).cursor_pointer().tab_index(0)
+            div().id("pembaruan").flex().items_center().gap_2().h(px(TINGGI_TANDA)).px_2().rounded_md().keterangan().text_color(p.teks).cursor_pointer().tab_index(0)
                 .hover(move |s| s.bg(sorot)).active(|s| s.opacity(0.65)).fokus(p, move |s| s.bg(sorot).text_color(terang))
                 .on_click(cx.listener(|s, _, _, cx| s.buka(Layar::Setelan, cx)))
                 .child(div().flex_none().size(px(6.)).rounded_full().bg(p.biru))
@@ -45,7 +45,7 @@ impl Jendela {
             (Tahap::Terbaru, _) => t!("You have the latest version."),
             _ => t!("See if there is a newer version."),
         };
-        let kecil = |warna: Rgba, teks: Teks| div().text_size(px(11.)).text_color(warna).child(teks.to_string());
+        let kecil = |warna: Rgba, teks: Teks| div().keterangan().text_color(warna).child(teks.to_string());
         let utama = |id: &'static str, teks: Teks| components::tombol(p, id, teks, true).bg(p.biru).border_color(p.biru).text_color(white());
         let tindakan = match x.tahap {
             Tahap::Memeriksa | Tahap::Mengunduh(_) | Tahap::Memasang | Tahap::Terpasang => None,

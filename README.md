@@ -21,6 +21,27 @@ build output of old projects, tool caches, big files, and data of apps you no lo
 
 Items marked *safe* are rebuilt automatically and are selected for you. Items that *need review* are never selected for you.
 
+### Selecting items
+
+Click a checkbox or **⌘-click** a selectable row to toggle it. **Shift-click** selects a range in the current display order. **⌘-Shift-click** adds a range to the existing selection. Developer group ranges select only safe items. Open a group to review individual items.
+
+In **Big files** and **Apps → Removed**, a filter keeps hidden selections. The footer and Stash action use only matching items. Clear the filter to see the full selection again. In **Stash**, a range skips collapsed groups. Previously checked items in those groups still count toward Restore and Delete.
+
+### Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| **⌘1** to **⌘9** | Open a page, in sidebar order |
+| **⌘,** | Settings |
+| **⌘R** | Scan again |
+| **⌘F** | Find by name or path, in Big files and Apps |
+| **⌘A** | Select everything that is safe to select at once |
+| **⌘Return** | Show the focused row in Finder |
+| **⌘Z** | Undo the last Exclude, while its message is shown |
+| **Esc** | Go back, close a dialog, or clear the search |
+
+**⌘A** adds safe items, recommended leftovers in **Apps → Removed**, or everything in **Stash**. It never selects items that need review, so in **Big files** you select them yourself.
+
 ## Install
 
 Togok runs on macOS 12 or later, on Apple silicon and Intel.

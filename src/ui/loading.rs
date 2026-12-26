@@ -11,6 +11,34 @@ fn denyut(t: f32) -> f32 {
 }
 
 impl Jendela {
+    // Pemanggil memegang kunci Keadaan. Jangan ambil kunci lagi saat menyusun tombol.
+    pub(super) fn tombol_pindai(p: &Palet, k: &Keadaan, cx: &mut Context<Self>) -> Stateful<Div> {
+        let aktif = Self::bisa_pindai(k);
+        let teks = if k.sudah_pindai || k.memindai() { t!("Scan again") } else { t!("Start scan") };
+        components::tombol(p, "pindai", teks, aktif).when(aktif, |d| d.on_click(cx.listener(|s, _, _, cx| s.pindai_lagi(cx))))
+    }
+
+    pub(super) fn bisa_pindai(k: &Keadaan) -> bool {
+        k.kerja.is_none() && !k.mengganti_aplikasi()
+    }
+
+    pub(super) fn pindai_lagi(&mut self, cx: &mut Context<Self>) {
+        self.selesai = false;
+        self.mulai(|x| x.pindai(), cx);
+    }
+
+    pub(super) fn tanpa_hasil(&self, p: &Palet, k: &Keadaan, cx: &mut Context<Self>) -> Div {
+        if k.memindai() { return self.daftar_bayangan(p); }
+        let (judul, ket) = if k.sudah_pindai {
+            (t!("No matching items"), t!("Nothing matched this category in the folders scanned. Scan again after making changes."))
+        } else if let Some((Kerja::Pindai, hasil)) = &k.hasil {
+            (t!("Scan interrupted"), hasil.gagal.clone().unwrap_or_else(|| t!("Try scanning again.")))
+        } else {
+            (t!("Ready to scan"), t!("Scan your Mac to find items to review. Scanning leaves your files in place."))
+        };
+        components::keadaan(p, "overview", judul, ket).child(Self::tombol_pindai(p, k, cx))
+    }
+
     /// Ulangi animasi selama elemennya terlihat. `f` menerima waktu dari 0 sampai 1.
     pub(super) fn berulang(&self, id: impl Into<ElementId>, lama: Duration, d: Div, f: impl Fn(Div, f32) -> Div + 'static) -> AnyElement {
         if motion::boleh_gerak() { d.with_animation(id, Animation::new(lama).repeat(), f).into_any_element() } else { f(d, 0.25).into_any_element() }
@@ -55,6 +83,6 @@ impl Jendela {
 
     /// Satu halaman yang seluruh isinya masih dimuat.
     pub(super) fn memuat(&self, p: &Palet, teks: Teks) -> Div {
-        div().flex().flex_col().gap_2().child(self.sedang(p, "memuat", teks).px_3().text_size(px(11.))).child(self.daftar_bayangan(p))
+        div().flex().flex_col().gap_2().child(self.sedang(p, "memuat", teks).px_3().keterangan()).child(self.daftar_bayangan(p))
     }
 }

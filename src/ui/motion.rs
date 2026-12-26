@@ -3,7 +3,6 @@
 use super::*;
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::OnceLock;
 use std::time::Instant;
 
 /// Untuk perubahan kecil: centang, panah, isi yang dibuka, dan dialog.
@@ -13,9 +12,29 @@ const HALAMAN: Duration = Duration::from_millis(260);
 /// Untuk ukuran: cincin, angka, dan batang.
 pub(super) const TENANG: Duration = Duration::from_millis(600);
 
+thread_local! {
+    static GERAK: Cell<bool> = const { Cell::new(true) };
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+unsafe extern "C" {
+    fn togok_reduce_motion() -> bool;
+}
+
+/// Dipanggil dari thread UI saat membuka jendela dan saat sinkronisasi.
+pub(super) fn perbarui_gerak() -> bool {
+    // SAFETY: fungsi AppKit ini hanya membaca preferensi, tanpa menyimpan referensi.
+    #[cfg(all(target_os = "macos", not(test)))]
+    let aktif = !unsafe { togok_reduce_motion() };
+    #[cfg(all(not(target_os = "macos"), not(test)))]
+    let aktif = true;
+    #[cfg(test)]
+    let aktif = false; // letak baris di uji jendela harus pasti
+    GERAK.replace(aktif) != aktif
+}
+
 pub(super) fn boleh_gerak() -> bool {
-    static BOLEH: OnceLock<bool> = OnceLock::new();
-    *BOLEH.get_or_init(|| run("/usr/bin/defaults", ["read", "com.apple.universalaccess", "reduceMotion"], 5).1.trim() != "1")
+    GERAK.get()
 }
 
 /// Beberapa angka yang bergerak bersama ke tujuannya. Jika tujuannya berubah di tengah jalan,
@@ -34,7 +53,9 @@ impl<const M: usize> Perjalanan<M> {
     }
 
     fn tuju(&mut self, ke: [f32; M], kini: Instant) {
-        if ke != self.ke {
+        if !boleh_gerak() {
+            *self = Self::diam(ke, self.lama, kini);
+        } else if ke != self.ke {
             (self.dari, self.ke, self.mulai) = (self.di(kini).0, ke, kini);
         }
     }
@@ -102,8 +123,8 @@ pub(super) fn bergerak<E: IntoElement, const M: usize>(
 ) -> Ingat<impl Copy + 'static> {
     let susun: Susun<Perjalanan<M>> = Box::new(move |s, window| {
         let kini = Instant::now();
-        let mut s = s.unwrap_or_else(|| Perjalanan::diam(awal.filter(|_| boleh_gerak()).unwrap_or(ke), lama, kini));
-        if boleh_gerak() { s.tuju(ke, kini) } else { s = Perjalanan::diam(ke, lama, kini) }
+        let mut s = s.unwrap_or_else(|| Perjalanan::diam(awal.unwrap_or(ke), lama, kini));
+        s.tuju(ke, kini);
         let (nilai, sampai) = s.di(kini);
         if !sampai {
             window.request_animation_frame();
@@ -128,7 +149,7 @@ pub(super) fn lipatan(id: impl Into<ElementId>, terbuka: bool, baru: bool, gulir
         let kini = Instant::now();
         let awal = if baru && boleh_gerak() { 1. - ke } else { ke };
         let mut s = s.unwrap_or_else(|| Lipatan { gerak: Perjalanan::diam([awal], CEPAT, kini), tinggi: Rc::default() });
-        if boleh_gerak() { s.gerak.tuju([ke], kini) } else { s.gerak = Perjalanan::diam([ke], CEPAT, kini) }
+        s.gerak.tuju([ke], kini);
         let ([t], sampai) = s.gerak.di(kini);
         let luar = div().flex_none().flex().flex_col().child(isi);
         if sampai && terbuka {
@@ -183,6 +204,11 @@ pub(super) fn arah(dari: Layar, ke: Layar) -> (f32, f32) {
 impl Jendela {
     /// Tandai sebuah lipatan baru dibuka atau ditutup. Isinya tetap digambar sampai selesai menutup.
     pub(super) fn lipat(&mut self, id: ElementId, cx: &mut Context<Self>) {
+        if !boleh_gerak() || self.keyboard {
+            self.dilipat.remove(&id);
+            cx.notify();
+            return;
+        }
         let kini = Instant::now();
         self.dilipat.insert(id.clone(), kini);
         Self::setelah_gerak(cx, move |s| {
@@ -227,6 +253,22 @@ mod uji {
         // tujuan yang sama tidak mengulang geraknya
         g.tuju([0., 10.], ms(300));
         assert_eq!(g.di(ms(300)), ([0., 10.], true));
+    }
+
+    #[test]
+    fn reduce_motion_menyelesaikan_gerak_yang_berlangsung() {
+        let t = Instant::now();
+        let mut g = Perjalanan::diam([0.], super::TENANG, t);
+        g.tuju([1.], t);
+        let kini = t + super::CEPAT;
+        assert!(!g.di(kini).1);
+        let sebelumnya = super::GERAK.replace(false);
+        g.tuju([1.], kini);
+        let hasil = g.di(kini);
+        g.tuju([2.], kini);
+        super::GERAK.set(sebelumnya);
+        assert_eq!(hasil, ([1.], true));
+        assert_eq!(g.di(kini), ([2.], true));
     }
 
     #[test]

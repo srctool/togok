@@ -7,17 +7,32 @@ impl Jendela {
         let sibuk = self.sibuk();
         let k = self.pusat.lihat();
         if k.karantina.is_empty() {
-            return components::kosong(p, t!("The stash is empty."));
+            return components::keadaan(p, "stash", t!("Stash is empty"), t!("Items you move here can be restored until you delete them."))
+                .child(components::tombol(p, "lihat-utama", t!("Go to Overview"), true)
+                    .on_click(cx.listener(|s, _, _, cx| s.buka(Layar::Utama, cx))));
         }
         let total: u64 = k.karantina.iter().map(|c| c.isi.ukuran).sum();
         let mut d = div().flex().flex_col().text_sm()
             .child(div().px_3().text_color(p.redup).child(t!("{0} · {1} still on disk. Delete to free space.", item(k.karantina.len()), ukuran_ui(total)).to_string()));
         let mut sesi: Vec<&PathBuf> = k.karantina.iter().map(|c| &c.sesi).collect();
         sesi.dedup();
+        let daftar_sesi: Vec<_> = sesi.into_iter().rev().map(|s| {
+            (s, per_jenis(k.karantina.iter().filter(|c| c.sesi == *s)))
+        }).collect();
+        // Baris dari kelompok tertutup tidak masuk rentang, termasuk saat animasi penutupan.
+        let mut urutan = Vec::new();
+        for (s, kelompok) in &daftar_sesi {
+            for (jenis, isi) in kelompok {
+                if isi.len() == 1 || self.terbuka.contains(&((*s).clone(), jenis.clone())) {
+                    urutan.extend(isi.iter().map(|c| c.isi.karantina.clone()));
+                }
+            }
+        }
+        let urutan: Arc<[PathBuf]> = urutan.into();
         let (mut nomor, mut kelompok) = (0usize, 0usize);
-        for s in sesi.into_iter().rev() {
-            d = d.child(div().px_3().pt_3().pb_1().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(p.redup).child(judul_sesi(&nama(s))));
-            for (jenis, isi) in per_jenis(k.karantina.iter().filter(|c| c.sesi == *s)) {
+        for (s, grup) in daftar_sesi {
+            d = d.child(components::judul_bagian(p.redup, judul_sesi(&nama(s))));
+            for (jenis, isi) in grup {
                 let tunggal = isi.len() == 1;
                 let kunci = (s.clone(), jenis.clone());
                 let terbuka = tunggal || self.terbuka.contains(&kunci);
@@ -41,6 +56,7 @@ impl Jendela {
                             }))
                             .child(div().id(("pilih-kelompok", kelompok)).tab_index(0).fokus(p, move |s| s.bg(fokus)).child(components::kotak(p, tanda)).on_click(cx.listener(move |s, _, _, cx| {
                                 cx.stop_propagation();
+                                s.patokan.stash = None;
                                 let ada = semua.iter().any(|x| s.pilih_karantina.contains(x));
                                 for x in &semua {
                                     if ada { s.pilih_karantina.remove(x) } else { s.pilih_karantina.insert(x.clone()) };
@@ -48,8 +64,8 @@ impl Jendela {
                                 cx.notify();
                             })))
                             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(jenis.clone()))
-                            .when(risiko > 0, |d| d.child(div().text_color(p.galat).child(t!("{0} local-only", risiko).to_string())))
-                            .child(div().flex_none().text_size(px(11.)).text_color(p.redup).child(item(isi.len()).to_string()))
+                            .when(risiko > 0, |d| d.child(components::status(p.galat, t!("{0} local-only", risiko))))
+                            .child(div().flex_none().keterangan().text_color(p.redup).child(item(isi.len()).to_string()))
                             .child(components::ukuran(isi.iter().map(|c| c.isi.ukuran).sum()))
                             .child(div().flex_none().w(px(46.)).flex().justify_end().child(components::panah(p, terbuka))),
                     );
@@ -58,23 +74,24 @@ impl Jendela {
                 for c in isi.into_iter().filter(|_| terbuka || bergerak) {
                     nomor += 1;
                     let (a, b, terang) = (c.isi.karantina.clone(), c.isi.karantina.clone(), p.teks);
+                    let urutan = urutan.clone();
                     let terkunci = sibuk || c.isi.terhapus_sebagian;
                     let dicentang = if self.pilih_karantina.contains(&a) { "✓" } else { "" };
                     daftar = daftar.child(
                         components::petunjuk(components::baris_tipis(p, ElementId::Path(a.as_path().into())), self.pusat.cfg.singkat(&c.isi.asal).into()).when(!tunggal, |d| d.pl(px(34.)))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                if !s.pilih_karantina.remove(&a) {
-                                    s.pilih_karantina.insert(a.clone());
-                                }
+                            .menu_path(&a, false, cx)
+                            .on_click(cx.listener(move |s, ev: &ClickEvent, _, cx| {
+                                if !terbuka { return; }
+                                selection::pilih(&mut s.pilih_karantina, &mut s.patokan.stash, &urutan, &a, ev.modifiers());
                                 cx.notify();
                             }))
                             .child(components::kotak(p, dicentang))
                             .child(div().flex_1().min_w_0().truncate().text_color(p.redup).child(components::path(p, jalur_ringkas(&self.pusat.cfg.singkat(&c.isi.asal)))))
-                            .when(c.isi.berisiko, |d| d.child(div().flex_none().text_color(p.galat).child(t!("Local-only work").to_string())))
-                            .when(c.isi.terhapus_sebagian, |d| d.child(div().flex_none().text_size(px(11.)).text_color(p.galat).child(t!("partly deleted").to_string())))
+                            .when(c.isi.berisiko, |d| d.child(components::status(p.galat, t!("Local-only work"))))
+                            .when(c.isi.terhapus_sebagian, |d| d.child(components::status(p.galat, t!("Partly deleted"))))
                             .child(components::ukuran(c.isi.ukuran))
                             .child(
-                                div().id(("pulih", nomor)).flex_none().w(px(46.)).text_right().text_size(px(11.)).text_color(p.redup).child(t!("Restore").to_string())
+                                div().id(("pulih", nomor)).flex_none().w(px(46.)).text_right().keterangan().text_color(p.redup).child(t!("Restore").to_string())
                                     .when(terkunci, |d| d.opacity(0.45))
                                     .when(!terkunci, |d| {
                                         d.cursor_pointer().tab_index(0).hover(move |s| s.text_color(terang)).fokus(p, move |s| s.text_color(terang))
@@ -119,6 +136,7 @@ impl Jendela {
         }
         let pilih = components::tombol(p, "semua-stash", if penuh { t!("Deselect all") } else { t!("Select all {0}", semua.len()) }, kerja.is_none())
             .when(kerja.is_none(), |d| d.on_click(cx.listener(move |s, _, _, cx| {
+                s.patokan.stash = None;
                 s.pilih_karantina.clear();
                 if !penuh { s.pilih_karantina.extend(semua.iter().cloned()); }
                 cx.notify();
@@ -149,7 +167,7 @@ impl Jendela {
         let rincian = div().id("rincian-hapus").flex().flex_col().children(kena.iter().map(|c| {
             div().flex_none().py_1().text_sm()
                 .child(div().text_color(if c.isi.berisiko { p.galat } else { p.teks }).child(self.pusat.cfg.singkat(&c.isi.asal)))
-                .child(div().text_color(p.redup).text_size(px(11.)).child(format!("{} · {}", judul_sesi(&nama(&c.sesi)), ukuran_ui(c.isi.ukuran))))
+                .child(div().text_color(p.redup).keterangan().child(format!("{} · {}", judul_sesi(&nama(&c.sesi)), ukuran_ui(c.isi.ukuran))))
                 .when(c.isi.berisiko, |d| d.child(div().text_color(p.galat).child(t!("Local-only work").to_string())))
         }));
         IsiDialog {

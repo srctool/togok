@@ -13,12 +13,12 @@ impl Jendela {
         };
         div().flex().flex_col()
             .child(
-                div().flex().items_center().gap_3().px_3().pb_1().text_size(px(11.)).text_color(p.redup)
+                div().flex().items_center().gap_3().px_3().pb_1().keterangan().text_color(p.redup)
                     .child(ket.flex_1())
                     .child(components::tautan(p, "ubah-batas", t!("Change size")).on_click(cx.listener(|s, _, _, cx| s.buka(Layar::Setelan, cx))))
                     .when(!mencari, |d| d.child(components::tautan(p, "cari-lagi", t!("Refresh")).on_click(cx.listener(|s, _, _, _| s.pusat.cari_besar())))),
             )
             .when(ada, |d| d.child(self.rincian(p, cx)))
-            .when(!ada, |d| d.child(if mencari { self.daftar_bayangan(p) } else { components::kosong(p, t!("No files that big.")) }))
+            .when(!ada, |d| d.child(if mencari { self.daftar_bayangan(p) } else { components::keadaan(p, "bigfiles", t!("No files at this size"), t!("Choose Change size to lower the {0} MB threshold, or refresh after adding files.", batas.to_string())) }))
     }
 }

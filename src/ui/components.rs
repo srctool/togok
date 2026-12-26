@@ -33,7 +33,7 @@ pub(super) fn tombol_ikon(p: &Palet, id: impl Into<ElementId>, ikon: &'static st
     let (garis, fokus) = (p.garis, p.biru);
     let d = div().id(id).flex_none().p(px(4.)).rounded_md().bg(p.sorot).border_1().border_color(p.sorot).cursor_pointer().tab_index(0)
         .hover(move |s| s.border_color(garis).bg(garis)).active(|s| s.opacity(0.65)).fokus(p, move |s| s.border_color(fokus))
-        .child(svg().path(ikon).size(px(14.)).text_color(p.teks));
+        .child(svg().path(ikon).flex_none().size(px(IKON)).text_color(p.teks));
     petunjuk(d, keterangan)
 }
 
@@ -50,6 +50,12 @@ pub(super) fn tombol_isi(p: &Palet, id: impl Into<ElementId>, teks: impl Into<Sh
 
 /// Latar angka di atas tombol berwarna.
 pub(super) const DI_ATAS_WARNA: u32 = 0xffffff3d;
+
+/// Aksi utama yang sama untuk Overview dan daftar hasil pindai.
+pub(super) fn tombol_stash(p: &Palet, n: usize, aktif: bool) -> Stateful<Div> {
+    let tombol = tombol_isi(p, "simpan", t!("Move to Stash"), p.biru, aktif);
+    berangka(tombol, n, rgba(DI_ATAS_WARNA))
+}
 
 /// Tambahkan jumlah yang akan kena ke sebuah tombol, misalnya "Delete 3".
 pub(super) fn berangka(tombol: Stateful<Div>, n: usize, latar: Rgba) -> Stateful<Div> {
@@ -95,8 +101,28 @@ pub(super) fn path(p: &Palet, s: String) -> StyledText {
     StyledText::new(s).with_highlights([(potong..akhir, tebal)])
 }
 
+pub(super) fn judul_bagian(warna: Rgba, teks: String) -> Div {
+    div().px_3().pt_3().pb_1().keterangan().font_weight(FontWeight::SEMIBOLD).text_color(warna).child(teks)
+}
+
+/// Label tetap terbaca tanpa mengandalkan warna atau ikon.
+pub(super) fn status(warna: Rgba, teks: Teks) -> Div {
+    div().flex_none().whitespace_nowrap().rounded_md().px(px(6.)).py(px(1.))
+        .keterangan().font_weight(FontWeight::MEDIUM).text_color(warna)
+        .bg(latar_status(warna)).child(teks.to_string())
+}
+
 pub(super) fn ukuran(u: u64) -> Div {
     div().flex_none().w(px(62.)).text_right().text_sm().font_weight(FontWeight::MEDIUM).child(ukuran_ui(u))
+}
+
+/// Tampilan tanpa daftar. Sisakan tempat untuk tindakan yang sesuai halaman.
+pub(super) fn keadaan(p: &Palet, ikon: &'static str, judul: Teks, penjelasan: Teks) -> Div {
+    div().py_8().px_4().flex().flex_col().items_center().gap_2().text_center()
+        .child(div().flex_none().size(px(40.)).rounded_full().bg(p.sorot).flex().items_center().justify_center()
+            .child(svg().path(ikon).size(px(20.)).text_color(p.redup)))
+        .child(div().text_color(p.teks).font_weight(FontWeight::SEMIBOLD).child(judul.to_string()))
+        .child(div().max_w(px(360.)).keterangan().text_color(p.redup).child(penjelasan.to_string()))
 }
 
 pub(super) fn kosong(p: &Palet, teks: Teks) -> Div {
@@ -110,7 +136,7 @@ pub(super) fn batang(p: &Palet, isi: f32, warna: Rgba) -> Div {
 
 pub(super) fn baris_tipis(p: &Palet, id: impl Into<ElementId>) -> Stateful<Div> {
     let (sorot, tekan) = (p.sorot, p.garis);
-    div().id(id).flex_none().flex().items_center().gap_3().h(px(26.)).px_3().rounded_lg()
+    div().id(id).flex_none().flex().items_center().gap_3().h(px(TINGGI_BARIS)).px_3().rounded_lg()
         .cursor_pointer().tab_index(0).hover(move |s| s.bg(sorot)).active(move |s| s.bg(tekan)).fokus(p, move |s| s.bg(sorot))
 }
 

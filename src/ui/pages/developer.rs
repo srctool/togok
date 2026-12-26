@@ -1,7 +1,47 @@
 //! Developer: satu baris per jenis proyek.
 use super::*;
 
+fn kolom() -> Div {
+    div().flex_none().w(px(88.)).text_right().whitespace_nowrap()
+}
+
+fn angka(ukuran: u64, tersedia: bool) -> Div {
+    let teks = if tersedia { ukuran_ui(ukuran) } else { "—".into() };
+    kolom().font_family("Menlo").text_size(px(12.)).child(teks)
+}
+
+fn pilihan(isi: &[(&Id, &Item)], dipilih: &HashSet<Id>) -> (usize, u64) {
+    isi.iter().filter(|(id, _)| dipilih.contains(id))
+        .fold((0, 0), |(n, total), (_, i)| (n + 1, total + i.ukuran))
+}
+
 impl Jendela {
+    fn pilih_jenis(&mut self, urutan: &[usize], j: usize, tombol: Modifiers, cx: &mut Context<Self>) {
+        if !tombol.shift {
+            self.patokan.jenis = Some(j);
+            let nama = self.jenis[j].clone();
+            self.centang(|i| grup(i) == Some(DEVELOPER) && i.jenis == nama, Layar::Jenis(j), cx);
+            return;
+        }
+        let baris = selection::rentang(urutan, self.patokan.jenis.as_ref(), &j);
+        let tujuan = baris.unwrap_or(std::slice::from_ref(&j));
+        if baris.is_none() { self.patokan.jenis = Some(j); }
+        // Seleksi kelompok hanya mengubah item aman. Pertahankan pilihan manual.
+        let nama: HashSet<_> = tujuan.iter().map(|&n| &self.jenis[n]).collect();
+        let k = self.pusat.lihat();
+        for (id, i) in &k.items {
+            if grup(i) != Some(DEVELOPER) || !i.bisa() || i.level != Level::Aman { continue; }
+            if nama.contains(&i.jenis) {
+                self.dipilih.insert(*id);
+            } else if !tombol.platform && baris.is_some() {
+                self.dipilih.remove(id);
+            }
+        }
+        drop(k);
+        self.pilihan_berubah(cx);
+    }
+
+
     /// Satu baris per jenis proyek, terbesar dulu. Ukuran pilihan ditampilkan bersama totalnya.
     pub(in crate::ui) fn developer(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
         let k = self.pusat.lihat();
@@ -14,17 +54,26 @@ impl Jendela {
         }
         if baris.is_empty() {
             // yang sedang diperiksa disebut di kotak pesan
-            return if k.memindai() { self.daftar_bayangan(p) } else { components::kosong(p, t!("Nothing to clean")) };
+            return self.tanpa_hasil(p, &k, cx);
         }
         baris.sort_by_key(|b| std::cmp::Reverse(b.1));
         let (sorot, tekan) = (p.sorot, p.garis);
         let total = ukuran_ui(baris.iter().map(|b| b.1).sum());
-        let mut d = div().flex().flex_col().gap_1().child(
-            div().px_3().pb_1().text_size(px(11.)).text_color(p.redup).child(t!("{0} in total. Build folders of active projects are never selected for you.", total).to_string()),
-        );
+        let baris_dasar = || div().flex_none().flex().items_center().gap_3().px_3();
+        let mut d = div().flex().flex_col().gap_1()
+            .child(div().px_3().pb_1().keterangan().text_color(p.redup)
+                .child(t!("{0} available. Build folders of active projects are never selected for you.", total).to_string()))
+            .child(baris_dasar().py_1().border_b_1().border_color(p.garis)
+                .keterangan().font_weight(FontWeight::MEDIUM).text_color(p.redup)
+                .child(div().flex_1().child(t!("Technology").to_string()))
+                .child(kolom().child(t!("Selected").to_string()))
+                .child(kolom().child(t!("Available").to_string()))
+                .child(div().flex_none().w(px(12.)))); // ruang untuk panah
+        let urutan: Arc<[usize]> = baris.iter().map(|b| b.0).collect();
         for (j, u, isi, dipakai) in baris {
-            let n = isi.iter().filter(|(id, _)| self.dipilih.contains(id)).count();
-            let pilih: u64 = isi.iter().filter(|(id, _)| self.dipilih.contains(id)).map(|(_, i)| i.ukuran).sum();
+            let daftar = urutan.clone();
+            let kotak = urutan.clone();
+            let (n, pilih) = pilihan(&isi, &self.dipilih);
             let centang = n > 0 || isi.iter().any(|(_, i)| i.level == Level::Aman);
             let tanda = if n == 0 { "" } else if n == isi.len() { "✓" } else { "–" };
             let jumlah = |f: fn(&Item) -> bool| isi.iter().filter(|(_, i)| f(i)).count();
@@ -37,25 +86,48 @@ impl Jendela {
             ];
             let ket = Teks::gabung(bagian.into_iter().filter(|b| b.0 > 0).map(|(n, satu, banyak)| if n == 1 { satu } else { banyak }).collect(), ", ");
             d = d.child(
-                div().id(("jenis", j)).flex_none().flex().items_center().gap_3().px_3().py(px(5.)).rounded_lg()
+                baris_dasar().id(("jenis", j)).debug_selector(|| format!("jenis:{}", self.jenis[j])).py(px(6.)).rounded_lg()
                     .cursor_pointer().tab_index(0).hover(move |s| s.bg(sorot)).active(move |s| s.bg(tekan)).fokus(p, move |s| s.bg(sorot))
-                    .on_click(cx.listener(move |s, _, _, cx| s.buka(Layar::Jenis(j), cx)))
-                    .child(div().id(("centang-jenis", j)).p_1().when(!centang, |d| d.child(div().size(px(15.)))).when(centang, |d| d.tab_index(0).fokus(p, move |s| s.bg(sorot)).child(components::kotak(p, tanda)).on_click(cx.listener(move |s, _, _, cx| {
+                    .on_click(cx.listener(move |s, ev: &ClickEvent, _, cx| {
+                        let tombol = ev.modifiers();
+                        if centang && (tombol.shift || tombol.platform) {
+                            s.pilih_jenis(&daftar, j, tombol, cx);
+                        } else {
+                            s.buka(Layar::Jenis(j), cx);
+                        }
+                    }))
+                    .child(div().id(("centang-jenis", j)).p_1().when(!centang, |d| d.child(div().size(px(15.)))).when(centang, |d| d.tab_index(0).fokus(p, move |s| s.bg(sorot)).child(components::kotak(p, tanda)).on_click(cx.listener(move |s, ev: &ClickEvent, _, cx| {
                         cx.stop_propagation();
-                        let nama = s.jenis[j].clone();
-                        s.centang(|i| grup(i) == Some(DEVELOPER) && i.jenis == nama, Layar::Jenis(j), cx);
+                        s.pilih_jenis(&kotak, j, ev.modifiers(), cx);
                     }))))
                     .child(
                         div().flex_1().min_w_0()
-                            .child(div().font_weight(FontWeight::MEDIUM).child(self.jenis[j].clone()))
-                            .child(div().truncate().text_size(px(11.)).text_color(p.redup).child(ket.to_string())),
+                            .child(div().truncate().font_weight(FontWeight::MEDIUM).child(self.jenis[j].clone()))
+                            .child(div().truncate().keterangan().text_color(p.redup).child(ket.to_string())),
                     )
-                    .when(u > 0, |d| d.child(div().flex_none().flex().flex_col().items_end()
-                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(t!("{0} selected", ukuran_ui(pilih)).to_string()))
-                        .child(div().text_size(px(11.)).text_color(p.redup).child(t!("of {0}", ukuran_ui(u)).to_string()))))
+                    .child(angka(pilih, !isi.is_empty()).text_color(if n > 0 { p.teks } else { p.redup }))
+                    .child(angka(u, !isi.is_empty()).text_color(p.redup))
                     .child(components::panah(p, false)),
             );
         }
         d
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HashSet, Item, Kategori, Level, pilihan};
+
+    #[test]
+    fn ukuran_pilihan_hanya_mengikuti_baris_aktif() {
+        let mut a = Item::baru(Kategori::Dev, "/demo/build".into(), Level::Aman, "");
+        a.ukuran = 42;
+        let mut b = a.clone();
+        b.ukuran = 17;
+        let isi = [(&1, &a), (&2, &b)];
+        assert_eq!(pilihan(&isi, &HashSet::from([3])), (0, 0));
+        assert_eq!(pilihan(&isi, &HashSet::from([2, 3])), (1, 17));
+        assert_eq!(pilihan(&isi, &HashSet::from([1, 2])), (2, 59));
+        assert_eq!(pilihan(&[], &HashSet::from([1])), (0, 0));
     }
 }

@@ -6,21 +6,23 @@ impl Jendela {
     pub(in crate::ui) fn riwayat(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
         let k = self.pusat.lihat();
         if k.riwayat.is_empty() {
-            return components::kosong(p, t!("No history yet. Everything you stash, restore, or delete is recorded here."));
+            return components::keadaan(p, "history", t!("No history yet"), t!("When you stash, restore, or delete items, the details appear here."))
+                .child(components::tombol(p, "lihat-stash", t!("Open Stash"), true)
+                    .on_click(cx.listener(|s, _, _, cx| s.buka(Layar::Karantina, cx))));
         }
         let mut d = div().flex().flex_col().text_sm();
         let mut hari = String::new();
         for (n, t) in k.riwayat.iter().enumerate().rev() {
             let (tgl, jam) = (tanggal(t.waktu), waktu(t.waktu));
             if hari != tgl {
-                d = d.child(div().px_3().pt_3().pb_1().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(p.redup).child(tgl.clone()));
+                d = d.child(components::judul_bagian(p.redup, tgl.clone()));
                 hari = tgl;
             }
             let (teks, warna) = components::selisih(p, t.aksi, t.ukuran());
             d = d.child(
                 components::baris_tipis(p, ("tindakan", n)).on_click(cx.listener(move |s, _, _, cx| s.buka(Layar::Tindakan(n), cx)))
                     .child(div().flex_1().min_w_0().truncate().child(t.judul()))
-                    .child(div().flex_none().text_size(px(11.)).text_color(p.redup).child(jam[jam.len().saturating_sub(5)..].to_string()))
+                    .child(div().flex_none().keterangan().text_color(p.redup).child(jam[jam.len().saturating_sub(5)..].to_string()))
                     .child(div().flex_none().w(px(66.)).text_right().text_color(warna).child(teks))
                     .child(components::panah(p, false)),
             );
@@ -29,14 +31,14 @@ impl Jendela {
     }
 
     /// Isi satu tindakan, seperti diff.
-    pub(in crate::ui) fn tindakan(&self, p: &Palet, n: usize) -> Div {
+    pub(in crate::ui) fn tindakan(&self, p: &Palet, n: usize, cx: &Context<Self>) -> Div {
         let k = self.pusat.lihat();
         let Some(t) = k.riwayat.get(n) else { return components::kosong(p, t!("Nothing here.")) };
         let (teks, warna) = components::selisih(p, t.aksi, t.ukuran());
         let mut d = div().flex().flex_col().text_sm().child(
             div().px_3().pb_3().flex().flex_col().gap(px(2.))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(t.judul()))
-                .child(div().flex().gap_3().text_size(px(11.)).text_color(p.redup).child(waktu(t.waktu)).child(div().text_color(warna).child(teks))),
+                .child(div().flex().gap_3().keterangan().text_color(p.redup).child(waktu(t.waktu)).child(div().text_color(warna).child(teks))),
         );
         for b in &t.isi {
             let nasib = match crate::history::setelahnya(&k.riwayat, n, &b.path) {
@@ -47,13 +49,14 @@ impl Jendela {
             };
             d = d.child(
                 div().flex().items_center().gap_3().px_3().py(px(4.)).border_t_1().border_color(p.garis)
+                    .menu_path(&b.path, false, cx)
                     .child(div().flex_none().w(px(8.)).font_family("Menlo").text_color(warna).child(t.aksi.tanda()))
                     .child(
                         div().flex_1().min_w_0().text_color(p.redup)
                             .child(div().truncate().child(components::path(p, self.pusat.cfg.singkat(&b.path))))
-                            .child(div().text_size(px(11.)).truncate().child(if b.reason.is_empty() { b.kind.clone() } else { format!("{}: {}", b.kind, b.reason) })),
+                            .child(div().keterangan().truncate().child(if b.reason.is_empty() { b.kind.clone() } else { format!("{}: {}", b.kind, b.reason) })),
                     )
-                    .children(nasib.map(|x| div().flex_none().text_size(px(11.)).text_color(p.redup).child(x.to_string())))
+                    .children(nasib.map(|x| div().flex_none().keterangan().text_color(p.redup).child(x.to_string())))
                     .child(components::ukuran(b.size)),
             );
         }

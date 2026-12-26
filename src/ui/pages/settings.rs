@@ -19,7 +19,7 @@ impl Jendela {
             .child(
                 div().flex_1().min_w_0()
                     .child(div().font_weight(FontWeight::MEDIUM).child(t!("Big files").to_string()))
-                    .child(div().text_size(px(11.)).text_color(p.redup).child(t!("Smallest file to list, in MB.").to_string())),
+                    .child(div().keterangan().text_color(p.redup).child(t!("Smallest file to list, in MB.").to_string())),
             )
             .child(div().flex_none().flex().gap_1().children(pilihan.into_iter().map(|mb| {
                 components::tombol(p, ("batas", mb as usize), mb.to_string(), true).when(mb == kini, |d| d.bg(p.biru).border_color(p.biru).text_color(white()))
@@ -38,7 +38,7 @@ impl Jendela {
                 .child(
                     div().flex_1().min_w_0()
                         .child(div().font_weight(FontWeight::MEDIUM).child(t!("Exclude").to_string()))
-                        .child(div().text_size(px(11.)).text_color(p.redup).child(t!("Never scanned, stashed, or uninstalled. In the dialog, press Cmd+Shift+. to see hidden items.").to_string())),
+                        .child(div().keterangan().text_color(p.redup).child(t!("Never scanned, stashed, or uninstalled. In the dialog, press Cmd+Shift+. to see hidden items.").to_string())),
                 )
                 .child(components::tombol(p, "tambah-kecuali", t!("Add..."), true).on_click(cx.listener(|s, _, _, cx| s.pilih_kecuali(cx)))),
         );
@@ -48,12 +48,13 @@ impl Jendela {
         for (n, x) in daftar.into_iter().enumerate() {
             let (ada, lihat) = (x.exists(), x.clone());
             d = d.child(
-                div().flex().items_center().gap_3().px_3().py(px(5.)).border_t_1().border_color(p.garis)
+                div().flex().items_center().gap_3().px_3().py(px(6.)).border_t_1().border_color(p.garis)
+                    .menu_path(&x, true, cx)
                     .child(div().flex_1().min_w_0().truncate().text_color(p.redup).child(components::path(p, self.pusat.cfg.singkat(&x))))
                     .child(if ada {
                         components::petunjuk(components::tombol(p, ("lihat-kecuali", n), t!("Show"), true), t!("Show in Finder")).on_click(move |_, _, cx| cx.reveal_path(&lihat)).into_any_element()
                     } else {
-                        div().flex_none().text_size(px(11.)).text_color(p.kuning).child(t!("not found").to_string()).into_any_element()
+                        components::status(p.kuning, t!("Not found")).into_any_element()
                     })
                     .child(components::tombol(p, ("hapus-kecuali", n), t!("Remove"), true).on_click(cx.listener(move |s, _, _, cx| {
                         s.root_diminta = false;
@@ -64,12 +65,9 @@ impl Jendela {
         }
         d.when(perlu, |d| {
             d.child(
-                div().flex().items_center().gap_3().px_3().pt_3().text_size(px(11.)).text_color(p.redup)
+                div().flex().items_center().gap_3().px_3().pt_3().keterangan().text_color(p.redup)
                     .child(div().flex_1().child(t!("Scan again to include what you removed from this list.").to_string()))
-                    .child(components::tombol(p, "pindai-lagi", t!("Scan again"), true).on_click(cx.listener(|s, _, _, cx| {
-                        s.selesai = false;
-                        s.mulai(|x| x.pindai(), cx);
-                    }))),
+                    .child(components::tombol(p, "pindai-lagi", t!("Scan again"), true).on_click(cx.listener(|s, _, _, cx| s.pindai_lagi(cx)))),
             )
         })
     }

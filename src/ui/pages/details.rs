@@ -2,17 +2,25 @@
 use super::*;
 
 /// Tempat memberi izin untuk folder yang ditutup macOS.
-const IZIN_DISK: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
+pub(super) const IZIN_DISK: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
 
 impl Jendela {
     pub(in crate::ui) fn rincian(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
         let k = self.pusat.lihat();
         let mut isi: Vec<(&Id, &Item)> = k.items.iter().filter(|(id, i)| self.tampil(**id, i)).collect();
+        if isi.is_empty() && self.layar == Layar::Besar && self.filter_file.aktif() {
+            return self.kosong_filter(p);
+        }
         if isi.is_empty() {
-            return if k.memindai() { self.daftar_bayangan(p) } else { components::kosong(p, t!("Nothing here.")) };
+            return self.tanpa_hasil(p, &k, cx);
         }
         let bagian = |i: &Item| (i.level == Level::Catatan, i.dipakai.is_some(), i.level, i.terkunci, i.diabaikan, i.berisiko, i.kategori == Kategori::Active);
-        isi.sort_by_key(|(_, i)| (bagian(i), std::cmp::Reverse(i.ukuran)));
+        if self.layar == Layar::Besar {
+            self.filter_file.urut_file(&mut isi);
+        } else {
+            isi.sort_by_key(|(id, i)| (bagian(i), std::cmp::Reverse(i.ukuran), **id));
+        }
+        let urutan: Arc<[Id]> = isi.iter().filter(|(_, i)| i.bisa()).map(|(id, _)| **id).collect();
         let kecuali = self.pusat.cfg.kecuali.daftar();
         let mut d = div().flex().flex_col();
         let mut level = None;
@@ -24,25 +32,26 @@ impl Jendela {
                     _ if i.terkunci => (t!("Blocked by macOS"), p.kuning),
                     _ if i.diabaikan => (t!("Ignored, not scanned"), p.redup),
                     _ if i.berisiko => (t!("Has work that exists only on this Mac"), p.galat),
-                    Level::Aman => (t!("Safe, rebuilt automatically"), p.redup),
+                    Level::Aman => (t!("Safe, rebuilt automatically"), p.hijau),
                     Level::Tinjau if i.kategori == Kategori::Active => (t!("In active projects, the next build takes longer"), p.kuning),
                     Level::Tinjau => (t!("Needs your review"), p.kuning),
                     Level::Catatan if i.kategori == Kategori::Active => (t!("In active projects, protected"), p.redup),
                     Level::Catatan => (t!("Information only, cannot be selected"), p.redup),
                 };
-                d = d.child(div().px_3().pt_3().pb_1().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(tulisan).child(judul.to_string()));
+                d = d.child(components::judul_bagian(tulisan, judul.to_string()));
             }
             let (id, bisa, lokasi, sorot) = (*id, i.bisa(), i.path.clone(), p.sorot);
+            let boleh_kecuali = i.level != Level::Catatan || kecuali.contains(&i.path);
             let dicentang = if self.dipilih.contains(&id) { "✓" } else { "" };
             let ket = if i.terakhir.is_empty() || i.diabaikan || i.terkunci { i.alasan.to_string() } else { format!("{} ({})", i.alasan, i.terakhir) };
             let folder = self.layar == Layar::Besar && i.folder;
             d = d.child(
-                div().id(("item", id as usize)).group(BARIS).flex().items_center().gap_3().px_3().py(px(5.)).rounded_lg()
+                div().id(("item", id as usize)).group(BARIS).flex().items_center().gap_3().px_3().py(px(6.)).rounded_lg()
+                    .menu_path(&lokasi, boleh_kecuali, cx)
                     .when(bisa, |d| {
-                        d.cursor_pointer().tab_index(0).hover(move |s| s.bg(sorot)).fokus(p, move |s| s.bg(sorot)).on_click(cx.listener(move |s, _, _, cx| {
-                            if !s.dipilih.remove(&id) {
-                                s.dipilih.insert(id);
-                            }
+                        let urutan = urutan.clone();
+                        d.cursor_pointer().tab_index(0).hover(move |s| s.bg(sorot)).fokus(p, move |s| s.bg(sorot)).on_click(cx.listener(move |s, ev: &ClickEvent, _, cx| {
+                            selection::pilih(&mut s.dipilih, &mut s.patokan.item, &urutan, &id, ev.modifiers());
                             s.pilihan_berubah(cx);
                         }))
                     })
@@ -51,14 +60,14 @@ impl Jendela {
                         div().flex_1().min_w_0().text_sm().text_color(p.redup)
                             .when(folder, |d| d.child(div().text_color(p.kuning).font_weight(FontWeight::SEMIBOLD).child(t!("Entire folder").to_string())))
                             .child(components::path(p, self.pusat.cfg.singkat(&i.path)))
-                            .child(div().text_size(px(11.)).when(i.berisiko, |d| d.text_color(p.galat)).child(ket))
+                            .child(div().keterangan().when(i.berisiko, |d| d.text_color(p.galat)).child(ket))
                             .children(match (&i.dipakai, k.tertahan.get(&id)) {
                                 (Some(s), _) => Some((p.kuning, s.clone())),
                                 (None, Some(s)) => Some((p.galat, t!("Not moved: {0}", s.clone()))),
                                 _ => None,
-                            }.map(|(warna, s)| div().text_size(px(11.)).text_color(warna).child(s.to_string()))),
+                            }.map(|(warna, s)| div().keterangan().text_color(warna).child(s.to_string()))),
                     )
-                    .when(i.level != Level::Catatan || kecuali.contains(&i.path), |d| {
+                    .when(boleh_kecuali, |d| {
                         d.child(Self::kecualikan_ini(p, ("kecuali", id as usize), self.pusat.cfg.singkat(&i.path), vec![i.path.clone()], &kecuali, cx))
                     })
                     .when(!i.diabaikan && !i.terkunci, |d| d.child(components::ukuran(i.ukuran)))
@@ -94,8 +103,7 @@ impl Jendela {
         if kerja == Some(Kerja::Bersihkan) {
             return Some(bilah.child(self.tombol_berjalan(p, "menyimpan", sebutan(Kerja::Bersihkan))));
         }
-        let tombol = components::tombol_isi(p, "simpan", t!("Stash"), p.biru, bisa);
-        Some(bilah.child(components::berangka(tombol, ids.len(), rgba(components::DI_ATAS_WARNA)).when(bisa, |d| {
+        Some(bilah.child(components::tombol_stash(p, ids.len(), bisa).when(bisa, |d| {
             d.on_click(cx.listener(move |s, _, _, cx| {
                 s.selesai = false;
                 let ids = ids.clone();

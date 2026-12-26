@@ -43,6 +43,11 @@ impl Jendela {
     /// None jika tidak ada dialog. Gambarnya masih tampil sebentar selama memudar.
     pub(super) fn tutup_dialog(&mut self, cx: &mut Context<Self>) -> Option<Dialog> {
         let d = self.dialog.take()?;
+        if !motion::boleh_gerak() || self.keyboard {
+            self.dialog_memudar = None;
+            cx.notify();
+            return Some(d);
+        }
         self.dialog_memudar = Some(d.clone());
         Self::setelah_gerak(cx, |s| s.dialog_memudar = None);
         Some(d)
@@ -69,21 +74,21 @@ impl Jendela {
             Dialog::ButuhRoot(n, x) => self.dialog_butuh_root(p, *n, x),
         };
         let kartu = div().when(terbuka, |d| d.occlude()).w(px(380.)).flex().flex_col().gap_3().p_4().rounded_xl().bg(p.kartu).border_1().border_color(p.garis).shadow_lg()
-            .child(div().font_weight(FontWeight::BOLD).child(isi.judul.to_string()))
+            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(isi.judul.to_string()))
             .child(div().text_sm().text_color(p.redup).child(isi.ket.to_string()))
             .children(isi.badan)
             .child(
                 div().flex().items_center().justify_end().gap_3()
                     .when_some(isi.batal, |d, teks| {
-                        d.child(components::tombol(p, "batal", teks, true).track_focus(&self.fokus_batal).on_click(cx.listener(|s, _, _, cx| {
+                        d.child(components::tombol(p, "batal", teks, terbuka).when(terbuka, |b| b.track_focus(&self.fokus_batal).on_click(cx.listener(|s, _, _, cx| {
                             s.tutup_dialog(cx);
-                        })))
+                        }))))
                     })
-                    .child(components::tombol_isi(p, "lanjut", isi.tombol, if isi.bahaya { p.merah } else { p.biru }, true).track_focus(&self.fokus_lanjut).on_click(cx.listener(|s, _, _, cx| {
+                    .child(components::tombol_isi(p, "lanjut", isi.tombol, if isi.bahaya { p.merah } else { p.biru }, terbuka).when(terbuka, |b| b.track_focus(&self.fokus_lanjut).on_click(cx.listener(|s, _, _, cx| {
                         if let Some(d) = s.tutup_dialog(cx) {
                             s.setujui(d, cx);
                         }
-                    }))),
+                    })))),
             );
         let tirai = div().absolute().inset_0().when(terbuka, |d| d.occlude()).flex().items_center().justify_center().bg(hsla(0., 0., 0., 0.5));
         let gambar = motion::bergerak("dialog", Some([0.]), [if terbuka { 1. } else { 0. }], motion::CEPAT, move |[t]| {
