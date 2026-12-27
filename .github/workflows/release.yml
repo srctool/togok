@@ -57,7 +57,43 @@ jobs:
           for target in $TARGETS; do rustup target add "$target"; done
 
       - name: Build and pack
-        run: ${{ matrix.package }}
+        env:
+          # Without these secrets the package stays ad hoc. With them it is
+          # Developer ID signed, notarized, and stapled before upload.
+          DEV_ID_CERTIFICATE: ${{ secrets.DEV_ID_CERTIFICATE }}
+          DEV_ID_CERTIFICATE_PASSWORD: ${{ secrets.DEV_ID_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_ID_PASSWORD: ${{ secrets.APPLE_ID_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          keychain=""
+          cleanup() {
+            if [ -n "$keychain" ] && security show-keychain-info "$keychain" >/dev/null 2>&1; then
+              security delete-keychain "$keychain" || true
+            fi
+          }
+          trap cleanup EXIT
+          mode=""
+          if [ -n "${DEV_ID_CERTIFICATE:-}" ]; then
+            keychain=build.keychain-db
+            security create-keychain -p "$DEV_ID_CERTIFICATE_PASSWORD" "$keychain"
+            security default-keychain -s "$keychain"
+            security unlock-keychain -p "$DEV_ID_CERTIFICATE_PASSWORD" "$keychain"
+            cert="$RUNNER_TEMP/identity.p12"
+            printf '%s' "$DEV_ID_CERTIFICATE" | openssl base64 -d -A -out "$cert"
+            security import "$cert" -k "$keychain" -P "$DEV_ID_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            rm -f "$cert"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$DEV_ID_CERTIFICATE_PASSWORD" "$keychain"
+            xcrun notarytool store-credentials togok-notary \
+              --apple-id "$APPLE_ID" --password "$APPLE_ID_PASSWORD" --team-id "$APPLE_TEAM_ID"
+            export TOGOK_DEVELOPER_ID
+            TOGOK_DEVELOPER_ID="$(security find-identity -v -p codesigning | grep -o '"Developer ID Application: [^"]*"' | tr -d '"' | head -1)"
+            test -n "$TOGOK_DEVELOPER_ID"
+            export TOGOK_NOTARY_PROFILE=togok-notary
+            mode=--notarize
+          fi
+          ${{ matrix.package }} $mode
 
       - uses: actions/upload-artifact@v7
         with:
@@ -78,6 +114,9 @@ jobs:
             runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    env:
+      # When the build was signed, the installed copy must pass Gatekeeper on this CPU too.
+      TOGOK_REQUIRE_NOTARIZATION: ${{ secrets.DEV_ID_CERTIFICATE != '' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8

@@ -3,7 +3,7 @@
 Paket lokal versi 0.1.0 memakai Developer ID Application. Notarization belum selesai.
 Build standar GitHub Actions memakai tanda tangan ad hoc. Versi mengikuti `Cargo.toml`.
 Belum ada publikasi rilis atau penggantian aplikasi di Applications.
-Proyek belum menetapkan lisensi. About menampilkan status tersebut.
+Proyek berlisensi GNU GPLv3. About menampilkan lisensi tersebut.
 
 ## Hasil pengujian lokal
 
@@ -81,7 +81,13 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
    paket ke Apple sudah diizinkan. Skrip mengirim ZIP lalu DMG, menunggu penerimaan
    dan memeriksa tiket masing-masing. Periksa ulang paket hasilnya pada profil baru
    dan sesuaikan keterangan tanda tangan di dokumentasi sebelum publikasi.
-   Workflow GitHub saat ini tetap membuat paket ad hoc.
+   Workflow Release menandatangani dan mengnotarasi paket otomatis bila secrets
+   `DEV_ID_CERTIFICATE` (P12 Developer ID Application di-encode base64),
+   `DEV_ID_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_ID_PASSWORD` (kata sandi
+   khusus app), dan `APPLE_TEAM_ID` terpasang di repo GitHub. Verifikasi paket
+   pada runner arm64 dan x86_64 memakai `spctl` dan `stapler validate` saat
+   `DEV_ID_CERTIFICATE` terisi. Tanpa secrets tersebut, workflow membuat
+   paket ad hoc.
 2. **Mac Intel.** Workflow Release menyediakan dua pekerjaan `verify-package` untuk
    artefak yang sama pada runner arm64 dan x86_64. Eksekusi manual tanpa tag tidak
    menerbitkan rilis. Workflow belum dijalankan untuk perubahan ini. Catat hasil
