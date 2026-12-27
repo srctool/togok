@@ -502,16 +502,16 @@ impl Pusat {
                 // yang dibuang lewat Finder tetap diingat: datanya bisa saja hanya dikenali dari namanya
                 let lama: Vec<Aplikasi> = k.aplikasi.take().unwrap_or_default();
                 let mut ingat = lama.clone();
-                ingat.retain(|a| !a.path.exists() && a.data.iter().any(|d| d.0.exists()) && !hilang.iter().any(|h| h.path == a.path));
+                ingat.retain(|a| !a.path.exists() && (a.data.iter().any(|d| d.0.exists()) || a.review.iter().any(|d| d.0.exists())) && !hilang.iter().any(|h| h.path == a.path));
                 ingat.iter_mut().for_each(|a| (a.bekas, a.kunci) = (true, None));
-                hilang.iter_mut().for_each(|h| h.data.retain(|d| !ingat.iter().any(|a| a.data.iter().any(|x| x.0 == d.0))));
+                hilang.iter_mut().for_each(|h| h.data.retain(|d| !ingat.iter().any(|a| a.data.iter().any(|x| x.0 == d.0) || a.review.iter().any(|x| x.0 == d.0))));
                 hilang.retain(|h| !h.bersih());
                 let mut semua: Vec<Aplikasi> = apps.into_iter().chain(ingat).chain(hilang).collect();
                 if !ukur_ulang {
                     for a in &mut semua {
-                        let jalur = |a: &Aplikasi| a.data.iter().map(|d| d.0.clone()).collect::<BTreeSet<_>>();
+                        let jalur = |a: &Aplikasi| a.data.iter().map(|d| d.0.clone()).chain(a.review.iter().map(|d| d.0.clone())).collect::<BTreeSet<_>>();
                         if let Some(l) = lama.iter().find(|l| l.terukur && l.path == a.path && jalur(l) == jalur(a)) {
-                            (a.ukuran, a.data, a.terukur, a.catatan) = (l.ukuran, l.data.clone(), true, l.catatan.clone());
+                            (a.ukuran, a.data, a.review, a.terukur, a.catatan) = (l.ukuran, l.data.clone(), l.review.clone(), true, l.catatan.clone());
                             if a.bekas {
                                 a.dibuka = l.dibuka.clone();
                             }

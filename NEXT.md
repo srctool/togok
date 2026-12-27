@@ -4,7 +4,7 @@ Togok membantu developer Mac memahami apa yang memakan ruang, memilih apa yang b
 
 Rencana ini berangkat dari **v0.0.2**. Nomor versi menunjukkan urutan yang diusulkan dan bisa disesuaikan. Kerjakan satu kotak dalam satu waktu. Centang setelah hasilnya diuji.
 
-**Berikutnya** — Lindungi data yang masih dipakai aplikasi lain, termasuk Group Containers bersama. Jangan pilih otomatis dokumen pengguna atau file yang hanya cocok berdasarkan nama.
+**Berikutnya** — Minta pengguna menutup aplikasi yang masih berjalan. Jika tersedia, tawarkan uninstaller resmi dan jelaskan bahwa Stash tidak bisa membatalkan tindakan uninstaller tersebut. Untuk uninstall langsung, pindahkan aplikasi dan komponen yang dikonfirmasi ke Stash dalam satu sesi.
 
 ## v0.0.3 · Tampilan dan interaksi macOS
 
@@ -67,7 +67,7 @@ Gabungkan pencarian file terkait ala Pearcleaner dengan pemindaian ulang setelah
 
 - [x] Di **Apps → Installed**, pisahkan **Uninstall** dari **Bersihkan data** agar pengguna bisa membersihkan cache tanpa memindahkan aplikasi atau pengaturannya.
 - [x] Sebelum uninstall, catat bundle ID dan kelompokkan file terkait menurut jenisnya, termasuk cache, log, preferensi, Application Support, container, dan Launch Agents. Tampilkan path, ukuran, alasan kecocokan, dan total ukuran pilihan.
-- [ ] Lindungi data yang masih dipakai aplikasi lain, termasuk Group Containers bersama. Jangan pilih otomatis dokumen pengguna atau file yang hanya cocok berdasarkan nama.
+- [x] Lindungi data yang masih dipakai aplikasi lain, termasuk Group Containers bersama. Jangan pilih otomatis dokumen pengguna atau file yang hanya cocok berdasarkan nama.
 - [ ] Minta pengguna menutup aplikasi yang masih berjalan. Jika tersedia, tawarkan uninstaller resmi dan jelaskan bahwa Stash tidak bisa membatalkan tindakan uninstaller tersebut. Untuk uninstall langsung, pindahkan aplikasi dan komponen yang dikonfirmasi ke Stash dalam satu sesi.
 - [ ] Setelah aplikasi terhapus, pindai ulang berdasarkan identitas yang dicatat tadi. Tampilkan file tersisa di **Apps → Removed**, jelaskan item yang dilewati atau memerlukan izin, lalu minta konfirmasi terpisah sebelum memindahkan pilihan tambahan ke Stash.
 

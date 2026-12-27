@@ -35,6 +35,8 @@ pub struct Aplikasi {
     pub data: Vec<(PathBuf, u64)>,
     /// Kenapa tiap data dianggap milik aplikasinya, untuk pratinjau uninstall.
     pub reasons: BTreeMap<PathBuf, Teks>,
+    /// Data yang ditemukan tetapi tidak otomatis terpilih: hanya cocok namanya, atau mungkin berisi dokumen.
+    pub review: Vec<(PathBuf, u64, Teks)>,
     pub ditahan: Vec<(PathBuf, Teks)>,
     /// Sisanya di folder sistem. Ikut dipilih, tetapi dipindah lewat perintah yang disalin pengguna.
     pub root: Vec<SisaRoot>,
@@ -70,12 +72,17 @@ impl Aplikasi {
 
     /// Ada data yang bisa dibereskan, oleh togok sendiri atau lewat perintah.
     pub fn bisa_dibereskan(&self) -> bool {
-        !self.data.is_empty() || self.butuh_root()
+        !self.data.is_empty() || !self.review.is_empty() || self.butuh_root()
     }
 
     /// Tidak ada apa pun lagi yang perlu ditampilkan.
     pub fn bersih(&self) -> bool {
-        self.data.is_empty() && self.ditahan.is_empty() && self.root.is_empty()
+        self.data.is_empty() && self.review.is_empty() && self.ditahan.is_empty() && self.root.is_empty()
+    }
+
+    /// Ada data yang tidak otomatis terpilih; pengguna perlu memeriksanya sendiri.
+    pub fn needs_review(&self) -> bool {
+        !self.review.is_empty()
     }
 
     /// Semua yang perlu dibaca sebelum memilihnya.
@@ -84,9 +91,12 @@ impl Aplikasi {
     }
 
     /// Total yang benar-benar berpindah saat uninstall: bundel, datanya, dan sisa yang bisa diurus.
+    /// Data yang perlu ditinjau ikut hanya ketika aplikasinya sudah hilang, sebab di tab Removed
+    /// pengguna memilihnya satu per satu.
     pub fn moving_total(&self) -> u64 {
         (if self.bekas { 0 } else { self.ukuran })
             + self.data.iter().map(|d| d.1).sum::<u64>()
+            + if self.bekas { self.review.iter().map(|d| d.1).sum::<u64>() } else { 0 }
             + self.isi_root().filter(|i| i.cara != Cara::Tidak).map(|i| i.ukuran).sum::<u64>()
     }
 
@@ -101,6 +111,11 @@ impl Aplikasi {
             let (u, m) = ukur(&d.0);
             (d.1, terbaru) = (u, terbaru.max(m));
         }
+        for d in &mut self.review {
+            let (u, m) = ukur(&d.0);
+            (d.1, terbaru) = (u, terbaru.max(m));
+        }
+        self.review.sort_by_key(|d| std::cmp::Reverse(d.1));
         if self.bekas && terbaru > 0 {
             self.dibuka = tanggal(terbaru);
             let hari = (sekarang() - terbaru) / 86400;
@@ -126,6 +141,10 @@ impl Aplikasi {
             v.push(buat(&self.path, self.ukuran, t!("the app itself")));
         }
         v.extend(self.data.iter().filter(|d| ada(&d.0)).map(|d| buat(&d.0, d.1, t!("app data"))));
+        // di tab Removed pengguna memilih aplikasinya sendiri, jadi yang tadinya perlu ditinjau ikut
+        if self.bekas {
+            v.extend(self.review.iter().filter(|d| ada(&d.0)).map(|d| buat(&d.0, d.1, t!("app data"))));
+        }
         v
     }
 
@@ -300,8 +319,15 @@ pub fn cache_sah(p: &Path, cfg: &Config) -> bool {
 pub fn tersisa(a: &Aplikasi, cfg: &Config) -> Aplikasi {
     let mut semua = bundel(cfg);
     semua.retain(|x| x.path != a.path);
-    semua.push(Aplikasi { data: vec![], ditahan: vec![], reasons: BTreeMap::new(), ..a.clone() });
+    semua.push(Aplikasi { data: vec![], ditahan: vec![], review: vec![], reasons: BTreeMap::new(), ..a.clone() });
     cocokkan(cfg, semua).pop().unwrap_or_default()
+}
+
+/// Data aplikasi yang di dalamnya ada folder milik pengguna. ponytail: hanya folder baku
+/// (Documents, Desktop, Downloads, dan Data/Documents di dalam container); isi campur lain
+/// tetap dinilai sendiri oleh pengguna. Kalau perlu lebih dalam, naikkan ke pembacaan isinya.
+pub(crate) fn holds_documents(p: &Path) -> bool {
+    p.is_dir() && ["Documents", "Data/Documents", "Desktop", "Downloads"].iter().any(|d| p.join(d).is_dir())
 }
 
 fn bundel(cfg: &Config) -> Vec<Aplikasi> {
@@ -365,14 +391,15 @@ fn proses_crash(n: &str) -> Option<String> {
 /// Cocokkan data di home dengan aplikasi. Urutan `apps` tidak berubah.
 fn cocokkan(cfg: &Config, mut apps: Vec<Aplikasi>) -> Vec<Aplikasi> {
 
-    // path -> aplikasi yang mengakuinya beserta alasan kecocokannya
-    let mut klaim: BTreeMap<PathBuf, Vec<(usize, Teks)>> = BTreeMap::new();
-    let mut akui = |p: PathBuf, n: usize, alasan: Teks| {
+    // path -> aplikasi yang mengakuinya, alasannya, dan apakah nama itu nama ID atau hanya nama biasa
+    let mut klaim: BTreeMap<PathBuf, Vec<(usize, Teks, bool)>> = BTreeMap::new();
+    let mut akui = |p: PathBuf, n: usize, alasan: Teks, kuat: bool| {
         let v = klaim.entry(p).or_default();
-        if !v.iter().any(|(x, _)| *x == n) {
-            v.push((n, alasan));
+        if !v.iter().any(|(x, _, _)| *x == n) {
+            v.push((n, alasan, kuat));
         }
     };
+    // nama di dalam Group Containers bisa dipakai aplikasi lain dari pembuat yang sama, jadi tidak cukup kuat
     for folder in folder_id(cfg) {
         let grup = folder.ends_with("Group Containers");
         for p in isi(&folder) {
@@ -380,15 +407,15 @@ fn cocokkan(cfg: &Config, mut apps: Vec<Aplikasi>) -> Vec<Aplikasi> {
             let n = if grup { tanpa_awalan_grup(&penuh) } else { &penuh };
             for (x, a) in apps.iter().enumerate() {
                 if cocok_id(n, &a.id) {
-                    akui(p.clone(), x, t!("named after the bundle ID"));
+                    akui(p.clone(), x, t!("named after the bundle ID"), true);
                 } else if cocok_pembuat(n, a) {
-                    akui(p.clone(), x, t!("same vendor, named after the app"));
+                    akui(p.clone(), x, t!("same vendor, named after the app"), !grup);
                 }
             }
         }
     }
     for (p, n) in bernama(cfg) {
-        apps.iter().enumerate().filter(|(_, a)| a.sebutan.contains(&n)).for_each(|(x, _)| akui(p.clone(), x, t!("named after the app")));
+        apps.iter().enumerate().filter(|(_, a)| a.sebutan.contains(&n)).for_each(|(x, _)| akui(p.clone(), x, t!("named after the app"), false));
     }
     // vendor/produk: com.google.Chrome menjadi Google/Chrome
     for vendor in DENGAN_NAMA.iter().flat_map(|d| subfolder(&cfg.home.join(d))) {
@@ -397,7 +424,7 @@ fn cocokkan(cfg: &Config, mut apps: Vec<Aplikasi>) -> Vec<Aplikasi> {
             if let (Some(v), Some(produk)) = (b.next(), b.next())
                 && nama(&vendor).to_lowercase() == v
             {
-                subfolder(&vendor).into_iter().filter(|p| norm(&nama(p)) == norm(produk)).for_each(|p| akui(p, x, t!("under the vendor's folder")));
+                subfolder(&vendor).into_iter().filter(|p| norm(&nama(p)) == norm(produk)).for_each(|p| akui(p, x, t!("under the vendor's folder"), false));
             }
         }
     }
@@ -405,15 +432,15 @@ fn cocokkan(cfg: &Config, mut apps: Vec<Aplikasi>) -> Vec<Aplikasi> {
         let target = target_plist(&p).map(PathBuf::from);
         for (x, a) in apps.iter().enumerate() {
             if cocok_id(&nama(&p), &a.id) {
-                akui(p.clone(), x, t!("named after the bundle ID"));
+                akui(p.clone(), x, t!("named after the bundle ID"), true);
             } else if target.as_ref().is_some_and(|t| di_dalam(t, &a.path)) {
-                akui(p.clone(), x, t!("starts this app"));
+                akui(p.clone(), x, t!("starts this app"), true);
             }
         }
     }
     for (x, a) in apps.iter().enumerate() {
         for d in cfg.aturan.aplikasi.iter().filter(|d| d.id.eq_ignore_ascii_case(&a.id)).flat_map(|d| &d.data) {
-            cfg.cari(d).into_iter().for_each(|p| akui(p, x, t!("listed in config.toml")));
+            cfg.cari(d).into_iter().for_each(|p| akui(p, x, t!("listed in config.toml"), true));
         }
     }
     // folder titik dan folder alat terminal: hanya dari nama, jadi perintah bernama sama didahulukan
@@ -429,7 +456,7 @@ fn cocokkan(cfg: &Config, mut apps: Vec<Aplikasi>) -> Vec<Aplikasi> {
             if lain {
                 ditahan.push((x, p.clone(), t!("also used by the {0} command", nama(&p).trim_start_matches('.'))));
             } else {
-                akui(p.clone(), x, t!("named after the app"));
+                akui(p.clone(), x, t!("named after the app"), false);
             }
         }
     }
@@ -438,15 +465,23 @@ fn cocokkan(cfg: &Config, mut apps: Vec<Aplikasi>) -> Vec<Aplikasi> {
     let larangan = |p: &Path| tertahan(p, cfg);
     let ikut: Vec<&PathBuf> = klaim.iter().filter(|(p, v)| v.len() == 1 && larangan(p).is_none()).map(|x| x.0).collect();
     for (p, pemilik) in &klaim {
-        for (x, alasan) in pemilik {
-            let bersama: Vec<&str> = pemilik.iter().filter(|(y, _)| y != x).map(|(y, _)| judul[*y].as_str()).collect();
+        for (x, alasan, kuat) in pemilik {
+            let bersama: Vec<&str> = pemilik.iter().filter(|(y, _, _)| y != x).map(|(y, _, _)| judul[*y].as_str()).collect();
             if !bersama.is_empty() {
                 ditahan.push((*x, p.clone(), t!("also used by {0}", bersama.join(", "))));
             } else if let Some(s) = larangan(p) {
                 ditahan.push((*x, p.clone(), s));
             } else if !ikut.iter().any(|q| *q != p && di_dalam(p, q)) {
-                apps[*x].data.push((p.clone(), 0));
-                apps[*x].reasons.insert(p.clone(), alasan.clone());
+                // dokumen pengguna di dalam data aplikasi tidak boleh dipilih otomatis
+                let alasan = if holds_documents(p) { t!("may hold your documents") } else { alasan.clone() };
+                // kecocokan nama saja cukup di lokasi data aplikasi yang baku, bukan di tempat lain
+                let baku = DENGAN_NAMA.iter().any(|d| p.starts_with(cfg.home.join(d)));
+                if !holds_documents(p) && (*kuat || baku) {
+                    apps[*x].data.push((p.clone(), 0));
+                    apps[*x].reasons.insert(p.clone(), alasan);
+                } else {
+                    apps[*x].review.push((p.clone(), 0, alasan));
+                }
             }
         }
     }

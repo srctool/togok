@@ -54,6 +54,7 @@ impl Filter {
         self.cocok(a.peringatan().next().is_some(), a.butuh_root())
             && (q.is_empty() || a.nama.to_lowercase().contains(q) || self.path(&a.path)
                 || a.data.iter().any(|(p, _)| self.path(p))
+                || a.review.iter().any(|(p, _, _)| self.path(p))
                 || a.ditahan.iter().any(|(p, _)| self.path(p))
                 || a.isi_root().any(|i| self.path(Path::new(&i.path))))
     }

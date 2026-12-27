@@ -547,6 +547,9 @@ fn cetak_aplikasi(cfg: &Config, a: &Aplikasi) {
     for (p, u) in &a.data {
         println!("         {:>7}  {}", manusia(*u), cfg.singkat(p));
     }
+    for (p, u, s) in &a.review {
+        println!("         {:>7}  {}", manusia(*u), warna(&format!("{} ({s}, not selected for you)", cfg.singkat(p)), KUNING));
+    }
     for (p, s) in &a.ditahan {
         println!("            {}", warna(&format!("kept  {} ({s})", cfg.singkat(p)), REDUP));
     }

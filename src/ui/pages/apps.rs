@@ -134,6 +134,7 @@ impl Jendela {
                     .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(a.nama.clone()))
                     .when(!milik.is_empty(), |d| d.child(Self::kecualikan_ini(p, ("kecuali-app", n), sebutan, milik, &kecuali, cx)))
                     .when(a.peringatan().next().is_some(), |d| d.child(components::status(p.kuning, t!("Review"))))
+                    .when(!a.peringatan().next().is_some() && a.needs_review(), |d| d.child(components::status(p.kuning, t!("Review"))))
                     .when(a.butuh_root(), |d| d.child(components::status(p.kuning, t!("Needs root"))))
                     .children(kapan.map(|t| div().flex_none().keterangan().text_color(p.redup).child(t.to_string())))
                     .child(if a.terukur { components::ukuran(a.total()) } else { self.ukuran_menyusul(p, ("app-menyusul", n)) })
@@ -196,6 +197,14 @@ impl Jendela {
             daftar.push(div().pt(px(3.)).font_weight(FontWeight::MEDIUM).child(k.to_string()));
             daftar.extend(isi.iter().map(|(x, u)| baris(x, singkat(x), ukuran_ui(*u), a.reasons.get(x), true)));
         }
+        if !a.review.is_empty() {
+            let ukuran: u64 = a.review.iter().map(|d| d.1).sum();
+            daftar.push(div().pt(px(3.)).font_weight(FontWeight::MEDIUM).text_color(p.kuning).child(t!("Needs review · {0}", ukuran_ui(ukuran)).to_string()));
+            daftar.extend(a.review.iter().map(|(x, u, s)| {
+                let kuning = ["may hold your documents", "shared group container"].iter().any(|k| s.to_string().contains(k));
+                baris(x, singkat(x), ukuran_ui(*u), Some(s), true).when(kuning, |d| d.text_color(p.kuning))
+            }));
+        }
         daftar.extend(a.isi_root().map(|i| {
             let x = PathBuf::from(&i.path);
             // yang tidak bisa dipindah lewat perintah cukup disebut jenisnya; caranya ada di peringatan
@@ -209,14 +218,14 @@ impl Jendela {
         let copot = a.path.clone();
         // aplikasi yang terkunci baru bisa dilanjutkan setelah dibuang lewat Finder
         let bisa = !sibuk && a.terukur && if ada { a.kunci.is_none() } else { a.bisa_dibereskan() };
-        let banyak = if ada { 1 } else { 0 } + a.data.len() + a.isi_root().filter(|i| i.cara != Cara::Tidak).count();
+        let banyak = if ada { 1 } else { 0 } + a.data.len() + a.isi_root().filter(|i| i.cara != Cara::Tidak).count() + if a.bekas { a.review.len() } else { 0 };
         let total = t!("Total {0} · {1} items", ukuran_ui(a.moving_total()), banyak);
         div().flex().flex_col().gap(px(2.)).ml_3().mr_3().mb_2().pl_3().py_1().border_l_1().border_color(p.garis).keterangan().text_color(p.redup)
             .children(daftar)
             .children(a.peringatan().map(|s| div().text_color(p.kuning).child(s.to_string())))
             .child(
                 div().flex().items_center().gap_2().pt_1()
-                    .child(div().flex_1().min_w_0().child(if ada { t!("Everything above moves to the stash, except what is kept.") } else { t!("The app is gone. Its data was found by the name {0}.", &a.id) }.to_string()))
+                    .child(div().flex_1().min_w_0().child(if ada { if a.review.is_empty() { t!("Everything above moves to the stash, except what is kept.") } else { t!("Needs review is not selected for you. Check it, then move it yourself.") } } else { t!("The app is gone. Its data was found by the name {0}.", &a.id) }.to_string()))
                     .children(untuk_finder(a).map(|x| components::tombol(p, ("lihat-app", n), t!("Show in Finder"), true).on_click(move |_, _, cx| cx.reveal_path(&x))))
                     .child(div().flex_none().text_color(p.redup).child(total.to_string()))
                     .child(if dipindah {
@@ -231,7 +240,7 @@ impl Jendela {
                                     .on_click(cx.listener(move |s, _, _, cx| s.clean_data_app(app.clone(), cx)))
                             ))
                             .child(
-                                components::tombol(p, ("copot", n), if ada { t!("Uninstall") } else { if a.data.is_empty() { t!("Review command…") } else { t!("Stash {0} data", &a.nama) } }, bisa)
+                                components::tombol(p, ("copot", n), if ada { t!("Uninstall") } else { if a.data.is_empty() && a.review.is_empty() { t!("Review command…") } else { t!("Stash {0} data", &a.nama) } }, bisa)
                                     .when(bisa, |d| d.on_click(cx.listener(move |s, _, _, cx| s.bereskan_aplikasi(vec![copot.clone()], cx))))
                             )
                             .into_any_element()
@@ -251,7 +260,7 @@ impl Jendela {
             let k = self.pusat.lihat();
             let apps: Vec<&Aplikasi> = k.aplikasi.iter().flatten().filter(|a| kena.contains(&a.path)).collect();
             let akar = || apps.iter().flat_map(|a| a.isi_root()).filter(|i| i.cara != Cara::Tidak);
-            let langsung: Vec<PathBuf> = apps.iter().filter(|a| !a.bekas || !a.data.is_empty()).map(|a| a.path.clone()).collect();
+            let langsung: Vec<PathBuf> = apps.iter().filter(|a| !a.bekas || !a.data.is_empty() || !a.review.is_empty()).map(|a| a.path.clone()).collect();
             (langsung, akar().count(), leftovers::perintah(akar()))
         };
         if !langsung.is_empty() {
@@ -267,7 +276,7 @@ impl Jendela {
     pub(in crate::ui) fn bekas_disarankan(&self) -> HashSet<PathBuf> {
         let k = self.pusat.lihat();
         let tampil = k.aplikasi.iter().flatten().filter(|a| a.bekas && a.bisa_dibereskan() && self.filter_app.app(a));
-        tampil.filter(|a| a.peringatan().next().is_none()).map(|a| a.path.clone()).collect()
+        tampil.filter(|a| a.peringatan().next().is_none() && !a.needs_review()).map(|a| a.path.clone()).collect()
     }
 
     /// Hanya di tab Removed: di sana beberapa aplikasi bisa dipilih sekaligus.
@@ -281,7 +290,7 @@ impl Jendela {
         let kena: Vec<PathBuf> = semua.iter().map(|a| a.path.clone()).filter(|p| self.pilih_bekas.contains(p)).collect();
         let hapus = kena.clone();
         let jumlah = |f: fn(&Aplikasi) -> u64| semua.iter().filter(|a| self.pilih_bekas.contains(&a.path)).map(|a| f(a)).sum::<u64>();
-        let hanya_sistem = !kena.is_empty() && semua.iter().filter(|a| self.pilih_bekas.contains(&a.path)).all(|a| a.data.is_empty());
+        let hanya_sistem = !kena.is_empty() && semua.iter().filter(|a| self.pilih_bekas.contains(&a.path)).all(|a| a.data.is_empty() && a.review.is_empty());
         let (u, akar) = (jumlah(Aplikasi::total), jumlah(Aplikasi::ukuran_root));
         drop(k);
         let teks = match kena.len() {

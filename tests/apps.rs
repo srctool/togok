@@ -31,6 +31,7 @@ fn cari(c: &Config, nama: &str) -> Aplikasi {
     a.ukur();
     a.data.sort();
     a.ditahan.sort_by(|x, y| x.0.cmp(&y.0));
+    a.review.sort_by(|x, y| x.0.cmp(&y.0));
     a
 }
 
@@ -56,12 +57,14 @@ fn data_dikenali_dari_id_dan_nama_yang_persis() {
     let nama: Vec<String> = aplikasi(&c).into_iter().map(|a| a.nama).collect();
     assert_eq!(nama, ["Kopi", "Lain"]); // tanpa Apple dan tanpa sisa updater
     let a = cari(&c, "Kopi");
-    assert_eq!(singkat(&c, a.data.iter().map(|d| &d.0)), ["~/.kopi", "~/Library/Application Support/Contoh/Kopi",
+    assert_eq!(singkat(&c, a.data.iter().map(|d| &d.0)), ["~/Library/Application Support/Contoh/Kopi",
         "~/Library/Application Support/Kopi Susu", "~/Library/Application Support/kopi", "~/Library/Caches/com.contoh.kopi.ShipIt",
         "~/Library/Containers/com.contoh.Kopi", "~/Library/Group Containers/ABCDE12345.com.contoh.Kopi",
         "~/Library/Group Containers/group.com.contoh.Kopi", "~/Library/Preferences/com.contoh.Kopi.plist",
         "~/Library/Saved Application State/com.contoh.Kopi.savedState"]);
     assert_eq!(singkat(&c, a.ditahan.iter().map(|d| &d.0)), ["~/Library/Preferences/com.contoh.Kopi"]);
+    // folder titik di rumah hanya cocok namanya, jadi menunggu diperiksa
+    assert_eq!(singkat(&c, a.review.iter().map(|d| &d.0)), ["~/.kopi"]);
     for i in a.items() {
         assert_eq!(alasan_tolak(&i, &c), None, "{}", i.path.display());
     }
@@ -112,7 +115,9 @@ fn data_bersama_milik_perintah_dan_rahasia_ditahan() {
     assert_eq!(tahan("Satu"), ["~/Library/Application Support/Sama also used by Dua"]);
     assert_eq!(tahan("Claude"), ["~/.claude keys, settings, or personal data"]);
     assert_eq!(tahan("Alat"), ["~/.alat also used by the alat command"]);
-    assert_eq!(singkat(&c, cari(&c, "Satu").data.iter().map(|d| &d.0)), ["~/.satu"]);
+    // folder titik di rumah menunggu diperiksa, bukan dipilih sendiri
+    assert_eq!(singkat(&c, cari(&c, "Satu").review.iter().map(|d| &d.0)), ["~/.satu"]);
+    assert!(cari(&c, "Satu").data.is_empty());
 }
 
 #[test]
@@ -253,6 +258,31 @@ fn uninstall_membawa_log_crash_dan_sisa_updater() {
     }
     assert!(tetap.iter().all(|f| l.join(f).exists()));
     assert_eq!(pusat.lihat().aplikasi.as_ref().unwrap().iter().map(|a| a.nama.clone()).collect::<Vec<_>>(), ["Kopiah"]);
+}
+
+#[test]
+fn shared_group_containers_and_documents_wait_for_review() {
+    let r = Rumah::baru();
+    pasang(&r, "Kopi.app", "com.contoh.seduh", "Kopi"); // data dinamai nama app, bukan ID-nya
+    pasang(&r, "Susu.app", "com.contoh.Susu", "Susu"); // satu pembuat, dua aplikasi
+    pasang(&r, "Lain.app", "me.lain.Lain", "Lain");
+    isi(&r, &["Library/Group Containers/group.com.contoh.kopi", "Library/Containers/com.contoh.Kopi/Data/Documents",
+        "Library/Application Support/Kopi", "Library/Application Support/Lain"]);
+    let c = r.cfg();
+    let a = cari(&c, "Kopi");
+    // wadah grup milik pembuat yang sama dan folder dokumen tidak dipilih sendiri
+    assert_eq!(a.review.iter().map(|d| (c.singkat(&d.0).to_string(), d.2.to_string())).collect::<Vec<_>>(),
+        [("~/Library/Containers/com.contoh.Kopi".into(), "may hold your documents".into()),
+            ("~/Library/Group Containers/group.com.contoh.kopi".into(), "same vendor, named after the app".into())]);
+    // nama aplikasi di Application Support tetap dianggap miliknya
+    assert_eq!(singkat(&c, a.data.iter().map(|d| &d.0)), ["~/Library/Application Support/Kopi"]);
+    // data yang diklaim dua aplikasi tetap ditahan
+    assert_eq!(singkat(&c, cari(&c, "Lain").data.iter().map(|d| &d.0)), ["~/Library/Application Support/Lain"]);
+    // di tab Removed pengguna memilih sendiri, jadi yang perlu diperiksa ikut bisa dipindah
+    let mut bekas = a.clone();
+    bekas.bekas = true;
+    assert_eq!(bekas.items().iter().filter(|i| i.kategori == App).count(), 4);
+    assert_eq!(bekas.moving_total(), bekas.data.iter().map(|d| d.1).sum::<u64>() + bekas.review.iter().map(|d| d.1).sum::<u64>());
 }
 
 #[test]
