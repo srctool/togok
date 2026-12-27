@@ -164,7 +164,7 @@ impl Jendela {
     pub(in crate::ui) fn isi_aplikasi(&self, p: &Palet, n: usize, a: &Aplikasi, (sibuk, dipindah): (bool, bool), kecuali: &[PathBuf], cx: &mut Context<Self>) -> Div {
         let ada = !a.bekas;
         let mut nomor = 0usize;
-        let mut baris = |path: &PathBuf, kiri: String, kanan: String, bisa: bool| {
+        let mut baris = |path: &PathBuf, kiri: String, kanan: String, alasan: Option<&Teks>, bisa: bool| {
             nomor += 1;
             div().group(BARIS).flex().gap_3().menu_path(path, bisa, cx)
                 .child(div().flex_1().min_w_0().truncate().child(kiri))
@@ -174,27 +174,43 @@ impl Jendela {
                     d.child(muncul_saat_disorot(p, tautan).on_click(move |_, _, cx| cx.reveal_path(&lihat)))
                 })
                 .when(bisa, |d| d.child(Self::kecualikan_ini(p, ("kecuali-data", nomor), self.pusat.cfg.singkat(path), vec![path.clone()], kecuali, cx)))
+                .children(alasan.map(|s| div().flex_none().keterangan().child(s.to_string())))
                 .child(div().flex_none().child(kanan))
         };
         let singkat = |x: &PathBuf| self.pusat.cfg.singkat(x);
         let mut daftar = Vec::new();
         if ada {
-            daftar.push(baris(&a.path, singkat(&a.path), ukuran_ui(a.ukuran), true));
+            daftar.push(baris(&a.path, singkat(&a.path), ukuran_ui(a.ukuran), Some(&t!("the app itself")), true));
         }
-        daftar.extend(a.data.iter().map(|(x, u)| baris(x, singkat(x), ukuran_ui(*u), true)));
+        // kelompokkan data menurut jenisnya, supaya alasannya berdampingan dengan jenisnya
+        let mut kelompok: Vec<(Teks, Vec<&(PathBuf, u64)>)> = Vec::new();
+        for d in &a.data {
+            let k = crate::apps::kind(&d.0, &self.pusat.cfg);
+            if let Some((_, isi)) = kelompok.iter_mut().find(|(x, _)| x == &k) {
+                isi.push(d);
+            } else {
+                kelompok.push((k, vec![d]));
+            }
+        }
+        for (k, isi) in &kelompok {
+            daftar.push(div().pt(px(3.)).font_weight(FontWeight::MEDIUM).child(k.to_string()));
+            daftar.extend(isi.iter().map(|(x, u)| baris(x, singkat(x), ukuran_ui(*u), a.reasons.get(x), true)));
+        }
         daftar.extend(a.isi_root().map(|i| {
             let x = PathBuf::from(&i.path);
             // yang tidak bisa dipindah lewat perintah cukup disebut jenisnya; caranya ada di peringatan
             let ket = if i.cara == Cara::Tidak { i.jenis.clone() } else { t!("needs root") };
             let kanan = if i.ukuran > 0 { t!("{0}, {1}", ket, ukuran_ui(i.ukuran)) } else { ket };
-            baris(&x, i.path.clone(), kanan.to_string(), x.is_absolute())
+            baris(&x, i.path.clone(), kanan.to_string(), None, x.is_absolute())
         }));
         daftar.extend(a.ditahan.iter().map(|(x, s)| {
-            baris(x, t!("Kept: {0} ({1})", singkat(x), s.clone()).to_string(), String::new(), kecuali.contains(x)).opacity(0.75)
+            baris(x, t!("Kept: {0} ({1})", singkat(x), s.clone()).to_string(), String::new(), None, kecuali.contains(x)).opacity(0.75)
         }));
         let copot = a.path.clone();
         // aplikasi yang terkunci baru bisa dilanjutkan setelah dibuang lewat Finder
         let bisa = !sibuk && a.terukur && if ada { a.kunci.is_none() } else { a.bisa_dibereskan() };
+        let banyak = if ada { 1 } else { 0 } + a.data.len() + a.isi_root().filter(|i| i.cara != Cara::Tidak).count();
+        let total = t!("Total {0} · {1} items", ukuran_ui(a.moving_total()), banyak);
         div().flex().flex_col().gap(px(2.)).ml_3().mr_3().mb_2().pl_3().py_1().border_l_1().border_color(p.garis).keterangan().text_color(p.redup)
             .children(daftar)
             .children(a.peringatan().map(|s| div().text_color(p.kuning).child(s.to_string())))
@@ -202,6 +218,7 @@ impl Jendela {
                 div().flex().items_center().gap_2().pt_1()
                     .child(div().flex_1().min_w_0().child(if ada { t!("Everything above moves to the stash, except what is kept.") } else { t!("The app is gone. Its data was found by the name {0}.", &a.id) }.to_string()))
                     .children(untuk_finder(a).map(|x| components::tombol(p, ("lihat-app", n), t!("Show in Finder"), true).on_click(move |_, _, cx| cx.reveal_path(&x))))
+                    .child(div().flex_none().text_color(p.redup).child(total.to_string()))
                     .child(if dipindah {
                         let label = if !ada { sebutan(Kerja::Copot) } else if self.cleaning { t!("Cleaning...") } else { t!("Uninstalling...") };
                         self.tombol_berjalan(p, ("menyalin", n), label).keterangan().into_any_element()

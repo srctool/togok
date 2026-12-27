@@ -256,6 +256,35 @@ fn uninstall_membawa_log_crash_dan_sisa_updater() {
 }
 
 #[test]
+fn related_files_show_kind_reason_and_total() {
+    let r = Rumah::baru();
+    let _app = pasang(&r, "Kopi.app", "com.contoh.Kopi", "Kopi");
+    isi(&r, &["Library/Caches/com.contoh.Kopi", "Library/Logs/Kopi",
+        "Library/Application Support/Kopi", "Library/Containers/com.contoh.Kopi", "Library/Group Containers/ABCDE12345.com.contoh.Kopi",
+        "Library/Saved Application State/com.contoh.Kopi.savedState"]);
+    tulis(r.home.join("Library/Preferences/com.contoh.Kopi.plist"), "x");
+    tulis(r.home.join("Library/LaunchAgents/com.contoh.Kopi.plist"), "x");
+    let c = r.cfg();
+    let kind = |p: &str| togok::apps::kind(&r.home.join(p), &c).to_string();
+    assert_eq!(kind("Library/Caches/com.contoh.Kopi"), "Caches");
+    assert_eq!(kind("Library/Logs/Kopi"), "Logs");
+    assert_eq!(kind("Library/Preferences/ByHost/com.contoh.Kopi.1A2B.plist"), "Preferences");
+    assert_eq!(kind("Library/Application Support/Kopi"), "Application Support");
+    assert_eq!(kind("Library/Containers/com.contoh.Kopi"), "Containers");
+    assert_eq!(kind("Library/Group Containers/ABCDE12345.com.contoh.Kopi"), "Group Containers");
+    assert_eq!(kind("Library/LaunchAgents/com.contoh.Kopi.plist"), "Launch Agents");
+    assert_eq!(kind("Library/Saved Application State/com.contoh.Kopi.savedState"), "Saved Application State");
+    let alasan = |p: &str| cari(&c, "Kopi").reasons.get(&r.home.join(p)).map(|s| s.to_string());
+    assert_eq!(alasan("Library/Caches/com.contoh.Kopi").as_deref(), Some("named after the bundle ID"));
+    assert_eq!(alasan("Library/Application Support/Kopi").as_deref(), Some("named after the app"));
+    assert_eq!(alasan("Library/Logs/Kopi").as_deref(), Some("named after the app"));
+    assert_eq!(alasan("Library/Preferences/com.contoh.Kopi.plist").as_deref(), Some("named after the bundle ID"));
+    assert_eq!(alasan("Library/LaunchAgents/com.contoh.Kopi.plist").as_deref(), Some("named after the bundle ID"));
+    let mut a = cari(&c, "Kopi");
+    assert_eq!(a.moving_total(), a.ukuran + a.data.iter().map(|d| d.1).sum::<u64>());
+}
+
+#[test]
 fn yang_tertinggal_disebut_beserta_alasannya() {
     let r = Rumah::baru();
     let app = pasang(&r, "Kopi.app", "com.contoh.Kopi", "Kopi");

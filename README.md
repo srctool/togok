@@ -193,8 +193,10 @@ The status in Settings reflects what the scan could read. You can continue with 
 ### Apps
 
 **Installed** lists every app with its data. Uninstall moves the app to the stash together with its caches, logs, crash
-reports, settings, and containers. **Clean data** only moves the caches and logs, so the app and its settings stay. Then
-it checks again and shows what is still there and why. Apps owned by root have to
+reports, settings, and containers. **Clean data** only moves the caches and logs, so the app and its settings stay. Before
+you uninstall, the app's bundle ID is recorded and its related files are grouped by kind — caches, logs, preferences,
+Application Support, containers, and Launch Agents — each with its path, size, why it matches, and the total that
+would move. Then it checks again and shows what is still there and why. Apps owned by root have to
 go to the Trash in Finder first; **Stash data** then takes the rest.
 
 **Show in Finder** opens the place of an app, or the largest folder that a removed app left behind.

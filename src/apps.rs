@@ -33,6 +33,8 @@ pub struct Aplikasi {
     pub sebutan: Vec<String>,
     pub ukuran: u64,
     pub data: Vec<(PathBuf, u64)>,
+    /// Kenapa tiap data dianggap milik aplikasinya, untuk pratinjau uninstall.
+    pub reasons: BTreeMap<PathBuf, Teks>,
     pub ditahan: Vec<(PathBuf, Teks)>,
     /// Sisanya di folder sistem. Ikut dipilih, tetapi dipindah lewat perintah yang disalin pengguna.
     pub root: Vec<SisaRoot>,
@@ -79,6 +81,13 @@ impl Aplikasi {
     /// Semua yang perlu dibaca sebelum memilihnya.
     pub fn peringatan(&self) -> impl Iterator<Item = &Teks> {
         self.kunci.iter().chain(&self.catatan).chain(self.root.iter().filter_map(|r| r.catatan.as_ref()))
+    }
+
+    /// Total yang benar-benar berpindah saat uninstall: bundel, datanya, dan sisa yang bisa diurus.
+    pub fn moving_total(&self) -> u64 {
+        (if self.bekas { 0 } else { self.ukuran })
+            + self.data.iter().map(|d| d.1).sum::<u64>()
+            + self.isi_root().filter(|i| i.cara != Cara::Tidak).map(|i| i.ukuran).sum::<u64>()
     }
 
     pub fn ukur(&mut self) {
@@ -140,6 +149,37 @@ impl Aplikasi {
 /// Pola untuk semua program di dalam sebuah bundel.
 pub fn pola_proses(bundel: &Path) -> String {
     format!("{}/Contents/", bundel.display())
+}
+
+/// Jenis data aplikasi ini, untuk mengelompokkan pratinjau uninstall: cache, log, pengaturan, dan seterusnya.
+pub fn kind(p: &Path, cfg: &Config) -> Teks {
+    let di = |d: &str| p.starts_with(cfg.home.join(d));
+    if di("Library/Caches") {
+        t!("Caches")
+    } else if di("Library/Logs") {
+        t!("Logs")
+    } else if di("Library/Preferences") {
+        t!("Preferences")
+    } else if di("Library/Application Support") {
+        t!("Application Support")
+    } else if di("Library/Containers") {
+        t!("Containers")
+    } else if di("Library/Group Containers") {
+        t!("Group Containers")
+    } else if di("Library/LaunchAgents") {
+        t!("Launch Agents")
+    } else if di("Library/Saved Application State") {
+        t!("Saved Application State")
+    } else if di("Library/Application Scripts") {
+        t!("Application Scripts")
+    } else if di("Library/WebKit") || di("Library/HTTPStorages") {
+        t!("Web data")
+    } else if p.parent() == Some(&cfg.home) {
+        // folder titik dan proyek khusus: namanya sendiri sudah menjelaskan
+        Teks::from(nama(p).trim_start_matches('.'))
+    } else {
+        Teks::from(nama(p.parent().unwrap_or(p)))
+    }
 }
 
 /// Bundel aplikasi yang boleh dipindah: langsung atau satu tingkat di folder aplikasi, bukan milik Apple.
@@ -260,7 +300,7 @@ pub fn cache_sah(p: &Path, cfg: &Config) -> bool {
 pub fn tersisa(a: &Aplikasi, cfg: &Config) -> Aplikasi {
     let mut semua = bundel(cfg);
     semua.retain(|x| x.path != a.path);
-    semua.push(Aplikasi { data: vec![], ditahan: vec![], ..a.clone() });
+    semua.push(Aplikasi { data: vec![], ditahan: vec![], reasons: BTreeMap::new(), ..a.clone() });
     cocokkan(cfg, semua).pop().unwrap_or_default()
 }
 
@@ -325,12 +365,12 @@ fn proses_crash(n: &str) -> Option<String> {
 /// Cocokkan data di home dengan aplikasi. Urutan `apps` tidak berubah.
 fn cocokkan(cfg: &Config, mut apps: Vec<Aplikasi>) -> Vec<Aplikasi> {
 
-    // path -> aplikasi yang mengakuinya
-    let mut klaim: BTreeMap<PathBuf, Vec<usize>> = BTreeMap::new();
-    let mut akui = |p: PathBuf, n: usize| {
+    // path -> aplikasi yang mengakuinya beserta alasan kecocokannya
+    let mut klaim: BTreeMap<PathBuf, Vec<(usize, Teks)>> = BTreeMap::new();
+    let mut akui = |p: PathBuf, n: usize, alasan: Teks| {
         let v = klaim.entry(p).or_default();
-        if !v.contains(&n) {
-            v.push(n);
+        if !v.iter().any(|(x, _)| *x == n) {
+            v.push((n, alasan));
         }
     };
     for folder in folder_id(cfg) {
@@ -339,14 +379,16 @@ fn cocokkan(cfg: &Config, mut apps: Vec<Aplikasi>) -> Vec<Aplikasi> {
             let penuh = nama(&p);
             let n = if grup { tanpa_awalan_grup(&penuh) } else { &penuh };
             for (x, a) in apps.iter().enumerate() {
-                if cocok_id(n, &a.id) || cocok_pembuat(n, a) {
-                    akui(p.clone(), x);
+                if cocok_id(n, &a.id) {
+                    akui(p.clone(), x, t!("named after the bundle ID"));
+                } else if cocok_pembuat(n, a) {
+                    akui(p.clone(), x, t!("same vendor, named after the app"));
                 }
             }
         }
     }
     for (p, n) in bernama(cfg) {
-        apps.iter().enumerate().filter(|(_, a)| a.sebutan.contains(&n)).for_each(|(x, _)| akui(p.clone(), x));
+        apps.iter().enumerate().filter(|(_, a)| a.sebutan.contains(&n)).for_each(|(x, _)| akui(p.clone(), x, t!("named after the app")));
     }
     // vendor/produk: com.google.Chrome menjadi Google/Chrome
     for vendor in DENGAN_NAMA.iter().flat_map(|d| subfolder(&cfg.home.join(d))) {
@@ -355,21 +397,23 @@ fn cocokkan(cfg: &Config, mut apps: Vec<Aplikasi>) -> Vec<Aplikasi> {
             if let (Some(v), Some(produk)) = (b.next(), b.next())
                 && nama(&vendor).to_lowercase() == v
             {
-                subfolder(&vendor).into_iter().filter(|p| norm(&nama(p)) == norm(produk)).for_each(|p| akui(p, x));
+                subfolder(&vendor).into_iter().filter(|p| norm(&nama(p)) == norm(produk)).for_each(|p| akui(p, x, t!("under the vendor's folder")));
             }
         }
     }
     for p in cfg.cari("~/Library/LaunchAgents/*.plist") {
         let target = target_plist(&p).map(PathBuf::from);
         for (x, a) in apps.iter().enumerate() {
-            if cocok_id(&nama(&p), &a.id) || target.as_ref().is_some_and(|t| di_dalam(t, &a.path)) {
-                akui(p.clone(), x);
+            if cocok_id(&nama(&p), &a.id) {
+                akui(p.clone(), x, t!("named after the bundle ID"));
+            } else if target.as_ref().is_some_and(|t| di_dalam(t, &a.path)) {
+                akui(p.clone(), x, t!("starts this app"));
             }
         }
     }
     for (x, a) in apps.iter().enumerate() {
         for d in cfg.aturan.aplikasi.iter().filter(|d| d.id.eq_ignore_ascii_case(&a.id)).flat_map(|d| &d.data) {
-            cfg.cari(d).into_iter().for_each(|p| akui(p, x));
+            cfg.cari(d).into_iter().for_each(|p| akui(p, x, t!("listed in config.toml")));
         }
     }
     // folder titik dan folder alat terminal: hanya dari nama, jadi perintah bernama sama didahulukan
@@ -385,7 +429,7 @@ fn cocokkan(cfg: &Config, mut apps: Vec<Aplikasi>) -> Vec<Aplikasi> {
             if lain {
                 ditahan.push((x, p.clone(), t!("also used by the {0} command", nama(&p).trim_start_matches('.'))));
             } else {
-                akui(p.clone(), x);
+                akui(p.clone(), x, t!("named after the app"));
             }
         }
     }
@@ -394,14 +438,15 @@ fn cocokkan(cfg: &Config, mut apps: Vec<Aplikasi>) -> Vec<Aplikasi> {
     let larangan = |p: &Path| tertahan(p, cfg);
     let ikut: Vec<&PathBuf> = klaim.iter().filter(|(p, v)| v.len() == 1 && larangan(p).is_none()).map(|x| x.0).collect();
     for (p, pemilik) in &klaim {
-        for x in pemilik {
-            let bersama: Vec<&str> = pemilik.iter().filter(|y| *y != x).map(|y| judul[*y].as_str()).collect();
+        for (x, alasan) in pemilik {
+            let bersama: Vec<&str> = pemilik.iter().filter(|(y, _)| y != x).map(|(y, _)| judul[*y].as_str()).collect();
             if !bersama.is_empty() {
                 ditahan.push((*x, p.clone(), t!("also used by {0}", bersama.join(", "))));
             } else if let Some(s) = larangan(p) {
                 ditahan.push((*x, p.clone(), s));
             } else if !ikut.iter().any(|q| *q != p && di_dalam(p, q)) {
                 apps[*x].data.push((p.clone(), 0));
+                apps[*x].reasons.insert(p.clone(), alasan.clone());
             }
         }
     }
