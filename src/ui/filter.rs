@@ -1,5 +1,6 @@
 
 use super::*;
+use crate::history::{Operation, Row};
 use std::cmp::Reverse;
 use std::path::Path;
 
@@ -23,6 +24,7 @@ enum Column {
 pub(super) struct Filter {
     pub(super) input: super::search::Input,
     status: Status,
+    action: Option<Kind>,
     column: Column,
     up: bool,
 }
@@ -37,7 +39,7 @@ impl Filter {
     }
 
     pub(super) fn active(&self) -> bool {
-        self.status != Status::All || !self.input.query.is_empty()
+        self.status != Status::All || self.action.is_some() || !self.input.query.is_empty()
     }
 
     fn path(&self, path: &Path) -> bool {
@@ -47,6 +49,33 @@ impl Filter {
     pub(super) fn stash(&self, c: &ContentQuarantine) -> bool {
         self.input.query.is_empty() || self.path(&c.content.origin) || self.path(&c.content.quarantine)
             || c.kind.to_string().to_lowercase().contains(&self.input.query)
+    }
+
+    pub(super) fn history_entries<'a>(&'a self, history: &'a [Operation])
+        -> impl Iterator<Item = (usize, &'a Operation, Option<&'a Path>)>
+    {
+        let query = &self.input.query;
+        history.iter().enumerate().rev().filter_map(move |(index, entry)| {
+            if self.action.is_some_and(|action| entry.action != action) {
+                return None;
+            }
+            let preview = if query.is_empty() || entry.id.eq_ignore_ascii_case(query) {
+                None
+            } else {
+                Some(entry.content.iter().find_map(|row| self.matching_path(row))?)
+            };
+            Some((index, entry, preview))
+        })
+    }
+
+    pub(super) fn matching_path<'a>(&self, row: &'a Row) -> Option<&'a Path> {
+        if self.path(&row.path) {
+            Some(&row.path)
+        } else if let Some(from) = row.restored_from.as_deref().filter(|path| self.path(path)) {
+            Some(from)
+        } else {
+            row.kind.to_lowercase().contains(&self.input.query).then_some(&row.path)
+        }
     }
 
     pub(super) fn file(&self, i: &Item) -> bool {
@@ -105,14 +134,25 @@ enum Value { Number(u64), Text(String) }
 impl AppWindow {
     pub(super) fn has_filter(&self) -> bool {
         matches!(self.screen, Screen::Big | Screen::AppEntry | Screen::Quarantine)
+            || (self.screen == Screen::History && !self.hub.view().history.is_empty())
     }
 
     pub(super) fn filter(&self) -> &Filter {
-        match self.screen { Screen::Big => &self.filter_file, Screen::Quarantine => &self.filter_stash, _ => &self.filter_app }
+        match self.screen {
+            Screen::Big => &self.filter_file,
+            Screen::Quarantine => &self.filter_stash,
+            Screen::History => &self.filter_history,
+            _ => &self.filter_app,
+        }
     }
 
     pub(super) fn filter_mut(&mut self) -> &mut Filter {
-        match self.screen { Screen::Big => &mut self.filter_file, Screen::Quarantine => &mut self.filter_stash, _ => &mut self.filter_app }
+        match self.screen {
+            Screen::Big => &mut self.filter_file,
+            Screen::Quarantine => &mut self.filter_stash,
+            Screen::History => &mut self.filter_history,
+            _ => &mut self.filter_app,
+        }
     }
 
     pub(super) fn outcome_changed(&mut self, cx: &mut Context<Self>) {
@@ -121,6 +161,9 @@ impl AppWindow {
     }
 
     pub(super) fn empty_filter(&self, p: &Palette) -> Div {
+        if self.screen == Screen::History {
+            return components::state(p, "history", t!("No matching entries"), t!("Try another path, category, or ID, or reset the filters."));
+        }
         components::state(p, match self.screen { Screen::Big => "bigfiles", Screen::Quarantine => "stash", _ => "apps" },
             t!("No matches"), t!("Try another name or path, or reset the filters."))
     }
@@ -153,7 +196,7 @@ impl AppWindow {
         let f = self.filter();
         let options = |id: &'static str, active: bool, text: Text| {
             let highlight = p.highlight;
-            div().id(id).tab_index(0).cursor_pointer().rounded_md().px_2().py_1().whitespace_nowrap()
+            div().id(id).debug_selector(move || id.into()).tab_index(0).cursor_pointer().rounded_md().px_2().py_1().whitespace_nowrap()
                 .text_color(if active { p.accent } else { p.dim })
                 .when(active, |d| d.bg(highlight).font_weight(FontWeight::SEMIBOLD))
                 .hover(move |s| s.bg(highlight)).focus_ring(p, move |s| s.bg(highlight)).child(text.to_string())
@@ -166,12 +209,32 @@ impl AppWindow {
             .child(div().flex().items_center().gap_2()
                 .child(self.column_find(p, cx))
                 .when(f.active(), |d| d.child(components::link(p, "reset-filter", t!("Reset filters"))
+                    .debug_selector(|| "reset-filter".into())
                     .on_click(cx.listener(|s, _, _, cx| {
-                        s.filter_mut().input = Default::default();
-                        s.filter_mut().status = Status::All;
+                        let f = s.filter_mut();
+                        f.input = Default::default();
+                        f.status = Status::All;
+                        f.action = None;
                         s.outcome_changed(cx);
                     })))))
-            .when(self.screen != Screen::Quarantine, |d| d.child(div().flex().items_center().gap_1()
+            .when(self.screen == Screen::History, |d| {
+                let actions = [
+                    ("history-all", None, t!("All")),
+                    ("history-stash", Some(Kind::Stash), t!("Stash")),
+                    ("history-restore", Some(Kind::Restore), t!("Restore")),
+                    ("history-delete", Some(Kind::Delete), t!("Delete")),
+                    ("history-uninstall", Some(Kind::Uninstall), t!("Uninstall")),
+                    ("history-cleanup", Some(Kind::Cleanup), t!("Clean Data")),
+                    ("history-empty", Some(Kind::Empty), t!("Empty Trash")),
+                ];
+                d.child(div().flex().items_center().gap_1().children(actions.into_iter().map(|(id, action, label)| {
+                    options(id, f.action == action, label).on_click(cx.listener(move |s, _, _, cx| {
+                        s.filter_history.action = action;
+                        s.outcome_changed(cx);
+                    }))
+                })))
+            })
+            .when(matches!(self.screen, Screen::Big | Screen::AppEntry), |d| d.child(div().flex().items_center().gap_1()
                 .children(status.into_iter().map(|(id, value, text)| {
                     options(id, f.status == value, text).on_click(cx.listener(move |s, _, _, cx| {
                         s.filter_mut().status = value;
@@ -189,7 +252,9 @@ impl AppWindow {
                         s.outcome_changed(cx);
                     }))
                 }))))
-            .when(f.active() && (file || self.view_leftover || self.screen == Screen::Quarantine), |d| d.child(div().note().text_color(p.dim).child(self.coverage().to_string()))))
+            .when(f.active() && (file || (self.screen == Screen::AppEntry && self.view_leftover) || self.screen == Screen::Quarantine), |d| {
+                d.child(div().note().text_color(p.dim).child(self.coverage().to_string()))
+            }))
     }
 }
 

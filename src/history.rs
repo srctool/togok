@@ -12,7 +12,7 @@ use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     
@@ -36,6 +36,10 @@ pub struct Row {
     pub path: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored_from: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<PathBuf>,
     pub size: u64,
     pub kind: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -127,20 +131,22 @@ impl Recorder {
     }
 
     pub fn record(&mut self, c: &Content, cfg: &Config) -> io::Result<()> {
-        self.record_path(&c.origin, c.size, crate::quarantine::kind_content(c, cfg), c.reason.clone())
+        let (session, item) = crate::quarantine::session_item(c, cfg);
+        self.detail(&c.origin, c.size, crate::quarantine::kind_content(c, cfg), c.reason.clone(), None, session, item)
     }
 
     pub fn record_path(&mut self, path: &Path, size: u64, kind: String, reason: String) -> io::Result<()> {
-        self.append(path, size, kind, reason, None)
+        self.detail(path, size, kind, reason, None, None, None)
     }
 
     pub(crate) fn restored(&mut self, c: &Content, target: &Path, cfg: &Config) -> io::Result<()> {
         let old = (target != c.origin).then(|| c.origin.clone());
-        self.append(target, c.size, crate::quarantine::kind_content(c, cfg), c.reason.clone(), old)
+        let (session, item) = crate::quarantine::session_item(c, cfg);
+        self.detail(target, c.size, crate::quarantine::kind_content(c, cfg), c.reason.clone(), old, session, item)
     }
 
-    fn append(&mut self, path: &Path, size: u64, kind: String, reason: String, restored_from: Option<PathBuf>) -> io::Result<()> {
-        let b = Row { id: self.id.clone(), time: self.time, action: self.action, path: path.to_path_buf(), size, kind, reason, restored_from };
+    fn detail(&mut self, path: &Path, size: u64, kind: String, reason: String, restored_from: Option<PathBuf>, session: Option<String>, item: Option<PathBuf>) -> io::Result<()> {
+        let b = Row { id: self.id.clone(), time: self.time, action: self.action, path: path.to_path_buf(), size, kind, reason, restored_from, session, item };
         self.file.write_all(format!("{}\n", serde_json::to_string(&b)?).as_bytes())
     }
 }
@@ -157,18 +163,47 @@ pub fn empty(cfg: &Config) -> io::Result<()> {
 pub fn read(cfg: &Config) -> Vec<Operation> {
     let content = std::fs::read(file(cfg)).unwrap_or_default();
     let mut outcome: Vec<Operation> = Vec::new();
+    // Short IDs can repeat. Keep the first-seen order even if writers interleave.
+    let mut indices = HashMap::new();
     for b in String::from_utf8_lossy(&content).lines().filter_map(|l| serde_json::from_str::<Row>(l).ok()) {
-        match outcome.iter_mut().rev().find(|t| t.id == b.id) {
-            Some(t) => t.content.push(b),
-            None => outcome.push(Operation { id: b.id.clone(), time: b.time, action: b.action, content: vec![b] }),
-        }
+        let index = indices.entry((b.id.clone(), b.time, b.action)).or_insert_with(|| {
+            outcome.push(Operation { id: b.id.clone(), time: b.time, action: b.action, content: vec![] });
+            outcome.len() - 1
+        });
+        outcome[*index].content.push(b);
     }
     outcome.iter_mut().for_each(|t| t.content.sort_by_key(|b| std::cmp::Reverse(b.size)));
     outcome
 }
 
 
-pub fn afterwards(all: &[Operation], n: usize, path: &Path) -> Option<Kind> {
-    let followup = all.iter().skip(n + 1).find(|t| t.content.iter().any(|b| b.restored_from.as_deref().unwrap_or(&b.path) == path))?;
-    (!followup.action.saved()).then_some(followup.action)
+// Follow-up status of a saved (still recoverable) history row.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Follow {
+    Restored,
+    Deleted,
+    Unconfirmed,
+}
+
+pub fn afterwards(all: &[Operation], n: usize, row: &Row) -> Option<Follow> {
+    let fate = |action: Kind| match action {
+        Kind::Restore => Some(Follow::Restored),
+        Kind::Delete | Kind::Empty => Some(Follow::Deleted),
+        _ => None,
+    };
+    // New records name the exact Stash session and item.
+    if let (Some(session), Some(item)) = (&row.session, &row.item) {
+        return all.iter().skip(n + 1).find_map(|t| {
+            t.content.iter()
+                .find(|b| b.session.as_deref() == Some(session.as_str()) && b.item.as_deref() == Some(item.as_path()))
+                .and_then(|b| fate(b.action))
+        });
+    }
+    // Old records only share the path. Several stashed versions of one path make the follow-up ambiguous.
+    let versions = all.iter().filter(|t| t.action.saved()).flat_map(|t| t.content.iter()).filter(|b| b.path == row.path).count();
+    if versions > 1 {
+        return Some(Follow::Unconfirmed);
+    }
+    let followup = all.iter().skip(n + 1).find(|t| t.content.iter().any(|b| b.restored_from.as_deref().unwrap_or(&b.path) == row.path))?;
+    fate(followup.action)
 }

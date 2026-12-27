@@ -120,6 +120,7 @@ struct AppWindow {
     at_big: HashSet<Id>,
     filter_file: filter::Filter,
     filter_stash: filter::Filter,
+    filter_history: filter::Filter,
     explorer: pages::explorer::Explorer,
     status: status::Status,
     compare_start: Option<usize>,
@@ -254,6 +255,7 @@ impl AppWindow {
             at_big: HashSet::new(),
             filter_file: Default::default(),
             filter_stash: Default::default(),
+            filter_history: Default::default(),
             explorer: Default::default(),
             status: Default::default(),
             compare_start: None,
@@ -524,21 +526,25 @@ impl Render for AppWindow {
             return self.image_welcome(&p, base, cx);
         }
         let scroll = |d: Div| self.scroll.wrap(&p, div().id(("content", self.screen.number())).px(px(12.)).pb_4().child(d)).size_full();
-        let content = match self.screen {
-            Screen::Main => self.main(&p, cx).size_full(),
-            Screen::Developer => scroll(self.developer(&p, cx)),
-            Screen::Kind(_) | Screen::Detail(_) | Screen::Info => scroll(self.detail(&p, cx)),
-            Screen::Quarantine => scroll(self.quarantine(&p, cx)),
-            Screen::About => scroll(self.about(&p)),
-            Screen::Changes => scroll(self.changes(&p, cx)),
-            Screen::Explorer => scroll(self.explorer(&p, cx)),
-            Screen::Big => scroll(self.big(&p, cx)),
-            Screen::Trash => scroll(self.trash(&p, cx)),
-            Screen::Root => scroll(self.root(&p, cx)),
-            Screen::History => scroll(self.history(&p, cx)),
-            Screen::AppEntry => scroll(self.app(&p, cx)),
-            Screen::Settings => scroll(self.settings(&p, cx)),
-            Screen::Operation(n) => scroll(self.operation(&p, n, cx)),
+        let (content, bar) = match self.screen {
+            Screen::Main => (self.main(&p, cx).size_full(), Some(self.bar_main(&p, cx))),
+            Screen::Developer => (scroll(self.developer(&p, cx)), self.bar_item(&p, cx)),
+            Screen::Kind(_) | Screen::Detail(_) => (scroll(self.detail(&p, cx)), self.bar_item(&p, cx)),
+            Screen::Info => (scroll(self.detail(&p, cx)), None),
+            Screen::Quarantine => (scroll(self.quarantine(&p, cx)), self.bar_quarantine(&p, cx)),
+            Screen::About => (scroll(self.about(&p)), None),
+            Screen::Changes => (scroll(self.changes(&p, cx)), None),
+            Screen::Explorer => (scroll(self.explorer(&p, cx)), None),
+            Screen::Big => (scroll(self.big(&p, cx)), self.bar_item(&p, cx)),
+            Screen::Trash => (scroll(self.trash(&p, cx)), self.bar_trash(&p, cx)),
+            Screen::Root => (scroll(self.root(&p, cx)), None),
+            Screen::History => {
+                let (list, bar) = self.history(&p, cx);
+                (scroll(list), bar)
+            }
+            Screen::AppEntry => (scroll(self.app(&p, cx)), self.bar_app(&p, cx)),
+            Screen::Settings => (scroll(self.settings(&p, cx)), None),
+            Screen::Operation(n) => (scroll(self.operation(&p, n, cx)), None),
         };
         self.serve_menu(base, window, cx)
             .on_key_down(cx.listener(Self::quick_look))
@@ -565,7 +571,7 @@ impl Render for AppWindow {
                     .children(self.tool_filter(&p, cx))
                     .children(self.message(&p, cx))
                     .child(div().flex_1().min_h_0().overflow_hidden().child(motion::enter((if self.pending_contains() { "bayangan" } else { "layar" }, self.screen.number()), self.direction, content)))
-                    .child(self.footer(&p, cx)),
+                    .child(self.footer(&p, bar)),
             )
             .children(self.image_dialog(&p, cx))
     }

@@ -97,6 +97,7 @@ impl AppWindow {
             return components::bar(p, text)
                 .when(h.count > 0, |d| {
                     d.child(components::button(p, "history", t!("History"), true).on_click(cx.listener(|s, _, _, cx| {
+                        s.filter_history = Default::default();
                         let n = s.hub.view().history.len();
                         s.open(if n > 0 { Screen::Operation(n - 1) } else { Screen::History }, cx);
                     })))

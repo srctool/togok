@@ -2,7 +2,7 @@
 mod common;
 use common::*;
 use togok::apps::{AppEntry, list as app, owner_data};
-use togok::history::{self, Kind};
+use togok::history::{self, Follow, Kind};
 use togok::quarantine::{detach, list};
 use togok::rules::{Config, Category::App};
 use togok::safety::reason_reject;
@@ -143,7 +143,9 @@ fn uninstall_whole_then_can_restored() {
     hub.restore(all);
     wait(&hub);
     assert!(app.join("Contents/Info.plist").exists() && r.home.join("Library/Application Support/Kopi/a").exists());
-    assert_eq!(history::afterwards(&hub.view().history, 0, &app), Some(Kind::Restore));
+    let k = hub.view();
+    let row = k.history[0].content.iter().find(|b| b.path == app).unwrap();
+    assert_eq!(history::afterwards(&k.history, 0, row), Some(Follow::Restored));
 }
 
 #[test]

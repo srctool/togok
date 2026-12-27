@@ -350,6 +350,14 @@ pub fn delete(session: &Path, only: Option<&[PathBuf]>, cfg: &Config, history: &
     if leftover.is_empty() { discard_session(session) } else { Ok(()) }
 }
 
+// Identity of a stashed item: session folder name and path inside it. None when the item is not in Stash.
+pub(crate) fn session_item(c: &Content, cfg: &Config) -> (Option<String>, Option<PathBuf>) {
+    match c.quarantine.strip_prefix(&cfg.quarantine()) {
+        Ok(rest) => (rest.components().next().map(|x| x.as_os_str().to_string_lossy().into_owned()), Some(c.quarantine.clone())),
+        _ => (None, None),
+    }
+}
+
 pub fn kind_content(c: &Content, cfg: &Config) -> String {
     if c.kind.is_empty() { kind(&c.origin, cfg).to_string() } else { c.kind.clone() }
 }

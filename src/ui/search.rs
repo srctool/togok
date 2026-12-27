@@ -109,7 +109,12 @@ impl AppWindow {
     }
 
     pub(super) fn column_find(&self, p: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
-        self.column_text(p, "search", t!("Search by name or path"), cx)
+        let hint = if self.screen == Screen::History {
+            t!("Search by path, category, or ID")
+        } else {
+            t!("Search by name or path")
+        };
+        self.column_text(p, "search", hint, cx)
     }
 
     pub(super) fn column_text(&self, p: &Palette, id: &'static str, hint: Text, cx: &mut Context<Self>) -> Stateful<Div> {

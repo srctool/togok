@@ -118,6 +118,13 @@ impl Test {
         self.cx.simulate_click(point(b.left() + px(60.), b.center().y), button);
     }
 
+    fn click_button(&mut self, id: &'static str) {
+        self.cx.update(|w, cx| w.draw(cx).clear());
+        let b = self.cx.debug_bounds(id).unwrap_or_else(|| panic!("{id} tidak tampil"));
+        self.cx.simulate_click(b.center(), Modifiers::default());
+        self.cx.run_until_parked();
+    }
+
     
     fn press(&mut self, button: &str) {
         for t in button.split(' ') {
@@ -140,6 +147,10 @@ impl Test {
     
     fn shown(&self) -> Vec<Id> {
         self.read(|s| s.hub.view().items.iter().filter(|(id, i)| s.shown(**id, i)).map(|(id, _)| *id).collect())
+    }
+
+    fn history_entries(&self) -> Vec<usize> {
+        self.read(|s| s.filter_history.history_entries(&s.hub.view().history).map(|(n, _, _)| n).collect())
     }
 }
 
@@ -555,10 +566,7 @@ fn replace_folder_discarding_destination_old_and_scan_again() {
 }
 
 fn click_project(u: &mut Test, id: &'static str) {
-    u.cx.update(|w, cx| w.draw(cx).clear());
-    let b = u.cx.debug_bounds(id).unwrap_or_else(|| panic!("{id} tidak tampil"));
-    u.cx.simulate_click(b.center(), Modifiers::default());
-    u.cx.run_until_parked();
+    u.click_button(id);
 }
 
 #[test]
@@ -1253,11 +1261,116 @@ fn outcome_lists_skipped_and_failed_with_history_link() {
             ..Default::default()
         }));
     });
+    u.open(Screen::History);
+    u.click_button("history-delete");
+    assert!(u.read(|s| s.filter_history.active()));
     u.open(Screen::Quarantine);
     let b = u.cx.debug_bounds("outcome-history").expect("tautan History tampil");
     u.cx.simulate_click(b.center(), Modifiers::default());
     u.cx.run_until_parked();
     assert_eq!(u.read(|s| s.screen), Screen::History);
+    assert!(!u.read(|s| s.filter_history.active()));
+}
+
+fn history_window() -> Test {
+    use crate::history::{Recorder, file};
+    let mut u = Test::new();
+    let hub = u.read(|s| s.hub.clone());
+    let original = u.home.join("Development/Café/target");
+    let copy = u.home.join("Rescue/target-copy");
+    for action in [Kind::Stash, Kind::Restore, Kind::Delete, Kind::Uninstall, Kind::Cleanup, Kind::Empty] {
+        let mut recorder = Recorder::start(&hub.cfg, action).unwrap();
+        if action == Kind::Restore {
+            recorder.record_path(&u.home.join("Other/archive.zip"), 4096, "Big file".into(), String::new()).unwrap();
+            let content = Content {
+                origin: original.clone(), quarantine: u.home.join("stash/target"), size: 1024,
+                deleted_partial: false, kind: "Rust".into(), reason: String::new(), at_risk: false,
+            };
+            recorder.restored(&content, &copy, &hub.cfg).unwrap();
+        } else {
+            let path = if action == Kind::Stash { original.clone() } else { u.home.join("Other/data") };
+            recorder.record_path(&path, 1024, "Build".into(), String::new()).unwrap();
+        }
+    }
+    assert!(file(&hub.cfg).exists());
+    hub.reload();
+    u.cx.simulate_resize(size(px(800.), px(480.)));
+    u.open(Screen::History);
+    u
+}
+
+#[test]
+fn history_finds_original_and_restored_paths_and_keeps_the_whole_entry() {
+    let mut u = history_window();
+    assert!(u.available(&menu::Find));
+    let clear = u.cx.debug_bounds("delete-history").unwrap().center();
+    u.press("cmd-f");
+    u.cx.simulate_input("~/development/CAFÉ");
+    u.press("enter");
+    assert_eq!(u.history_entries(), [1, 0]);
+    let paths = u.read(|s| s.filter_history.history_entries(&s.hub.view().history)
+        .map(|(_, _, path)| s.hub.cfg.short(path.unwrap())).collect::<Vec<_>>());
+    assert_eq!(paths, ["~/Development/Café/target", "~/Development/Café/target"]);
+    u.cx.simulate_click(clear, Modifiers::default());
+    assert!(u.read(|s| s.dialog.is_none()));
+    u.click_button("history-restore");
+    assert_eq!(u.history_entries(), [1]);
+    u.click_button("history-entry-1");
+    assert_eq!(u.read(|s| s.screen), Screen::Operation(1));
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    let first = u.cx.debug_bounds("baris:target-copy").unwrap();
+    let other = u.cx.debug_bounds("baris:archive.zip").unwrap();
+    assert!(first.bottom() <= other.top() && other.bottom() <= px(480.));
+    u.press("escape");
+    assert_eq!(u.read(|s| s.screen), Screen::History);
+    assert_eq!(u.history_entries(), [1]);
+    assert_eq!(u.read(|s| s.filter_history.input.text.clone()), "~/development/CAFÉ");
+    let id = u.read(|s| s.hub.view().history[1].id.to_uppercase());
+    for text in ["rescue/target-copy", "big", &id] {
+        u.press("cmd-f");
+        u.cx.simulate_input(text);
+        u.press("enter");
+        assert_eq!(u.history_entries(), [1], "{text}");
+    }
+    u.press("cmd-f");
+    u.cx.simulate_input("missing");
+    u.press("enter");
+    assert!(u.history_entries().is_empty());
+    u.cx.simulate_click(clear, Modifiers::default());
+    assert!(u.read(|s| s.dialog.is_none()));
+    u.click_button("reset-filter");
+    assert!(!u.read(|s| s.filter_history.active()));
+    assert_eq!(u.history_entries(), [5, 4, 3, 2, 1, 0]);
+}
+
+#[test]
+fn history_filters_each_action_and_clears_only_after_confirmation() {
+    let mut u = history_window();
+    let clear = u.cx.debug_bounds("delete-history").unwrap().center();
+    for (n, id) in ["history-stash", "history-restore", "history-delete", "history-uninstall", "history-cleanup", "history-empty"].iter().enumerate() {
+        let bounds = u.cx.debug_bounds(id).unwrap();
+        assert!(bounds.right() <= px(800.) && bounds.size.width > px(0.));
+        u.click_button(id);
+        assert_eq!(u.history_entries(), [n], "{id}");
+        u.cx.simulate_click(clear, Modifiers::default());
+        assert!(u.read(|s| s.dialog.is_none()));
+    }
+    u.click_button("history-all");
+    u.click_button("delete-history");
+    assert!(u.read(|s| matches!(s.dialog, Some(Dialog::DeleteHistory))));
+    assert_eq!(u.read(|s| s.dialog_history().title.to_string()), "Clear all 6 history entries?");
+    u.press("escape");
+    let hub = u.read(|s| s.hub.clone());
+    assert_eq!(crate::history::read(&hub.cfg).len(), 6);
+    let scans = crate::measurements::read(&hub.cfg).unwrap().len();
+    u.click_button("delete-history");
+    u.click_button("lanjut");
+    u.wait();
+    assert!(hub.view().history.is_empty() && crate::history::read(&hub.cfg).is_empty());
+    assert_eq!(crate::measurements::read(&hub.cfg).unwrap().len(), scans);
+    assert!(!u.available(&menu::Find));
+    u.cx.simulate_click(clear, Modifiers::default());
+    assert!(u.read(|s| s.dialog.is_none()));
 }
 
 #[test]

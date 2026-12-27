@@ -48,7 +48,10 @@ impl AppWindow {
                 .child(div().flex_1().min_w_0().child(title_outcome(*job, h)?).children(detail(p, h)))
                 .when(history > 0 && writes_history(*job), |d| d.child(
                     components::link(p, "outcome-history", t!("History")).debug_selector(|| "outcome-history".into())
-                        .on_click(cx.listener(|s, _, _, cx| s.open(Screen::History, cx)))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.filter_history = Default::default();
+                            s.open(Screen::History, cx);
+                        }))
                 ))),
             _ => None,
         }

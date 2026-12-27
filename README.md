@@ -64,7 +64,7 @@ In **Big files** and **Apps → Removed**, a filter keeps hidden selections. The
 | **Space** | Quick Look in Explorer, Big files, or Stash |
 | **⌘,** | Settings |
 | **⌘R** | Scan again |
-| **⌘F** | Find by name or path in Big files, Apps, or Stash |
+| **⌘F** | Search Big files, Apps, Stash, or History |
 | **⌘A** | Select everything that is safe to select at once |
 | **⌘Return** | Show the focused row in Finder |
 | **⌘Z** | Undo the last Exclude, while its message is shown |
@@ -297,8 +297,14 @@ The reminder starts off. Deletion always requires confirmation.
 
 <img src="docs/images/stash.png" width="800" alt="Stash page: six items across two sessions, with two selected and Restore Session available">
 
-Every step is recorded in **History**, like commits: an id, a title, and the full list of paths. `~` is stashed, `+` is
-restored, `-` is deleted. **Clear** removes the records only; the stash stays as it is.
+In **History**, press **⌘F** to search by name, path, category, or full entry ID. Choose an action to narrow the list.
+For example, select **Restore** and search for `~/Development/kopi` to find files restored from that project,
+even if you sent them to another folder. Open an entry to see the matching items first, followed by the other
+items in that action. The size covers the whole entry. **Back** keeps your search and action filter.
+
+In the details, `~` means stashed, `+` means restored, and `-` means deleted.
+Reset the filters to show **Clear History…**. Confirming removes all action records. Files in Stash and
+saved scans stay available.
 
 <img src="docs/images/history.png" width="800" alt="History page: stash, restore, and delete steps with an id, title, time, and size">
 

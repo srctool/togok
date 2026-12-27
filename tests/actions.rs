@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use togok::history::{self, Kind};
+use togok::history::{self, Follow, Kind};
 use togok::rules::{Category::*, Level};
 use std::io::Write;
 use togok::quarantine::{self, list, kind, relocate, relocate_folder_old};
@@ -9,7 +9,7 @@ use togok::terminal::select;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
@@ -290,7 +290,63 @@ fn history_recording_every_operation() {
     assert_eq!(brief, [(Kind::Stash, vec![a.clone(), b.clone()]), (Kind::Restore, vec![a.clone()]), (Kind::Delete, vec![b.clone()])]);
     assert_eq!(d[0].title(), "Stash 2 items: node_modules (project)");
     assert!(d[0].id != d[1].id && d[0].content[0].reason == "uji");
-    assert_eq!((history::afterwards(&d, 0, &a), history::afterwards(&d, 0, &b)), (Some(Kind::Restore), Some(Kind::Delete)));
+    let row = |p: &Path| d[0].content.iter().find(|x| x.path == *p).unwrap();
+    assert_eq!((history::afterwards(&d, 0, row(&a)), history::afterwards(&d, 0, row(&b))), (Some(Follow::Restored), Some(Follow::Deleted)));
+}
+
+#[test]
+fn history_groups_interleaved_records_without_merging_reused_ids() {
+    let home = Home::new();
+    let cfg = home.cfg();
+    write(history::file(&cfg), r#"{"id":"a1","time":10,"action":"quarantine","path":"/first","size":1,"kind":"Build"}
+{"id":"a1","time":10,"action":"restore","path":"/first","size":1,"kind":"Build"}
+{"id":"a1","time":11,"action":"stash","path":"/later","size":2,"kind":"Build"}
+{"id":"a1","time":10,"action":"stash","path":"/second","size":3,"kind":"Build"}
+"#);
+    let history = history::read(&cfg);
+    let entries: Vec<_> = history.iter().map(|x| (x.action, x.time, x.size())).collect();
+    assert_eq!(entries, [(Kind::Stash, 10, 4), (Kind::Restore, 10, 1), (Kind::Stash, 11, 2)]);
+    assert_eq!(history[0].content[0].path, PathBuf::from("/second"));
+    assert_eq!(history::afterwards(&history, 0, &history[0].content[1]), Some(Follow::Restored));
+}
+
+#[test]
+fn history_distinguishes_versions_of_one_path_by_session() {
+    let r = Home::new();
+    let c = r.cfg();
+    let target = r.project("kopi").join("node_modules");
+    write(target.join("v1"), "x");
+    let s1 = relocate(&[item(&target, Dev)], &c).unwrap().session.unwrap();
+    write(target.join("v2"), "y");
+    let s2 = relocate(&[item(&target, Dev)], &c).unwrap().session.unwrap();
+    restore(&s1, None, &c).unwrap();
+    let d = history::read(&c);
+    assert_eq!(d.iter().map(|t| t.action).collect::<Vec<_>>(), [Kind::Stash, Kind::Stash, Kind::Restore]);
+    let name = |s: &Path| s.file_name().unwrap().to_str().unwrap().to_string();
+    let (v1, v2) = (&d[0].content[0], &d[1].content[0]);
+    assert_eq!((v1.session.as_deref(), v2.session.as_deref()), (Some(name(&s1).as_str()), Some(name(&s2).as_str())));
+    assert!(v1.item.as_deref().unwrap().starts_with(&s1) && v2.item.as_deref().unwrap().starts_with(&s2));
+    assert_eq!(history::afterwards(&d, 0, v1), Some(Follow::Restored));
+    assert_eq!(history::afterwards(&d, 1, v2), None, "versi kedua belum dipulihkan, masih di Stash");
+    delete(&s2, None, &c).unwrap();
+    let d = history::read(&c);
+    assert_eq!(history::afterwards(&d, 1, &d[1].content[0]), Some(Follow::Deleted));
+    assert_eq!(history::afterwards(&d, 0, &d[0].content[0]), Some(Follow::Restored));
+}
+
+#[test]
+fn history_marks_old_ambiguous_versions_unconfirmed() {
+    let r = Home::new();
+    let c = r.cfg();
+    write(history::file(&c), r#"{"id":"s1","time":10,"action":"stash","path":"/kopi/node_modules","size":1,"kind":"Build"}
+{"id":"s2","time":20,"action":"stash","path":"/kopi/node_modules","size":2,"kind":"Build"}
+{"id":"r1","time":30,"action":"restore","path":"/kopi/node_modules","size":1,"kind":"Build"}
+{"id":"s3","time":40,"action":"stash","path":"/kopi/build","size":3,"kind":"Build"}
+{"id":"r2","time":50,"action":"restore","path":"/kopi/build","size":3,"kind":"Build"}
+"#);
+    let d = history::read(&c);
+    assert_eq!((history::afterwards(&d, 0, &d[0].content[0]), history::afterwards(&d, 2, &d[2].content[0])), (Some(Follow::Unconfirmed), Some(Follow::Unconfirmed)));
+    assert_eq!(history::afterwards(&d, 3, &d[3].content[0]), Some(Follow::Restored), "versi tunggal tetap terbaca lewat path");
 }
 
 #[test]
@@ -428,9 +484,9 @@ fn restore_conflicts_preserve_both_versions_and_record_destination() {
     assert_eq!(fs::read_dir(&b).unwrap().count(), 0);
     let operations = history::read(&p.cfg);
     for (i, origin, dest) in [(1, a, copy), (2, b, recovered)] {
+        assert_eq!(operations[0].content.iter().find(|x| x.path == origin).map(|x| history::afterwards(&operations, 0, x)), Some(Some(Follow::Restored)));
         assert_eq!(operations[i].content[0].path, dest);
         assert_eq!(operations[i].content[0].restored_from, Some(origin.clone()));
-        assert_eq!(history::afterwards(&operations, 0, &origin), Some(Kind::Restore));
     }
     assert!(list(&p.cfg).is_empty());
 }

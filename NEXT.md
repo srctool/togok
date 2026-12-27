@@ -2,9 +2,49 @@
 
 Togok membantu developer Mac memahami apa yang memakan ruang, memilih apa yang bisa dibersihkan, dan memulihkan file jika masih dibutuhkan.
 
-Rencana ini berangkat dari **v0.0.2**. Nomor versi menunjukkan urutan yang diusulkan dan bisa disesuaikan. Kerjakan satu kotak dalam satu waktu. Centang setelah hasilnya diuji.
+Versi di `Cargo.toml` saat ini **v0.1.0**. Nomor versi berikutnya masih usulan. Kerjakan satu kotak dalam satu waktu. Centang setelah hasilnya diuji.
 
-**Berikutnya** · Dua syarat rilis masih terbuka. Mac ini belum memiliki identitas Developer ID Application. Paket sudah diuji di Apple Silicon dan melalui Rosetta, tetapi belum di Mac Intel. Lihat [hasil uji dan langkah verifikasi rilis](docs/rilis-macos.md).
+**Berikutnya untuk UX** · Bedakan dua versi folder yang pernah dipindahkan dari lokasi yang sama. Pengguna harus bisa memastikan versi mana yang masih ada di Stash sebelum memulihkannya.
+
+**Untuk rilis macOS** · Paket lokal sudah ditandatangani dengan Developer ID Application. Selesaikan notarization dan periksa hasil pengujian paket di kedua arsitektur. Lihat [hasil uji dan langkah verifikasi rilis](docs/rilis-macos.md).
+
+## v0.1.1 · Menemukan dan memulihkan file yang tepat
+
+**Prioritas tinggi** · Pengguna yang ingat nama proyek atau lokasi lama bisa menelusuri apa yang terjadi pada file tersebut.
+
+- [x] Tambahkan `⌘F` dan filter tindakan di **History**. Cari nama, path asal, tujuan Restore, kategori, atau ID lengkap. Tampilkan satu contoh path yang cocok dan jumlah tindakan yang ditemukan. Di rincian, tampilkan item yang cocok lebih dulu dan pertahankan konteks seluruh tindakan.
+- [x] Sembunyikan **Clear History…** selama filter aktif. Setelah filter direset, sebutkan jumlah catatan di dialog dan jelaskan bahwa Stash dan riwayat scan tetap tersimpan.
+- [x] Saat membaca History, pisahkan catatan dengan ID pendek yang sama jika waktu atau jenis tindakannya berbeda. Pertahankan urutan tindakan dan dukungan format lama.
+- [x] Hubungkan catatan Stash, Restore, dan Delete dengan sesi dan item yang sama. Saat ini [status lanjutan](src/history.rs) dicocokkan lewat path. Jika catatan lama ambigu, tampilkan bahwa statusnya belum bisa dipastikan.
+- [ ] Setelah pencocokan sesi teruji, tambahkan **Show in Stash** di rincian History. Buka grup dan sorot versi yang tepat tanpa mencentang, memulihkan, atau mengubah pilihan lain. Jika item sudah dipulihkan ke tempat lain, tampilkan tujuan akhirnya.
+
+**Uji penerimaan** · Pindahkan `~/Development/kopi/target` dua kali dalam sesi berbeda dengan isi berbeda. Pulihkan versi pertama ke folder lain. Cari lewat lokasi lama dan baru, lalu buka versi kedua dari History. Hanya versi kedua yang masih ada di Stash. Ulangi dengan catatan lama tanpa identitas sesi. Gunakan HOME sementara.
+
+## v0.1.2 · Kejelasan tindakan dan aksesibilitas
+
+**Prioritas tinggi** · Pengguna bisa memeriksa sasaran, membatalkan tindakan, dan membaca hasilnya di jendela kecil maupun dengan keyboard.
+
+- [ ] Sediakan **Review Selection** di Overview untuk memeriksa daftar akhir sebelum **Move to Stash**. Tunjukkan folder anak yang sudah masuk hitungan induk, pekerjaan lokal, dan dampak build ulang. Jika pilihan terakhir dilepas, nonaktifkan tindakan.
+- [ ] Ringkas hasil parsial di [panel hasil](src/ui/messages.rs). Tampilkan jumlah berhasil, dilewati, dan gagal di atas daftar alasan yang bisa digulir. Pertahankan akses ke History dan tombol halaman meskipun ada banyak path panjang.
+- [ ] Hubungkan peran, nama, status, dan fokus tombol serta baris pilihan ke VoiceOver. Mulai dari Stash dan dialog konfirmasi. [Audit aksesibilitas](docs/audit-aksesibilitas.md) mencatat bahwa kontrol individual belum dapat ditelusuri.
+- [ ] Bawa **Big files → Change size** langsung ke pengaturan ambang ukuran. Saat kembali, pertahankan pencarian dan urutan. Hitung ulang pilihan yang masih berlaku jika ambang berubah.
+
+**Uji penerimaan** · Di 800 × 480 dan 900 × 540, pilih proyek beserta folder build di dalamnya. Bandingkan jumlah dan ukuran dengan sasaran aktual. Simulasikan 50 item gagal. Dengan keyboard dan VoiceOver, baca alasan terakhir, buka dialog Delete, pastikan fokus awal di Cancel, lalu tekan Escape. Tidak ada file yang terhapus.
+
+## v0.2.0 · Usulan fitur dan pengujian kualitas
+
+| Urutan | Usulan | Cara memeriksa manfaatnya |
+| --- | --- | --- |
+| 1 | Dari **Compare Scans**, buka proyek yang tumbuh paling besar di Developer. | Kembali ke pasangan scan yang sama. Jika proyek sudah pindah atau hilang, jelaskan alasannya dan tawarkan scan ulang. |
+| 2 | Tambahkan **Stop Scan** untuk pemindaian panjang di Overview dan Big files. | Batalkan saat membaca folder besar. Tandai hasil parsial, jangan pakai sebagai pembanding scan lengkap, lalu pastikan scan baru bisa dimulai. |
+| 3 | Uji respons pencarian dan gulir dengan 10.000 catatan History buatan. | Catat waktu buka, jeda setelah mengetik, dan memori puncak pada Mac yang sama. Jika menggambar daftar mendominasi waktu, batasi render ke baris yang terlihat dan uji ulang navigasi keyboard. |
+| 4 | Sediakan laporan diagnostik lokal untuk permintaan bantuan. | Pratinjau versi, arsitektur, status izin, dan jumlah kegagalan. Pastikan nama pengguna, path lengkap, URL remote, dan isi file tidak ikut. Pengguna memilih sendiri apakah akan menyalin laporan. |
+
+**Validasi UX** · Minta pengguna mencoba tiga tugas dengan data contoh tanpa diberi urutan klik. Cari file yang dipulihkan, sebutkan apa yang akan dipindahkan, lalu temukan alasan satu item dilewati. Catat tugas yang membutuhkan bantuan, salah pilih versi, dan bagian yang membuat pengguna ragu. Gunakan hasilnya untuk meninjau urutan di atas.
+
+## Tahap awal sejak v0.0.2
+
+Bagian berikut menyimpan daftar pekerjaan terdahulu. Syarat distribusi yang masih terbuka ada di bagian v1.0.0.
 
 ## v0.0.3 · Tampilan dan interaksi macOS
 
@@ -119,8 +159,8 @@ Gabungkan pencarian file terkait ala Pearcleaner dengan pemindaian ulang setelah
 - [x] Siapkan halaman produk, dokumentasi privasi, penjelasan izin, dan panduan pemulihan.
 - [x] Perbarui screenshot README dan tulis catatan rilis yang menjelaskan dampak perubahan bagi pengguna.
 - [x] Siapkan DMG universal dan uji instalasi, pembaruan, serta pemulihan jika update gagal.
-- [ ] Saat anggaran tersedia, gunakan Developer ID dan notarization untuk distribusi publik. Selama masih ad-hoc, jelaskan proses instalasi dengan jujur.
-- [ ] Uji versi rilis pada Apple Silicon dan Intel, termasuk saat Togok Dev terpasang di Mac yang sama.
+- [ ] Selesaikan notarization aplikasi dan DMG, pasang tiket, lalu uji unduhan lewat Finder dan Gatekeeper pada profil baru. Bedakan paket lokal bertanda tangan Developer ID dari paket ad hoc yang dibuat CI.
+- [ ] Verifikasi paket yang sama pada Apple Silicon dan Mac Intel, termasuk saat Togok Dev terpasang di Mac yang sama. Catat hasil Intel secara terpisah dari Rosetta.
 
 **Uji selesai** — Mulai dari paket unduhan pada profil baru. Jalankan alur instalasi, scan, Stash, Restore, dan update menggunakan data contoh.
 

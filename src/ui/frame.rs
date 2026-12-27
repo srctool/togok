@@ -96,7 +96,7 @@ impl AppWindow {
             Screen::Detail(g) => CLUSTER[g].title(),
             Screen::Kind(j) => self.name_group(j).into(),
             Screen::Info => t!("For your information"),
-            Screen::Operation(n) => self.hub.view().history.get(n).map_or(t!("History"), |t| t.id.clone().into()),
+            Screen::Operation(n) => self.hub.view().history.get(n).map_or(t!("History"), |t| t.title().into()),
             l => MENU.iter().find(|m| m.0 == l).map_or(t!("Overview"), |m| Text::key(m.2, vec![])),
         }
     }
@@ -134,22 +134,9 @@ impl AppWindow {
 
 impl AppWindow {
     
-    pub(super) fn footer(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+    pub(super) fn footer(&self, p: &Palette, bar: Option<Div>) -> Div {
         div().flex_none().h(px(HEIGHT_FOOTER)).overflow_hidden().flex().items_center().gap_3().px_6().border_t_1().border_color(p.line)
-            .child(self.bar(p, cx).unwrap_or_else(|| div().flex_1()))
-    }
-
-    
-    fn bar(&self, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
-        match self.screen {
-            Screen::Main => Some(self.bar_main(p, cx)),
-            Screen::Developer | Screen::Kind(_) | Screen::Detail(_) | Screen::Big => self.bar_item(p, cx),
-            Screen::AppEntry => self.bar_app(p, cx),
-            Screen::Quarantine => self.bar_quarantine(p, cx),
-            Screen::Trash => self.bar_trash(p, cx),
-            Screen::History => self.bar_history(p, cx),
-            _ => None,
-        }
+            .child(bar.unwrap_or_else(|| div().flex_1()))
     }
 }
 
