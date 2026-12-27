@@ -262,15 +262,16 @@ impl AppWindow {
 
     
     pub(in crate::ui) fn tidy_app(&mut self, hit: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let (direct, count, command, running) = {
+        let (direct, leftover, count, command, running) = {
             let k = self.hub.view();
             let apps: Vec<&AppEntry> = k.app.iter().flatten().filter(|a| hit.contains(&a.path)).collect();
             let root = || apps.iter().flat_map(|a| a.content_root()).filter(|i| i.method != Method::Not);
-            let direct: Vec<PathBuf> = apps.iter().filter(|a| !a.leftover || !a.data.is_empty() || !a.review.is_empty()).map(|a| a.path.clone()).collect();
+            let direct: Vec<PathBuf> = apps.iter().filter(|a| !a.leftover).map(|a| a.path.clone()).collect();
+            let leftover: Vec<PathBuf> = apps.iter().filter(|a| a.leftover && (!a.data.is_empty() || !a.review.is_empty())).map(|a| a.path.clone()).collect();
             let running = apps.iter()
                 .find(|a| !a.leftover && crate::running::process_running(&[crate::apps::pattern_process(&a.path)]).is_some())
                 .map(|a| (a.name.clone(), a.id.clone(), a.path.clone(), brew_cask(a.note.as_ref())));
-            (direct, root().count(), leftovers::command(root()), running)
+            (direct, leftover, root().count(), leftovers::command(root()), running)
         };
         if let Some((name, id, path, brew)) = running {
             let root = command.map(|x| (count, x));
@@ -281,8 +282,64 @@ impl AppWindow {
             (self.root_requested, self.detached, self.cleaning) = (false, direct.clone(), false);
             self.start(|p| p.detach(direct), cx);
         }
+        if !leftover.is_empty() {
+            self.open_dialog(Dialog::StashLeftover(leftover), cx);
+        } else if let Some(x) = command {
+            self.open_dialog(Dialog::NeedsRoot(count, x), cx);
+        }
+    }
+
+    
+    pub(in crate::ui) fn tidy_leftover(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let (count, command) = {
+            let k = self.hub.view();
+            let apps: Vec<&AppEntry> = k.app.iter().flatten().filter(|a| a.leftover && paths.contains(&a.path)).collect();
+            let root = || apps.iter().flat_map(|a| a.content_root()).filter(|i| i.method != Method::Not);
+            (root().count(), leftovers::command(root()))
+        };
+        (self.root_requested, self.detached, self.cleaning) = (false, paths.clone(), false);
+        self.start(|p| p.detach(paths), cx);
         if let Some(x) = command {
             self.open_dialog(Dialog::NeedsRoot(count, x), cx);
+        }
+    }
+
+    pub(in crate::ui) fn dialog_leftover(&self, p: &Palette, paths: &[PathBuf]) -> ContentDialog {
+        let k = self.hub.view();
+        let apps: Vec<&AppEntry> = k.app.iter().flatten().filter(|a| a.leftover && paths.contains(&a.path)).collect();
+        let total: u64 = apps.iter().map(|a| a.moving_total()).sum();
+        let many: usize = apps.iter().map(|a| a.data.len() + a.review.len() + a.content_root().filter(|i| i.method != Method::Not).count()).sum();
+        let title = match apps.len() {
+            1 => t!("Move {0} leftovers to Stash?", &apps[0].name),
+            n => t!("Move leftovers of {0} apps to Stash?", n),
+        };
+        let desc = t!("{0}, {1} items. Items marked Kept stay where they are.", size_ui(total), many);
+        let row = |left: String, right: String, reason: Option<&Text>, yellow: bool| -> AnyElement {
+            div().flex_none().py(px(2.)).flex().items_baseline().gap_2()
+                .child(div().flex_1().min_w_0().truncate().when(yellow, |d| d.text_color(p.yellow)).child(left))
+                .children(reason.map(|s| div().note().flex_none().text_color(p.dim).child(s.to_string())))
+                .child(div().flex_none().text_color(p.dim).child(right))
+                .into_any_element()
+        };
+        let detail = div().id("leftover-detail").flex().flex_col().text_sm().children(apps.iter().flat_map(|a| {
+            let short = |x: &PathBuf| self.hub.cfg.short(x);
+            let mut rows = vec![div().pt_1().font_weight(FontWeight::MEDIUM).child(a.name.clone()).into_any_element()];
+            rows.extend(a.data.iter().map(|(x, u)| row(short(x), size_ui(*u), None, false)));
+            rows.extend(a.review.iter().map(|(x, u, s)| row(short(x), t!("Needs review · {0}", size_ui(*u)).to_string(), Some(s), true)));
+            rows.extend(a.content_root().filter(|i| i.method != Method::Not).map(|i| {
+                let right = if i.size > 0 { t!("needs root · {0}", size_ui(i.size)).to_string() } else { t!("needs root").to_string() };
+                row(i.path.clone(), right, Some(&i.kind), false)
+            }));
+            rows.extend(a.withheld.iter().map(|(x, s)| row(short(x), t!("Kept").to_string(), Some(s), false)));
+            rows
+        }));
+        ContentDialog {
+            title,
+            desc,
+            body: vec![self.scroll_dialog.wrap(p, detail.pr_3()).max_h(px(220.)).into_any_element()],
+            button: t!("Move to Stash"),
+            cancel: Some(t!("Cancel")),
+            danger: false,
         }
     }
 

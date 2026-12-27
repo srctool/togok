@@ -14,6 +14,8 @@ pub(super) enum Dialog {
     NeedsRoot(usize, String),
     
     AppRunning(String, String, PathBuf, Option<String>, Option<(usize, String)>),
+    
+    StashLeftover(Vec<PathBuf>),
 }
 
 
@@ -87,6 +89,7 @@ impl AppWindow {
                     self.open_dialog(Dialog::NeedsRoot(count, command), cx);
                 }
             }
+            Dialog::StashLeftover(paths) => self.tidy_leftover(paths, cx),
         }
     }
 
@@ -101,6 +104,7 @@ impl AppWindow {
             Dialog::CommandCopied(x) => self.dialog_command(p, x),
             Dialog::NeedsRoot(n, x) => self.dialog_needs_root(p, *n, x),
             Dialog::AppRunning(name, _, _, brew, _) => self.dialog_app_running(p, name, brew.as_deref()),
+            Dialog::StashLeftover(paths) => self.dialog_leftover(p, paths),
         };
         let card = div().when(open, |d| d.occlude()).w(px(380.)).flex().flex_col().gap_3().p_4().rounded_xl().bg(p.card).border_1().border_color(p.line).shadow_lg()
             .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(content.title.to_string()))
@@ -109,11 +113,11 @@ impl AppWindow {
             .child(
                 div().flex().items_center().justify_end().gap_3()
                     .when_some(content.cancel, |d, text| {
-                        d.child(components::button(p, "cancel", text, open).when(open, |b| b.track_focus(&self.focus_ring_cancel).on_click(cx.listener(|s, _, _, cx| {
+                        d.child(components::button(p, "cancel", text, open).debug_selector(|| "cancel".into()).when(open, |b| b.track_focus(&self.focus_ring_cancel).on_click(cx.listener(|s, _, _, cx| {
                             s.close_dialog(cx);
                         }))))
                     })
-                    .child(components::button_content(p, "lanjut", content.button, if content.danger { p.red } else { p.blue }, open).when(open, |b| b.track_focus(&self.focus_ring_continue).on_click(cx.listener(|s, _, _, cx| {
+                    .child(components::button_content(p, "lanjut", content.button, if content.danger { p.red } else { p.blue }, open).debug_selector(|| "lanjut".into()).when(open, |b| b.track_focus(&self.focus_ring_continue).on_click(cx.listener(|s, _, _, cx| {
                         if let Some(d) = s.close_dialog(cx) {
                             s.approve(d, cx);
                         }

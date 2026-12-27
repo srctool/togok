@@ -26,6 +26,42 @@ struct Past {
     id: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Removed {
+    name: String,
+    id: String,
+}
+
+fn record_file(cfg: &Config) -> PathBuf {
+    cfg.home.join(crate::channel::DATA_DIR).join("removed.json")
+}
+
+fn recorded_raw(cfg: &Config) -> Vec<Removed> {
+    std::fs::read(record_file(cfg)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// Ingat identitas aplikasi yang sudah tidak terpasang supaya sisa datanya tetap dikenali saat dipindai ulang.
+pub fn record(cfg: &Config, name: &str, id: &str) {
+    let id = id.to_lowercase();
+    if name.is_empty() || id.split('.').count() < 3 || id_protected(&id) {
+        return;
+    }
+    let mut all = recorded_raw(cfg);
+    if all.iter().any(|x| x.id == id) {
+        return;
+    }
+    all.push(Removed { name: name.to_string(), id });
+    let file = record_file(cfg);
+    let Some(folder) = file.parent() else { return };
+    if std::fs::create_dir_all(folder).is_err() {
+        return;
+    }
+    let tmp = file.with_extension("json.tmp");
+    if std::fs::write(&tmp, serde_json::to_vec_pretty(&all).unwrap_or_default()).is_ok() {
+        let _ = std::fs::rename(&tmp, &file);
+    }
+}
+
 
 fn label(n: &str) -> &str {
     let n = [".plist", ".savedState", ".binarycookies", ".ShipIt"].iter().find_map(|x| n.strip_suffix(x)).unwrap_or(n);
@@ -43,16 +79,22 @@ fn vendor_prefix(id: &str) -> &str {
 }
 
 fn past_installed(cfg: &Config, apps: &AppInstalled) -> Vec<Past> {
-    let Ok(v) = plist::Value::from_file(&cfg.note_installation) else { return vec![] };
     let mut outcome: Vec<Past> = Vec::new();
-    for d in v.as_array().into_iter().flatten().filter_map(|x| x.as_dictionary()) {
-        
-        let name = d.get("displayName").and_then(|x| x.as_string()).unwrap_or("").replace('\u{200e}', "");
-        for id in d.get("packageIdentifiers").and_then(|x| x.as_array()).into_iter().flatten().filter_map(|x| x.as_string()) {
-            let id = id.to_lowercase();
-            if id.split('.').count() >= 3 && !id_protected(&id) && !apps.has(&name, &id) && !outcome.iter().any(|h| h.id == id) {
-                outcome.push(Past { name: name.clone(), id });
+    if let Ok(v) = plist::Value::from_file(&cfg.note_installation) {
+        for d in v.as_array().into_iter().flatten().filter_map(|x| x.as_dictionary()) {
+            
+            let name = d.get("displayName").and_then(|x| x.as_string()).unwrap_or("").replace('\u{200e}', "");
+            for id in d.get("packageIdentifiers").and_then(|x| x.as_array()).into_iter().flatten().filter_map(|x| x.as_string()) {
+                let id = id.to_lowercase();
+                if id.split('.').count() >= 3 && !id_protected(&id) && !apps.has(&name, &id) && !outcome.iter().any(|h| h.id == id) {
+                    outcome.push(Past { name: name.clone(), id });
+                }
             }
+        }
+    }
+    for x in recorded_raw(cfg) {
+        if !apps.has(&x.name, &x.id) && !outcome.iter().any(|h| h.id == x.id) {
+            outcome.push(Past { name: x.name, id: x.id });
         }
     }
     outcome

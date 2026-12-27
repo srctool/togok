@@ -1203,3 +1203,28 @@ fn uninstall_running_app_asks_quit_first() {
     let _ = run.kill();
     let _ = run.wait();
 }
+#[test]
+fn stash_leftover_asks_separately_then_cancel_keeps_files() {
+    let mut u = Test::new();
+    let home = u.home.clone();
+    let data = home.join("Library/Application Support/Kopi");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("a"), "x").unwrap();
+    let path = home.join("Applications/com.contoh.Kopi.app");
+    let entry = AppEntry { name: "Kopi".into(), path: path.clone(), id: "com.contoh.Kopi".into(), data: vec![(data.clone(), 1)], leftover: true, measured: true, ..Default::default() };
+    u.state(|k| k.app = Some(vec![entry]));
+    u.change(|s, cx| { s.view_leftover = true; s.tidy_app(vec![path.clone()], cx); });
+    assert!(u.read(|s| matches!(s.dialog, Some(Dialog::StashLeftover(_)))));
+    assert!(u.read(|s| s.hub.view().job.is_none()));
+    let b = u.cx.debug_bounds("cancel").unwrap();
+    u.cx.simulate_click(b.center(), Modifiers::default());
+    u.cx.run_until_parked();
+    assert!(u.read(|s| s.dialog.is_none()));
+    assert!(data.join("a").exists(), "batal membiarkan file sisa di tempatnya");
+    u.change(|s, cx| s.tidy_app(vec![path.clone()], cx));
+    let b = u.cx.debug_bounds("lanjut").unwrap();
+    u.cx.simulate_click(b.center(), Modifiers::default());
+    u.wait();
+    assert!(!data.exists(), "file dipindah setelah konfirmasi");
+    assert_eq!(u.read(|s| s.hub.view().outcome.as_ref().unwrap().1.count), 1);
+}

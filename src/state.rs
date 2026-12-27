@@ -503,6 +503,7 @@ impl Hub {
                 let old: Vec<AppEntry> = k.app.take().unwrap_or_default();
                 let mut remember = old.clone();
                 remember.retain(|a| !a.path.exists() && (a.data.iter().any(|d| d.0.exists()) || a.review.iter().any(|d| d.0.exists())) && !gone.iter().any(|h| h.path == a.path));
+                remember.iter().filter(|a| !a.leftover).for_each(|a| removed_apps::record(&p.cfg, &a.name, &a.id));
                 remember.iter_mut().for_each(|a| (a.leftover, a.key) = (true, None));
                 gone.iter_mut().for_each(|h| h.data.retain(|d| !remember.iter().any(|a| a.data.iter().any(|x| x.0 == d.0) || a.review.iter().any(|x| x.0 == d.0))));
                 gone.retain(|h| !h.clean());
@@ -679,7 +680,7 @@ impl Hub {
         let mut outcome = self.outcome_move(&h);
         app.data.retain(|d| d.0.exists());
         if !path.exists() {
-            
+            removed_apps::record(&self.cfg, &app.name, &app.id);
             app = apps::remaining(&app, &self.cfg);
             app.measure();
             app.leftover = true;

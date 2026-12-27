@@ -185,7 +185,7 @@ fn app_which_running_not_touched_same_once() {
     let program = app.join("Contents/MacOS/tidur");
     fs::copy(std::env::current_exe().unwrap(), &program).unwrap(); 
     let c = r.cfg();
-    let mut run = Proc::new(Command::new(&program).args(["--ignored", "--exact", "tidur"]));
+    let mut run = Proc::new(Command::new(&program).args(["--ignored", "--exact", "sleep"]));
     assert!(run.0.try_wait().unwrap().is_none(), "program uji tidak berjalan");
     let h = detach("Kopi", &find(&c, "Kopi").items(), &c).unwrap();
     assert!(h.move_.is_empty() && h.skipped.len() == 1, "{:?}", h.skipped);
@@ -225,6 +225,28 @@ fn data_followup_after_app_discarded_via_finder() {
     wait(&hub);
     assert_eq!(hub.view().outcome.as_ref().unwrap().1.count, 1);
     assert!(!r.home.join("Library/Application Support/Kopi").exists() && hub.view().app.as_ref().unwrap().is_empty());
+}
+
+#[test]
+fn leftover_found_again_by_recorded_identity() {
+    let r = Home::new();
+    let app = install(&r, "Kopi.app", "com.contoh.Kopi", "Kopi");
+    install(&r, "Susu.app", "com.contoh.Susu", "Susu");
+    content(&r, &["Library/Application Support/Kopi", "Library/Caches/com.contoh.Kopi", "Library/Containers/com.contoh.Kopi/Data/Documents"]);
+    let hub = Hub::new(r.cfg());
+    hub.load_app(true);
+    wait(&hub);
+    assert!(hub.detach(vec![app.clone()]));
+    wait(&hub);
+    assert!(!app.exists());
+    let fresh = Hub::new(r.cfg());
+    fresh.load_app(true);
+    wait(&fresh);
+    let k = fresh.view();
+    let all = k.app.as_ref().unwrap();
+    let kopi = all.iter().find(|a| a.leftover && a.id.eq_ignore_ascii_case("com.contoh.Kopi")).expect("sisa data Kopi tetap dikenali");
+    assert!(kopi.data.iter().any(|d| d.0 == r.home.join("Library/Containers/com.contoh.Kopi")), "{:?}", kopi.data);
+    assert!(all.iter().any(|a| !a.leftover && a.name == "Susu"));
 }
 
 #[test]
