@@ -121,7 +121,7 @@ impl Aplikasi {
     }
 
     /// Cache dan log aplikasi: bisa dibuat lagi. Pengaturan dan Application Support tidak ikut.
-    pub fn items_sementara(&self, cfg: &Config) -> Vec<Item> {
+    pub fn cache_items(&self, cfg: &Config) -> Vec<Item> {
         let akar = [cfg.home.join("Library/Caches"), cfg.home.join("Library/Logs")];
         let ada = |p: &Path| fs::symlink_metadata(p).is_ok();
         self.data

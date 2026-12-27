@@ -203,15 +203,15 @@ impl Jendela {
                     .child(div().flex_1().min_w_0().child(if ada { t!("Everything above moves to the stash, except what is kept.") } else { t!("The app is gone. Its data was found by the name {0}.", &a.id) }.to_string()))
                     .children(untuk_finder(a).map(|x| components::tombol(p, ("lihat-app", n), t!("Show in Finder"), true).on_click(move |_, _, cx| cx.reveal_path(&x))))
                     .child(if dipindah {
-                        let label = if !ada { sebutan(Kerja::Copot) } else if self.membersihkan { t!("Cleaning...") } else { t!("Uninstalling...") };
+                        let label = if !ada { sebutan(Kerja::Copot) } else if self.cleaning { t!("Cleaning...") } else { t!("Uninstalling...") };
                         self.tombol_berjalan(p, ("menyalin", n), label).keterangan().into_any_element()
                     } else {
                         let app = a.path.clone();
-                        let ada_cache = ada && a.terukur && !a.items_sementara(&self.pusat.cfg).is_empty();
+                        let ada_cache = ada && a.terukur && !a.cache_items(&self.pusat.cfg).is_empty();
                         div().flex().items_center().gap_2()
                             .when(ada_cache && !sibuk, |d| d.child(
-                                components::tombol(p, ("bersih-app", n), t!("Clean data"), true)
-                                    .on_click(cx.listener(move |s, _, _, cx| s.bersihkan_data_app(app.clone(), cx)))
+                                components::tombol(p, ("clean-app", n), t!("Clean data"), true)
+                                    .on_click(cx.listener(move |s, _, _, cx| s.clean_data_app(app.clone(), cx)))
                             ))
                             .child(
                                 components::tombol(p, ("copot", n), if ada { t!("Uninstall") } else { if a.data.is_empty() { t!("Review command…") } else { t!("Stash {0} data", &a.nama) } }, bisa)
@@ -223,9 +223,9 @@ impl Jendela {
     }
 
     /// Bersihkan cache dan log aplikasi tanpa memindahkan aplikasinya atau pengaturannya.
-    fn bersihkan_data_app(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        (self.root_diminta, self.dicopot, self.membersihkan) = (false, vec![path.clone()], true);
-        self.mulai(|p| p.bersihkan_data(path), cx);
+    fn clean_data_app(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        (self.root_diminta, self.dicopot, self.cleaning) = (false, vec![path.clone()], true);
+        self.mulai(|p| p.clean_data(path), cx);
     }
 
     /// Yang milik pengguna langsung dipindah. Yang di folder sistem ditawarkan sebagai satu perintah.
@@ -238,7 +238,7 @@ impl Jendela {
             (langsung, akar().count(), leftovers::perintah(akar()))
         };
         if !langsung.is_empty() {
-            (self.root_diminta, self.dicopot, self.membersihkan) = (false, langsung.clone(), false);
+            (self.root_diminta, self.dicopot, self.cleaning) = (false, langsung.clone(), false);
             self.mulai(|p| p.copot(langsung), cx);
         }
         if let Some(x) = perintah {

@@ -96,7 +96,7 @@ pub fn copot(nama: &str, items: &[Item], cfg: &Config) -> io::Result<Hasil> {
 }
 
 /// Cache dan log aplikasi: aplikasinya dan pengaturannya tetap.
-pub fn copot_data(nama: &str, items: &[Item], cfg: &Config) -> io::Result<Hasil> {
+pub fn stash_cache(nama: &str, items: &[Item], cfg: &Config) -> io::Result<Hasil> {
     pindah(items, cfg, Aksi::Cleanup, &vec![format!("{nama} (app cache)"); items.len()])
 }
 

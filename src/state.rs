@@ -679,18 +679,18 @@ impl Pusat {
     }
 
     /// Pindahkan cache dan log satu aplikasi ke Stash; aplikasinya dan pengaturannya tetap.
-    pub fn bersihkan_data(self: &Arc<Self>, app: PathBuf) -> bool {
+    pub fn clean_data(self: &Arc<Self>, app: PathBuf) -> bool {
         self.mulai(Kerja::Copot, move |p| {
             let Some(mut a) = apps::daftar(&p.cfg).into_iter().find(|x| x.path == app) else {
                 return Hasil::gagal(t!("the app changed; refresh the list first"));
             };
             a.ukur();
-            let items = a.items_sementara(&p.cfg);
+            let items = a.cache_items(&p.cfg);
             if items.is_empty() {
                 return Hasil::gagal(t!("no cache left for {0}", &a.nama));
             }
             p.pesan(t!("Cleaning {0}", &a.nama));
-            let h = match quarantine::copot_data(&a.nama, &items, &p.cfg) {
+            let h = match quarantine::stash_cache(&a.nama, &items, &p.cfg) {
                 Ok(h) => h,
                 Err(e) => return Hasil::gagal(e.to_string().into()),
             };

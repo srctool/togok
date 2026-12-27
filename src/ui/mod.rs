@@ -101,7 +101,7 @@ struct Jendela {
     pilih_bekas: HashSet<PathBuf>,
     /// Aplikasi yang sedang dipindah, supaya tandanya muncul di baris yang benar.
     /// Bersihkan data yang sedang berjalan, bukan Uninstall.
-    membersihkan: bool,
+    cleaning: bool,
     dicopot: Vec<PathBuf>,
     /// Perintah root sudah disalin; daftarnya dibaca ulang begitu pengguna kembali ke jendela ini.
     menunggu_root: bool,
@@ -232,7 +232,7 @@ impl Jendela {
             aplikasi_terbuka: None,
             lihat_bekas: false,
             pilih_bekas: HashSet::new(),
-            membersihkan: false,
+            cleaning: false,
             dicopot: vec![],
             menunggu_root: false,
             dibuka_ulang: false,

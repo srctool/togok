@@ -142,7 +142,7 @@ fn uninstall_utuh_lalu_bisa_dipulihkan() {
 }
 
 #[test]
-fn bersihkan_data_meninggalkan_aplikasi_dan_pengaturannya() {
+fn clean_data_leaves_app_and_settings_in_place() {
     let r = Rumah::baru();
     let app = pasang(&r, "Kopi.app", "com.contoh.Kopi", "Kopi");
     isi(&r, &["Library/Application Support/Kopi", "Library/Caches/com.contoh.Kopi", "Library/Logs/Kopi"]);
@@ -151,7 +151,7 @@ fn bersihkan_data_meninggalkan_aplikasi_dan_pengaturannya() {
     pusat.muat_aplikasi(true);
     tunggu(&pusat);
     assert!(pusat.lihat().aplikasi.as_ref().unwrap()[0].terukur);
-    assert!(pusat.bersihkan_data(app.clone()));
+    assert!(pusat.clean_data(app.clone()));
     tunggu(&pusat);
     {
         let k = pusat.lihat();
