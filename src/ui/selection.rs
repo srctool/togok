@@ -45,7 +45,7 @@ impl AppWindow {
         match self.screen {
             Screen::Main => true,
             Screen::AppEntry => self.view_leftover,
-            Screen::Quarantine => !self.busy() && !self.hub.view().quarantine.is_empty(),
+            Screen::Quarantine => !self.busy() && self.hub.view().quarantine.iter().any(|c| self.filter_stash.stash(c)),
             _ => self.shown_item(),
         }
     }
@@ -56,7 +56,7 @@ impl AppWindow {
         self.anchor = Default::default();
         let exists = match self.screen {
             Screen::Quarantine => {
-                self.select_quarantine = self.hub.view().quarantine.iter().map(|c| c.content.quarantine.clone()).collect();
+                self.select_quarantine.extend(self.hub.view().quarantine.iter().filter(|c| self.filter_stash.stash(c)).map(|c| c.content.quarantine.clone()));
                 true
             }
             Screen::AppEntry => {

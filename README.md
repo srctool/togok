@@ -4,14 +4,18 @@
 
 # Togok
 
-**Keep your Mac light**
+**Clean up your development Mac.**
 
-Finds and removes what you no longer need on a Mac used for development:<br>
-build output of old projects, tool caches, big files, and data of apps you no longer have.
+Find build folders, caches, and large files. Review each path and move your selection to Stash.<br>
+Restore what you need, then delete the rest to free space.
 
-<img src="docs/images/overview.png" width="800" alt="Overview page: 38.7 GB selected in 26 items, grouped into Developer, Caches, Logs and junk, App leftovers, and Old projects">
+<img src="docs/images/overview.png" width="800" alt="Overview page: 30.0 GB selected in 10 items, grouped into Developer, Caches, Logs and junk, App leftovers, and Old projects">
+
+<small>Screenshots use sample projects and sizes.</small>
 
 </div>
+
+[Product guide, privacy, permissions, and recovery](docs/index.html)
 
 ## How it works
 
@@ -48,34 +52,40 @@ Items marked *safe* are rebuilt automatically and are selected for you. Items th
 
 Click a checkbox or **⌘-click** a selectable row to toggle it. **Shift-click** selects a range in the current display order. **⌘-Shift-click** adds a range to the existing selection. Developer group ranges select only safe items. Open a group to review individual items.
 
-In **Big files** and **Apps → Removed**, a filter keeps hidden selections. The footer and Stash action use only matching items. Clear the filter to see the full selection again. In **Stash**, a range skips collapsed groups. Previously checked items in those groups still count toward Restore and Delete.
+In **Big files** and **Apps → Removed**, a filter keeps hidden selections. The footer and Stash action use only matching items. Clear the filter to see the full selection again. In **Stash**, search limits Restore and Delete to matching items. A range skips collapsed groups. Previously checked items in those groups still count toward Restore and Delete.
 
 ### Keyboard shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| **⌘1** to **⌘9** | Open a page, in sidebar order |
+| **⌘1** to **⌘8** | Overview through Needs root |
+| **⌘9** | Settings |
+| **⌘0** | Storage Explorer |
+| **Space** | Quick Look in Explorer, Big files, or Stash |
 | **⌘,** | Settings |
 | **⌘R** | Scan again |
-| **⌘F** | Find by name or path, in Big files and Apps |
+| **⌘F** | Find by name or path in Big files, Apps, or Stash |
 | **⌘A** | Select everything that is safe to select at once |
 | **⌘Return** | Show the focused row in Finder |
 | **⌘Z** | Undo the last Exclude, while its message is shown |
 | **Esc** | Go back, close a dialog, or clear the search |
 
-**⌘A** adds safe items, recommended leftovers in **Apps → Removed**, or everything in **Stash**. It never selects items that need review, so in **Big files** you select them yourself.
+**⌘A** adds safe items, recommended leftovers in **Apps → Removed**, or all matching items in **Stash**. It never selects items that need review, so in **Big files** you select them yourself.
 
 ## Install
 
 Togok runs on macOS 12 or later, on Apple silicon and Intel.
 
-1. Download `Togok-<version>-macos-universal.zip` from [Releases](https://github.com/srctool/togok/releases/latest) and open it.
-2. Move `Togok.app` to your Applications folder and open it.
+1. Download the universal DMG or ZIP from [Releases](https://github.com/srctool/togok/releases/latest). Open the DMG or extract the ZIP.
+2. Copy `Togok.app` to Applications. Eject the disk image if you used one, then open the copy in Applications.
 3. Check your project locations, choose **Manage Projects…**, and choose **Pin Active** for the projects you still work on. Save your choices, then choose **Start scan**.
 
 > [!NOTE]
-> Togok is not signed with an Apple Developer ID, so macOS blocks a downloaded copy the first time. Open it once, then
-> choose **Open Anyway** in System Settings > Privacy & Security.
+> Current packages are ad-hoc signed. They have no Developer ID or Apple notarization. The checksum can
+> detect a damaged download, but it does not establish the publisher’s identity. macOS may block opening
+> the app. Only if you trust the source, try opening it once and look for **Open Anyway** under System Settings
+> → Privacy & Security. See [Apple’s guide to opening apps](https://support.apple.com/en-us/102445).
+> Stop if macOS reports malware or a damaged app.
 
 ### Updates
 
@@ -85,7 +95,7 @@ day. When there is one, it is announced in the same place and in the sidebar, an
 1. **Download** fetches the new version and checks its checksum, its signature, and that it starts on your Mac.
 2. **Install** replaces the app in one step and restarts Togok. If a check fails, the installed version stays as it is.
 
-The request to GitHub contains nothing about you or your files. To look only when you choose **Check now**, turn off
+The updater contacts GitHub without sending scan results or project paths. To look only when you choose **Check now**, turn off
 **Check for updates automatically** in Settings. macOS may ask again for access to your folders after an update.
 
 ### Build from source
@@ -117,8 +127,14 @@ Existing data from older builds stays with the release profile. Configure active
 **Both builds operate on the same Mac.** Files, apps and Finder Trash are shared. Restore items with the build that stashed them.
 For tests, use a disposable home with sample files. macOS may request permission for each app separately.
 
-`./scripts/package-macos.sh` enables the `production` feature, builds in a temporary staging folder, and writes a ZIP to `dist/`.
-It never installs or replaces either app. Only enable that feature when deliberately testing the release profile.
+`./scripts/package-macos.sh` enables the `production` feature, builds in a temporary staging folder, and writes a DMG and updater ZIP to `dist/`.
+It tests the mounted image in a temporary directory and leaves installed copies alone.
+See [macOS release verification](docs/rilis-macos.md) for package tests, signing options and remaining checks.
+Only enable that feature when deliberately testing the release profile.
+
+Keep the last known working download until the updated app starts. If an update fails before the swap,
+open the original app and retry. If a new version fails to launch after installation, quit Togok and
+replace only `Togok.app` with the previous copy. Keep `~/.togok` intact and check Stash before deleting anything.
 
 ## What it finds
 
@@ -211,7 +227,7 @@ go to the Trash in Finder first; **Stash data** then takes the rest.
 - Nothing is selected for you, and data that changed in the last 14 days is not part of *Select recommended*.
 - What an app left in system folders is part of the same row, marked *needs root*.
 
-<img src="docs/images/apps.png" width="800" alt="Apps page, Removed tab: eight removed apps with the data they left behind, three of them selected">
+<img src="docs/images/apps.png" width="800" alt="Apps page, Removed tab: seven removed apps with the data they left behind, two of them selected">
 
 ### Big files
 
@@ -222,7 +238,7 @@ Every file of 1024 MB or more in your home folder. You can change the size in Se
 - Other app data, files in active projects, and files tracked by git are listed, but cannot be selected.
 - Debug symbols (`.dSYM`), Xcode archives, and virtual machines count as one item.
 
-<img src="docs/images/big-files.png" width="800" alt="Big files page: caches that are safe to stash first, then files that need your review">
+<img src="docs/images/big-files.png" width="800" alt="Big files page: five files that need review, with a disk image selected">
 
 ### And also
 
@@ -236,12 +252,50 @@ Every file of 1024 MB or more in your home folder. You can change the size in Se
   Togok asks Finder for the list. If you deny Automation access, Finder Trash stays unavailable. Open **System Settings**
   from the Trash page to enable Finder under your build. Returning refreshes the list without deleting anything.
 
+## Storage changes
+
+After two Overview scans, choose **History → Compare Scans**. Use **Earlier** or **Later** to choose
+a different pair. Togok compares scans with matching project locations, rules, exclusions, and recorded
+access restrictions. Each section lists up to ten increases. A newly detected folder starts at zero.
+These figures describe detected items. Project build output can also appear in a category total.
+
+**Settings → Scan History** stores the last 10 completed scan summaries by default. Choose 2, 10, 30,
+or Off. Summaries contain paths, timestamps, and sizes in the current profile’s local
+`measurements.json`. **Clear Scans** removes saved summaries. The next scan starts a new series.
+Choose Off to clear them and prevent future recording. Stash and action History are independent.
+
+**Show in Menu Bar** and **Low Space Reminder** both start off. While either is on, the app checks
+free space on the home volume once a minute. This check does not scan folders. The optional menu
+shows free space, Stash size, and the last scan with shortcuts to results. Choose 5, 10, or 20 GB
+for a low-space warning in the sidebar and, if enabled, the menu. Neither option runs after quitting.
+
+## Storage Explorer
+
+Open **Explorer** with **⌘0**, then select a local volume to measure its folders. Select a chart segment or
+a row, then use **Open Folder** or double-click a folder. Use a breadcrumb, **Back**, or **Esc** to return.
+**Space** opens Quick Look for the current item in Explorer, Big files, and Stash.
+
+Logical size counts file lengths. On-disk size uses allocated blocks, counting each hard-linked file once
+per item. The chart counts each file once across the folder and groups shared blocks in gray.
+Estimated reclaimable space excludes files linked outside the selected item. APFS clones and snapshots
+may retain additional blocks. Partial results omit unreadable paths and other mounted volumes.
+Explorer never follows symbolic links or moves files.
+
 ## Undo and history
 
 Everything you stash stays in **Stash** until you restore or delete it, one item at a time or all together.
 Select the items first, or use **Select all**. With nothing selected, both bulk actions are disabled.
 
-<img src="docs/images/stash.png" width="800" alt="Stash page: twelve stashed items from two days, four of them selected to restore or delete">
+Use **⌘F** to search by original path, Stash path, or category. **Preview** opens Quick Look.
+Each session shows its age and total size. Clear the search to use **Restore Session**.
+Review the destinations, then choose **Skip** to leave conflicts in Stash, **Keep Both** to rename
+the restored copy, or **Choose Folder** to send the entire selection to another folder on the same volume.
+History records the actual destination. Existing items are never overwritten.
+
+In Settings, **Stash Reminder** can show the estimated size of older items in Overview after 7, 30, or 90 days.
+The reminder starts off. Deletion always requires confirmation.
+
+<img src="docs/images/stash.png" width="800" alt="Stash page: six items across two sessions, with two selected and Restore Session available">
 
 Every step is recorded in **History**, like commits: an id, a title, and the full list of paths. `~` is stashed, `+` is
 restored, `-` is deleted. **Clear** removes the records only; the stash stays as it is.
@@ -345,7 +399,7 @@ The tests use a temporary home folder and never touch your files.
 | `src/state.rs` | the state shared with the window |
 | `src/ui/` | the window (GPUI), one file per page in `src/ui/pages/` |
 
-The screenshots show sample data from an earlier build.
+The screenshots show sample data in the production interface.
 
 ### Release a new version
 
@@ -361,6 +415,7 @@ git push origin main v0.1.0
 
 The macOS test and build jobs use the Intel pool by default and still produce a universal binary.
 Set the repository Actions variable `TOGOK_MACOS_RUNNER` to `macos-26` to use the Arm pool instead.
+Before publishing, two additional jobs test the same package on Apple silicon and Intel, regardless of the build runner.
 If a tag already has an empty GitHub release, the publish job uploads the verified files without replacing release notes or existing assets.
 
 The release stops if the tag and `Cargo.toml` differ, or if a test fails. A version such as `0.1.0-beta.1` becomes a

@@ -152,3 +152,58 @@ fn history_printing_all_kind_operation() {
     let k = plain(&r, &["--log"]);
     assert!(k.status.success(), "{}", String::from_utf8_lossy(&k.stderr));
 }
+
+#[test]
+#[cfg(not(feature = "production"))]
+#[ignore = "requires the packaged universal release"]
+fn packaged_scan_stash_and_restore_beside_dev() {
+    let r = Home::new();
+    let version = env!("CARGO_PKG_VERSION");
+    let zip = format!("dist/Togok-{version}-macos-universal.zip");
+    let apps = r.home.join("Applications");
+    assert!(Command::new("ditto").args(["-x", "-k", &zip]).arg(&apps).status().unwrap().success());
+    let executable = apps.join("Togok.app/Contents/MacOS/togok");
+    let dev_bundle = apps.join("Togok Dev.app");
+    let dev = dev_bundle.join("Contents/MacOS/togok-dev");
+    fs::create_dir_all(dev.parent().unwrap()).unwrap();
+    fs::copy(BIN, &dev).unwrap();
+    write(dev_bundle.join("Contents/Info.plist"), format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.togok.dev</string>
+<key>CFBundleExecutable</key><string>togok-dev</string>
+<key>CFBundleShortVersionString</key><string>{version}</string>
+<key>CFBundlePackageType</key><string>APPL</string></dict></plist>"#
+    ));
+    assert!(Command::new("codesign").args(["--force", "--sign", "-"]).arg(&dev_bundle).status().unwrap().success());
+    let prod = r.home.join(".togok");
+    let dev_data = r.home.join(".togok-dev");
+    write(prod.join("config.toml"), CONFIG);
+    write(dev_data.join("config.toml"), CONFIG);
+    let nm = r.project("archive").join("node_modules");
+    let marker = write(nm.join("sample"), vec![9; 2 * MB]);
+    let run = |args: &[&str]| {
+        let mut c = if let Ok(arch) = std::env::var("TOGOK_TEST_ARCH") {
+            assert!(matches!(arch.as_str(), "arm64" | "x86_64"));
+            let mut c = Command::new("/usr/bin/arch");
+            c.arg(format!("-{arch}")).arg(&executable);
+            c
+        } else {
+            Command::new(&executable)
+        };
+        c.args(args).env("HOME", &r.home);
+        c
+    };
+    let scan = run(&["--scan", "--category", "dev", "--min-size", "1"]).output().unwrap();
+    assert!(scan.status.success() && String::from_utf8_lossy(&scan.stdout).contains("node_modules"));
+    let saved = terminal(run(&["--clean", "--category", "dev", "--min-size", "1"]), &[("cancel:", "1"), ("continue:", "yes")]);
+    assert!(!marker.exists(), "{saved}");
+    let profile = Command::new(&dev).env("HOME", &r.home).arg("--version").output().unwrap();
+    assert!(String::from_utf8_lossy(&profile.stdout).contains("local.togok.dev"));
+    let mut check = Command::new(&dev);
+    check.env("HOME", &r.home).arg("--restore");
+    assert!(terminal(check, &[]).contains("stash is empty"));
+    assert!(terminal(run(&["--restore"]), &[("cancel:", "all")]).contains("1 item restored"));
+    assert_eq!(fs::read(marker).unwrap(), vec![9; 2 * MB]);
+    assert!(prod.join("history.jsonl").exists());
+    assert!(!dev_data.join("history.jsonl").exists());
+}

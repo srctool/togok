@@ -8,6 +8,7 @@ impl AssetSource for Icon {
         let content: &[u8] = match path {
             "overview" => include_bytes!("../../assets/menu/overview.svg"),
             "developer" => include_bytes!("../../assets/menu/developer.svg"),
+            "explorer" => include_bytes!("../../assets/menu/explorer.svg"),
             "bigfiles" => include_bytes!("../../assets/menu/big.svg"),
             "terminal" => include_bytes!("../../assets/menu/terminal.svg"),
             "apps" => include_bytes!("../../assets/menu/apps.svg"),

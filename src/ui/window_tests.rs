@@ -267,7 +267,7 @@ fn shortcut_page_stays_works_after_focus_gone() {
     u.click("baris:a.iso", Modifiers::default()); 
     u.change(|s, cx| s.open(Screen::Main, cx));
     for (n, m) in MENU.iter().enumerate() {
-        u.cx.simulate_keystrokes(&format!("cmd-{}", n + 1));
+        u.cx.simulate_keystrokes(&format!("cmd-{}", (n + 1) % 10));
         assert_eq!(u.read(|s| s.screen), m.0);
         u.wait();
     }
@@ -1189,7 +1189,7 @@ fn uninstall_running_app_asks_quit_first() {
     fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
     let program = app.join("Contents/MacOS/kip");
     fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
-    let mut run = std::process::Command::new(&program).args(["--ignored", "--exact", "sleep_until_killed"]).spawn().unwrap();
+    let mut run = std::process::Command::new(&program).args(["--ignored", "--exact", "ui::window_tests::sleep_until_killed"]).spawn().unwrap();
     std::thread::sleep(Duration::from_millis(200));
     let note = t!("Installed with Homebrew. Then also run: brew uninstall --cask kopi");
     let entry = AppEntry { name: "Kopi".into(), path: app.clone(), id: "com.contoh.Kopi".into(), measured: true, note: Some(note), ..Default::default() };
@@ -1258,4 +1258,246 @@ fn outcome_lists_skipped_and_failed_with_history_link() {
     u.cx.simulate_click(b.center(), Modifiers::default());
     u.cx.run_until_parked();
     assert_eq!(u.read(|s| s.screen), Screen::History);
+}
+
+#[test]
+fn stash_search_limits_bulk_actions_and_keeps_hidden_selection() {
+    let mut u = Test::new();
+    u.stash(&[("other","A"),("one.zip","B"),("two.zip","B")]);
+    u.open(Screen::Quarantine);
+    u.click("baris:other", CMD);
+    assert!(u.available(&menu::Find));
+    u.press("cmd-f");
+    u.cx.simulate_input("zip");
+    assert_eq!(u.read(|s| s.filter().input.query.clone()), "zip");
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    assert_eq!(u.read(|s| s.coverage().to_string()), "1 selected item is hidden and won’t be processed.");
+    assert!(u.cx.debug_bounds("baris:one.zip").is_some());
+    assert!(u.cx.debug_bounds("preview:2").is_some());
+    u.press("enter cmd-a");
+    assert_eq!(u.read(|s| s.select_quarantine.len()), 3);
+    let b = u.cx.debug_bounds("stash-delete").unwrap();
+    u.cx.simulate_click(b.center(), Modifiers::default());
+    assert!(u.read(|s| matches!(&s.dialog, Some(Dialog::DeleteStash(paths)) if paths.len() == 2 && paths.iter().all(|p| name(p).ends_with(".zip")))));
+    u.press("escape cmd-f");
+    u.cx.simulate_input("/asal/missing");
+    u.press("enter");
+    assert!(!u.available(&menu::SelectAll));
+    assert!(u.read(|s| s.hub.view().quarantine.iter().all(|c| !s.filter_stash.stash(c))));
+    assert_eq!(u.read(|s| s.select_quarantine.len()), 3);
+}
+
+#[test]
+fn restore_session_reviews_only_that_session_and_cancel_preserves_selection() {
+    let mut u = Test::new();
+    u.stash(&[("first", "A"), ("second", "A"), ("third", "B")]);
+    u.state(|k| {
+        k.quarantine[0].session.set_file_name("20261223-121314-1");
+        k.quarantine[1].content.size = 2048;
+        k.quarantine[2].content.size = 1024;
+    });
+    u.open(Screen::Quarantine);
+    u.click("baris:first", CMD);
+    let bounds = u.cx.debug_bounds("restore-session-0").unwrap();
+    u.cx.simulate_click(bounds.center(), Modifiers::default());
+    let b = u.cx.debug_bounds("destination-1").unwrap();
+    u.cx.simulate_click(b.center(), Modifiers::default());
+    let p = u.cx.update(|w, _| palette(w));
+    u.change(|s, cx| {
+        let Some(Dialog::RestoreStash(review)) = &s.dialog else { panic!("missing review") };
+        assert_eq!(review.mode, crate::quarantine::RestoreMode::KeepBoth);
+        assert_eq!(review.items.iter().map(|c| name(&c.content.origin)).collect::<Vec<_>>(), ["second", "third"]);
+        assert_eq!(s.dialog_restore(&p, review, cx).title.to_string(), "Restore 2 items, 3 KB?");
+        s.close_dialog(cx);
+    });
+    assert_eq!(u.read(|s| s.select_quarantine.len()), 1);
+    assert_eq!(u.read(|s| s.hub.view().quarantine.len()), 3);
+}
+
+#[test]
+fn stash_reminder_is_opt_in_and_review_does_not_select_or_delete() {
+    let mut u = Test::new();
+    u.stash(&[("old", "A"), ("fresh", "A"), ("unknown", "A")]);
+    u.state(|k| {
+        k.quarantine[0].session.set_file_name("20000101-010101-1");
+        k.quarantine[0].content.size = 2048;
+        k.quarantine[1].session.set_file_name(chrono::Local::now().format("%Y%m%d-%H%M%S").to_string());
+        k.quarantine[2].session.set_file_name("legacy");
+    });
+    assert!(u.read(|s| s.stash_reminder().is_none()));
+    u.change(|s, cx| {
+        s.hub.cfg.settings.set_stash_reminder_days(Some(30)).unwrap();
+        cx.notify();
+    });
+    assert_eq!(Config::load_from(&u.home).unwrap().settings.stash_reminder_days(), Some(30));
+    assert_eq!(u.read(|s| s.stash_reminder().unwrap().to_string()), "1 item in Stash for 30+ days · 2 KB still on disk");
+    let b = u.cx.debug_bounds("review-stash").unwrap();
+    u.cx.simulate_click(b.center(), Modifiers::default());
+    assert!(u.read(|s| s.screen == Screen::Quarantine && s.select_quarantine.is_empty() && s.dialog.is_none()));
+    assert_eq!(u.read(|s| s.hub.view().quarantine.len()), 3);
+    u.read(|s| s.hub.cfg.settings.set_stash_reminder_days(None).unwrap());
+    assert!(u.read(|s| s.stash_reminder().is_none()));
+}
+
+fn explorer_fixture() -> Test {
+    let mut u = Test::new();
+    let path = u.home.join("Disk");
+    fs::create_dir_all(path.join("A")).unwrap();
+    fs::create_dir_all(path.join("B/Inner")).unwrap();
+    fs::write(path.join("A/large"), vec![1u8; 100_000]).unwrap();
+    fs::write(path.join("B/Inner/example.txt"), b"test").unwrap();
+    u.open(Screen::Explorer);
+    u.change(|s, cx| {
+        s.explorer.volumes = vec![crate::explorer::Volume {
+            name: "Fixture".into(), path, total: 100_000_000, available: 15_000_000, internal: Some(false),
+        }];
+        cx.notify();
+    });
+    let b = u.cx.debug_bounds("baris:Disk").unwrap();
+    u.cx.simulate_click(b.center(), Modifiers::default());
+    u.cx.run_until_parked();
+    u
+}
+
+#[test]
+fn explorer_chart_list_back_and_breadcrumb_share_selection() {
+    let mut u = explorer_fixture();
+    let selected = |u: &Test| u.read(|s| name(&s.explorer.selected().unwrap().path));
+    let click = |u: &mut Test, id| {
+        let b = u.cx.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        u.cx.simulate_click(b.center(), Modifiers::default());
+        u.cx.run_until_parked();
+    };
+    assert_eq!(selected(&u), "A");
+    click(&mut u, "segment-1");
+    assert_eq!(selected(&u), "B");
+    click(&mut u, "baris:A");
+    assert_eq!(selected(&u), "A");
+    click(&mut u, "baris:B");
+    click(&mut u, "open-folder");
+    assert_eq!(selected(&u), "Inner");
+    click(&mut u, "open-folder");
+    assert_eq!(selected(&u), "example.txt");
+    click(&mut u, "explorer-back");
+    assert_eq!(selected(&u), "Inner");
+    click(&mut u, "crumb-0");
+    assert_eq!(selected(&u), "B");
+    u.press("escape");
+    assert_eq!(u.read(|s| s.explorer.depth()), 0);
+}
+
+#[test]
+fn space_previews_active_path_but_never_intercepts_search_or_dialog() {
+    let mut u = explorer_fixture();
+    u.press("space");
+    assert_eq!(u.read(|s| s.previewed.clone()), Some(u.home.join("Disk/A")));
+    big(&mut u);
+    u.click("baris:a.iso", Modifiers::default());
+    u.press("space");
+    assert_eq!(u.read(|s| s.previewed.clone()), Some(u.home.join("a.iso")));
+    u.change(|s, _| s.previewed = None);
+    u.press("cmd-f space");
+    assert!(u.read(|s| s.previewed.is_none()));
+    u.cx.simulate_input("zip");
+    u.press("enter space");
+    assert!(u.read(|s| s.previewed.is_none()));
+    u.stash(&[("preview.txt","File")]);
+    u.open(Screen::Quarantine);
+    u.click("baris:preview.txt", Modifiers::default());
+    u.press("space");
+    assert_eq!(u.read(|s| s.previewed.clone()), Some(u.home.join("stash/20261224-205441-1/preview.txt")));
+    u.change(|s, cx| { s.previewed = None; s.open_dialog(Dialog::DeleteHistory, cx); });
+    u.press("space");
+    assert!(u.read(|s| s.previewed.is_none()));
+}
+
+#[test]
+fn scan_history_clear_requires_confirmation_and_off_prevents_recording() {
+    let mut u = Test::new();
+    assert_eq!(u.read(|s| s.hub.view().measurements.len()), 1);
+    u.open(Screen::Settings);
+    u.change(|s, cx| s.open_dialog(Dialog::TrimMeasurements(None), cx));
+    u.press("escape");
+    assert_eq!(u.read(|s| s.hub.view().measurements.len()), 1);
+    u.change(|s, cx| s.open_dialog(Dialog::TrimMeasurements(Some(0)), cx));
+    let b = u.cx.debug_bounds("lanjut").unwrap();
+    u.cx.simulate_click(b.center(), Modifiers::default());
+    assert_eq!(u.read(|s| s.hub.cfg.settings.measurement_limit()), 0);
+    u.read(|s| assert!(s.hub.scan()));
+    u.wait();
+    assert!(u.read(|s| s.hub.view().measurements.is_empty()));
+}
+
+#[test]
+fn compare_scans_only_offers_matching_coverage() {
+    let mut u = Test::new();
+    u.state(|k| k.measurements = [1, 2, 1, 1].map(|scope| crate::measurements::Summary { scope, ..Default::default() }).to_vec());
+    u.open(Screen::History);
+    for id in ["compare-scans", "compare-0-0"] {
+        let b = u.cx.debug_bounds(id).unwrap();
+        u.cx.simulate_click(b.center(), Modifiers::default());
+    }
+    assert_eq!(u.read(|s| (s.screen, s.compare_start)), (Screen::Changes, Some(0)));
+    let b = u.cx.debug_bounds("compare-1-0").unwrap();
+    u.cx.simulate_click(b.center(), Modifiers::default());
+    assert_eq!(u.read(|s| s.compare_end), Some(2));
+    u.press("escape");
+    assert_eq!(u.read(|s| s.screen), Screen::History);
+}
+
+#[test]
+fn status_defaults_to_off_and_toggles_without_starting_scan() {
+    let mut u = Test::new();
+    u.change(|s, cx| {
+        assert!(s.status.labels.is_empty());
+        s.hub.cfg.settings.set_menu_bar(true).unwrap();
+        s.sync_status(cx);
+        assert_eq!(s.status.labels.len(), 8);
+        assert!(s.status.labels[1].ends_with(" free"));
+        assert!(s.status.labels[2].contains("Stash"));
+        assert!(s.status.labels[3].starts_with("Last scan"));
+        s.hub.cfg.settings.set_menu_bar(false).unwrap();
+        s.sync_status(cx);
+        assert!(s.status.labels.is_empty() && s.status.refresh.is_none());
+        assert!(!s.hub.view().scan());
+    });
+}
+
+#[test]
+fn capacity_checks_are_opt_in_and_do_not_schedule_scans() {
+    let mut u = Test::new();
+    assert!(!status::low((0, 0), 10));
+    assert!(!status::low((100 * GB, 5 * GB), 5));
+    assert!(status::low((100 * GB, 5 * GB), 10));
+    u.change(|s, cx| {
+        let before = s.hub.view().measurements.len();
+        s.hub.cfg.settings.set_low_space_gb(10).unwrap();
+        s.sync_status(cx);
+        assert!(s.status.refresh.is_some());
+        s.status.refresh = Some(Instant::now() - Duration::from_secs(61));
+        s.sync_status(cx);
+        assert!(s.status.refresh.unwrap().elapsed() < Duration::from_secs(1));
+        s.hub.cfg.settings.set_low_space_gb(0).unwrap();
+        s.sync_status(cx);
+        assert!(s.status.refresh.is_none());
+        let version = s.hub.view().version;
+        s.sync_status(cx);
+        assert_eq!(s.hub.view().version, version);
+        assert_eq!(s.hub.view().measurements.len(), before);
+    });
+}
+
+#[test]
+fn about_opens_from_settings_and_returns_without_opening_links() {
+    let mut u = Test::new();
+    assert!(u.available(&menu::About));
+    u.open(Screen::Settings);
+    let b = u.cx.debug_bounds("about").unwrap();
+    u.cx.simulate_click(b.center(), Modifiers::default());
+    assert_eq!(u.read(|s| s.screen), Screen::About);
+    for selector in ["about-version", "support-0", "support-1", "support-2"] {
+        assert!(u.cx.debug_bounds(selector).is_some());
+    }
+    u.press("escape");
+    assert_eq!(u.read(|s| s.screen), Screen::Settings);
 }

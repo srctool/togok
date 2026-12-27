@@ -50,3 +50,35 @@ fn profile_which_point_to_place_same_rejected() {
     std::os::unix::fs::symlink(r.home.join(channel::DATA_DIR), r.home.join(other)).unwrap();
     assert!(Config::load_from(&r.home).is_err());
 }
+
+#[test]
+#[ignore = "requires the packaged universal release"]
+fn packaged_identity_and_help_leave_a_fresh_home_untouched() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    fs::create_dir(&home).unwrap();
+    let version = env!("CARGO_PKG_VERSION");
+    let zip = format!("dist/Togok-{version}-macos-universal.zip");
+    assert!(Command::new("ditto").args(["-x", "-k", &zip]).arg(temp.path()).status().unwrap().success());
+    let app = temp.path().join("Togok.app");
+    let exe = app.join("Contents/MacOS/togok");
+    assert!(Command::new("codesign").args(["--verify", "--strict", "--all-architectures"]).arg(&app)
+        .status().unwrap().success());
+    for cpu in ["arm64", "x86_64"] {
+        assert!(Command::new("lipo").arg(&exe).args(["-verify_arch", cpu]).status().unwrap().success());
+    }
+
+    let native = if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" };
+    let arch = std::env::var("TOGOK_TEST_ARCH").unwrap_or_else(|_| native.to_owned());
+    assert!(matches!(arch.as_str(), "arm64" | "x86_64"));
+    let run = |flag: &str| {
+        let output = Command::new("/usr/bin/arch").arg(format!("-{arch}")).arg(&exe).arg(flag)
+            .env("HOME", &home).output().unwrap();
+        assert!(output.status.success(), "{arch} {flag}: {}", String::from_utf8_lossy(&output.stderr));
+        assert!(fs::read_dir(&home).unwrap().next().is_none(), "{flag} wrote to HOME");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(run("--version").trim(), format!("Togok {version} (local.togok, ~/.togok)"));
+    let help = run("--help");
+    assert!(help.contains("--scan") && help.contains("--restore"));
+}

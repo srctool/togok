@@ -7,6 +7,7 @@ use crate::history::{self, Kind, Recorder, Operation};
 use crate::language::Text;
 use crate::leftovers::{AppInstalled, LeftoverRoot};
 use crate::quarantine::{self, Content};
+use crate::measurements::{self, Summary};
 use crate::removed_apps;
 use crate::rules::{Config, Category, Level};
 use crate::running;
@@ -125,6 +126,9 @@ pub struct State {
     pub quarantine: Vec<ContentQuarantine>,
     
     pub history: Vec<Operation>,
+    pub measurements: Vec<Summary>,
+    pub last_scan: Option<i64>,
+    pub measurement_error: Option<Text>,
     pub app: Option<Vec<AppEntry>>,
     measuring: bool,
     
@@ -160,6 +164,13 @@ const ORDER: [&[Category]; 7] = [
 ];
 
 impl State {
+    fn update_measurements(&mut self, result: std::io::Result<Vec<Summary>>) {
+        match result {
+            Ok(scans) => { self.measurements = scans; self.measurement_error = None; }
+            Err(e) => self.measurement_error = Some(t!("Couldn’t update scan history. {0}", e.to_string())),
+        }
+    }
+
     pub fn allowed_set_folder(&self) -> bool {
         self.job.is_none() && !self.replacing_app() && !matches!(self.big, Searching::Running { .. })
     }
@@ -205,6 +216,10 @@ impl Hub {
     pub fn new(cfg: Config) -> Arc<Self> {
         let p = Arc::new(Self { cfg, state: Mutex::default(), open: Mutex::default(), checking_open: AtomicBool::new(false) });
         p.reload();
+        p.change(|k| {
+            k.update_measurements(measurements::read(&p.cfg));
+            k.last_scan = k.measurements.last().map(|s| s.time);
+        });
         p
     }
 
@@ -219,6 +234,11 @@ impl Hub {
     }
 
     
+    pub fn refresh_disk(&self) {
+        let reading = disk(&self.cfg.home);
+        self.change(|k| k.disk = reading);
+    }
+
     pub fn reload(&self) {
         let content = quarantine::list(&self.cfg)
             .into_iter()
@@ -272,18 +292,39 @@ impl Hub {
         });
     }
 
+    pub fn manage_measurements(&self, keep: Option<usize>) -> Result<(), Text> {
+        self.change(|k| {
+            if k.scan() { return Err(t!("Wait for the scan to finish.")); }
+            let result = if let Some(limit) = keep {
+                self.cfg.settings.set_measurement_limit(limit)?;
+                measurements::store(&self.cfg, None)
+            } else {
+                measurements::clear(&self.cfg).map(|_| Vec::new())
+            };
+            k.update_measurements(result);
+            k.measurement_error.clone().map_or(Ok(()), Err)
+        })
+    }
+
     pub fn scan(self: &Arc<Self>) -> bool {
         self.start(Job::Scan, move |p| {
             p.change(|k| {
                 k.replace_items(|i| i.category != Category::Big, vec![]);
                 (k.already_scan, k.needs_scan) = (false, false);
             });
+            let scope = measurements::scope(&p.cfg);
             for cluster in ORDER {
                 let mut new = scan_all(&p.cfg, cluster, p.cfg.min_mb, &|s| p.message(s));
                 new.iter_mut().for_each(|i| _ = i.ignore(&p.cfg)); 
                 p.change(|k| k.add_items(new));
             }
+            let saved = if p.cfg.settings.measurement_limit() > 0 && scope == measurements::scope(&p.cfg) {
+                let summary = Summary::capture(scope, p.view().items.values());
+                Some(measurements::store(&p.cfg, Some(summary)))
+            } else { None };
             p.change(|k| {
+                if let Some(result) = saved { k.update_measurements(result); }
+                k.last_scan = Some(now());
                 k.already_scan = true;
                 k.new_excluded.clear(); 
             });
@@ -406,15 +447,20 @@ impl Hub {
     }
 
     pub fn restore(self: &Arc<Self>, select: Vec<PathBuf>) -> bool {
+        self.restore_reviewed(self.selection(&select), quarantine::RestoreMode::Skip)
+    }
+
+    pub fn restore_reviewed(self: &Arc<Self>, list: Vec<ContentQuarantine>, mode: quarantine::RestoreMode) -> bool {
+        if list.is_empty() { return false; }
         self.start(Job::Restore, move |p| {
             let mut record = match Recorder::start(&p.cfg, Kind::Restore) {
                 Ok(c) => c,
                 Err(e) => return Outcome { failed: Some(e.to_string().into()), ..Outcome::default() },
             };
-            let (list, mut h) = (p.selection(&select), Outcome::default());
+            let mut h = Outcome::default();
             for (n, c) in list.iter().enumerate() {
                 p.message(t!("Restoring {0} of {1}", n + 1, list.len()));
-                match quarantine::restore(&c.session, Some(std::slice::from_ref(&c.content.quarantine)), &p.cfg, &mut record) {
+                match quarantine::restore_with(&c.session, Some(std::slice::from_ref(&c.content.quarantine)), &p.cfg, &mut record, &mode, Some(&c.content)) {
                     Ok((recover, via)) => {
                         h.count += recover.len();
                         h.size += recover.iter().map(|x| x.size).sum::<u64>();

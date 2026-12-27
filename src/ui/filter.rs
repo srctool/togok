@@ -44,6 +44,11 @@ impl Filter {
         path.to_string_lossy().to_lowercase().contains(&self.input.query)
     }
 
+    pub(super) fn stash(&self, c: &ContentQuarantine) -> bool {
+        self.input.query.is_empty() || self.path(&c.content.origin) || self.path(&c.content.quarantine)
+            || c.kind.to_string().to_lowercase().contains(&self.input.query)
+    }
+
     pub(super) fn file(&self, i: &Item) -> bool {
         self.matches(i.level == Level::Review && i.can(), !i.can())
             && (self.input.query.is_empty() || self.path(&i.path))
@@ -99,15 +104,15 @@ enum Value { Number(u64), Text(String) }
 
 impl AppWindow {
     pub(super) fn has_filter(&self) -> bool {
-        matches!(self.screen, Screen::Big | Screen::AppEntry)
+        matches!(self.screen, Screen::Big | Screen::AppEntry | Screen::Quarantine)
     }
 
     pub(super) fn filter(&self) -> &Filter {
-        if self.screen == Screen::Big { &self.filter_file } else { &self.filter_app }
+        match self.screen { Screen::Big => &self.filter_file, Screen::Quarantine => &self.filter_stash, _ => &self.filter_app }
     }
 
     pub(super) fn filter_mut(&mut self) -> &mut Filter {
-        if self.screen == Screen::Big { &mut self.filter_file } else { &mut self.filter_app }
+        match self.screen { Screen::Big => &mut self.filter_file, Screen::Quarantine => &mut self.filter_stash, _ => &mut self.filter_app }
     }
 
     pub(super) fn outcome_changed(&mut self, cx: &mut Context<Self>) {
@@ -116,13 +121,15 @@ impl AppWindow {
     }
 
     pub(super) fn empty_filter(&self, p: &Palette) -> Div {
-        components::state(p, if self.screen == Screen::Big { "bigfiles" } else { "apps" },
+        components::state(p, match self.screen { Screen::Big => "bigfiles", Screen::Quarantine => "stash", _ => "apps" },
             t!("No matches"), t!("Try another name or path, or reset the filters."))
     }
 
     pub(super) fn coverage(&self) -> Text {
         let k = self.hub.view();
-        let hidden = if self.screen == Screen::Big {
+        let hidden = if self.screen == Screen::Quarantine {
+            k.quarantine.iter().filter(|c| self.select_quarantine.contains(&c.content.quarantine) && !self.filter_stash.stash(c)).count()
+        } else if self.screen == Screen::Big {
             self.chosen.intersection(&self.at_big).filter(|id| {
                 k.items.get(id).is_some_and(|i| i.can() && !self.filter_file.file(i))
             }).count()
@@ -164,7 +171,7 @@ impl AppWindow {
                         s.filter_mut().status = Status::All;
                         s.outcome_changed(cx);
                     })))))
-            .child(div().flex().items_center().gap_1()
+            .when(self.screen != Screen::Quarantine, |d| d.child(div().flex().items_center().gap_1()
                 .children(status.into_iter().map(|(id, value, text)| {
                     options(id, f.status == value, text).on_click(cx.listener(move |s, _, _, cx| {
                         s.filter_mut().status = value;
@@ -181,8 +188,8 @@ impl AppWindow {
                         f.column = column;
                         s.outcome_changed(cx);
                     }))
-                })))
-            .when(f.active() && (file || self.view_leftover), |d| d.child(div().note().text_color(p.dim).child(self.coverage().to_string()))))
+                }))))
+            .when(f.active() && (file || self.view_leftover || self.screen == Screen::Quarantine), |d| d.child(div().note().text_color(p.dim).child(self.coverage().to_string()))))
     }
 }
 

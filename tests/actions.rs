@@ -393,3 +393,111 @@ fn restore_error_listed_as_failed_not_skipped() {
     assert_eq!((h.count, h.via.len(), h.failed_items.len()), (0, 0, 1), "{h:?}");
     assert!(!h.failed_items[0].1.to_string().is_empty());
 }
+
+#[test]
+fn restore_conflicts_preserve_both_versions_and_record_destination() {
+    use quarantine::RestoreMode;
+    let r = Home::new();
+    let a = r.project("a").join("node_modules");
+    let b = r.project("b").join("node_modules");
+    let p = hub(&r);
+    relocate(&[item(&a, Dev), item(&b, Dev)], &p.cfg).unwrap();
+    p.scan();
+    wait(&p);
+    let entries = p.view().quarantine.clone();
+    assert_eq!(entries.len(), 2);
+    write(a.join("new"), "current");
+    write(a.with_file_name("node_modules (restored)").join("prior"), "prior");
+    fs::create_dir_all(&b).unwrap();
+    assert!(p.restore_reviewed(entries.clone(), RestoreMode::Skip));
+    wait(&p);
+    assert_eq!(p.view().outcome.as_ref().unwrap().1.via.len(), 2);
+    assert!(p.restore_reviewed(entries[..1].to_vec(), RestoreMode::KeepBoth));
+    wait(&p);
+    let copy = a.with_file_name("node_modules (restored 2)");
+    assert!(copy.join("a/index.js").exists());
+    assert_eq!(fs::read_to_string(a.join("new")).unwrap(), "current");
+    assert!(a.with_file_name("node_modules (restored)").join("prior").exists());
+    let folder = r.home.join("Rescue");
+    write(folder.join("node_modules"), "existing");
+    assert!(p.restore_reviewed(entries[1..].to_vec(), RestoreMode::Folder(folder.clone())));
+    wait(&p);
+    let recovered = folder.join("node_modules (restored)");
+    assert!(recovered.join("a/index.js").exists());
+    assert_eq!(fs::read_to_string(folder.join("node_modules")).unwrap(), "existing");
+    assert_eq!(fs::read_dir(&b).unwrap().count(), 0);
+    let operations = history::read(&p.cfg);
+    for (i, origin, dest) in [(1, a, copy), (2, b, recovered)] {
+        assert_eq!(operations[i].content[0].path, dest);
+        assert_eq!(operations[i].content[0].restored_from, Some(origin.clone()));
+        assert_eq!(history::afterwards(&operations, 0, &origin), Some(Kind::Restore));
+    }
+    assert!(list(&p.cfg).is_empty());
+}
+
+#[test]
+fn restore_review_rejects_changed_record_and_both_profile_destinations() {
+    use quarantine::RestoreMode;
+    let r = Home::new();
+    let origin = r.project("local").join("node_modules");
+    let p = hub(&r);
+    let result = relocate(&[item(&origin, Dev)], &p.cfg).unwrap();
+    let session = result.session.unwrap();
+    let manifest = session.join("manifest.json");
+    p.reload();
+    let reviewed = p.view().quarantine.clone();
+    let mut changed = result.move_.clone();
+    changed[0].origin = r.home.join("unexpected");
+    fs::write(&manifest, serde_json::to_vec(&changed).unwrap()).unwrap();
+    assert!(p.restore_reviewed(reviewed.clone(), RestoreMode::KeepBoth));
+    wait(&p);
+    assert!(!changed[0].origin.exists() && !origin.exists());
+    assert_eq!(p.view().outcome.as_ref().unwrap().1.failed_items.len(), 1);
+    changed.push(result.move_[0].clone());
+    fs::write(&manifest, serde_json::to_vec(&changed).unwrap()).unwrap();
+    assert!(p.restore_reviewed(reviewed.clone(), RestoreMode::KeepBoth));
+    wait(&p);
+    assert_eq!(p.view().outcome.as_ref().unwrap().1.failed_items.len(), 1);
+    assert!(delete(&session, None, &p.cfg).is_err());
+    assert!(!changed[0].origin.exists() && !origin.exists());
+    assert!(result.move_[0].quarantine.join("a/index.js").exists());
+    fs::write(&manifest, serde_json::to_vec(&result.move_).unwrap()).unwrap();
+    for profile in [".togok", ".togok-dev"] {
+        let folder = r.home.join(profile);
+        fs::create_dir_all(&folder).unwrap();
+        assert!(p.restore_reviewed(reviewed.clone(), RestoreMode::Folder(folder.clone())));
+        wait(&p);
+        assert_eq!(p.view().outcome.as_ref().unwrap().1.failed_items.len(), 1);
+        assert!(!folder.join("node_modules").exists());
+        assert!(result.move_[0].quarantine.join("a/index.js").exists());
+    }
+    assert!(p.restore_reviewed(reviewed, RestoreMode::Skip));
+    wait(&p);
+    assert!(origin.join("a/index.js").exists());
+}
+
+#[test]
+fn compare_real_scans_honours_excludes_and_retention() {
+    let r = Home::new();
+    let project = r.project("local");
+    let p = hub(&r);
+    p.manage_measurements(Some(2)).unwrap();
+    assert!(p.scan());
+    wait(&p);
+    write(project.join("node_modules/a/new"), vec![7u8; 1024 * 1024]);
+    assert!(p.scan());
+    wait(&p);
+    {
+        let k = p.view();
+        assert_eq!(togok::measurements::comparable(&k.measurements, 1), [0]);
+        let growth = togok::measurements::growth(&k.measurements[0].projects, &k.measurements[1].projects);
+        assert_eq!(growth[0].0, &project);
+        assert!(growth[0].2 > growth[0].1);
+    }
+    p.cfg.except.add(&project).unwrap();
+    assert!(p.scan());
+    wait(&p);
+    let scans = togok::measurements::read(&p.cfg).unwrap();
+    assert_eq!(scans.len(), 2);
+    assert!(togok::measurements::comparable(&scans, 1).is_empty());
+}

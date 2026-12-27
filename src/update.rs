@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-const REPO: &str = "srctool/togok";
+pub(crate) const REPO: &str = "srctool/togok";
 use crate::channel::PROD_ID as BUNDLE_ID;
 
 const LARGEST: u64 = 300 << 20;

@@ -190,48 +190,128 @@ fn check(session: &Path, data: &[Content], cfg: &Config) -> io::Result<()> {
     if session.parent() != Some(&cfg.quarantine()) || session.is_symlink() || exists_point_two(session) {
         return Err(wrong(t!("not a stash session")));
     }
-    let normal = |c: &Content| {
-        let container = c.quarantine.parent();
-        container.and_then(Path::parent) == Some(session) && !exists_point_two(&c.quarantine) && !container.is_some_and(Path::is_symlink)
-    };
-    if data.iter().all(normal) { Ok(()) } else { Err(wrong(t!("the stash record looks tampered with"))) }
+    // Each move owns one container. Deletion removes the whole container, and
+    // restore must never resolve the same stored item to two different origins.
+    let mut containers = std::collections::HashSet::new();
+    for c in data {
+        let valid = c.quarantine.parent().is_some_and(|container| {
+            container.parent() == Some(session) && !exists_point_two(&c.quarantine)
+                && !container.is_symlink() && containers.insert(container)
+        });
+        if !valid {
+            return Err(wrong(t!("the stash record looks tampered with")));
+        }
+    }
+    Ok(())
 }
 
 
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum RestoreMode {
+    #[default]
+    Skip,
+    KeepBoth,
+    Folder(PathBuf),
+}
+
+impl RestoreMode {
+    pub fn destination(&self, origin: &Path) -> PathBuf {
+        match self {
+            Self::Folder(dir) => dir.join(origin.file_name().unwrap_or_default()),
+            _ => origin.to_owned(),
+        }
+    }
+}
+
+// The existence check in the review dialog is only advisory. Never replace a
+// destination created between review and the actual move, even an empty folder.
+fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let from = CString::new(from.as_os_str().as_bytes())?;
+    let to = CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both strings remain valid and NUL-terminated for the call.
+    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+fn move_back(c: &Content, mode: &RestoreMode, cfg: &Config) -> io::Result<PathBuf> {
+    let target = mode.destination(&c.origin);
+    let invalid = || io::Error::new(io::ErrorKind::InvalidInput, t!("Invalid restore destination.").to_string());
+    if !c.origin.is_absolute() || exists_point_two(&c.origin) || c.origin.file_name().is_none()
+        || !target.is_absolute() || exists_point_two(&target) {
+        return Err(invalid());
+    }
+    let parent = target.parent().ok_or_else(invalid)?;
+    let resolved = real(parent);
+    if [".togok", ".togok-dev"].iter().any(|dir| at_inside(&resolved, &real(&cfg.home.join(dir)))) {
+        return Err(invalid());
+    }
+    if matches!(mode, RestoreMode::Folder(_)) {
+        if !parent.is_dir() { return Err(invalid()); }
+    } else {
+        fs::create_dir_all(parent)?;
+    }
+    let mut candidate = target.clone();
+    for n in 1..=10000 {
+        match rename_exclusive(&c.quarantine, &candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && *mode != RestoreMode::Skip => {
+                let mut file = target.file_stem().ok_or_else(invalid)?.to_owned();
+                file.push(if n == 1 { " (restored)".to_owned() } else { format!(" (restored {n})") });
+                if let Some(ext) = target.extension() {
+                    file.push(".");
+                    file.push(ext);
+                }
+                candidate = target.with_file_name(file);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, t!("No unused name was found.").to_string()))
+}
+
 pub fn restore(session: &Path, only: Option<&[PathBuf]>, cfg: &Config, history: &mut Recorder) -> io::Result<(Vec<Content>, Vec<(PathBuf, Text)>)> {
+    restore_with(session, only, cfg, history, &RestoreMode::Skip, None)
+}
+
+pub(crate) fn restore_with(session: &Path, only: Option<&[PathBuf]>, cfg: &Config, history: &mut Recorder, mode: &RestoreMode, reviewed: Option<&Content>) -> io::Result<(Vec<Content>, Vec<(PathBuf, Text)>)> {
     let data = read_manifest(session)?;
     check(session, &data, cfg)?;
+    if let Some(entry) = reviewed && !data.contains(entry) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, t!("The Stash record changed. Review it again.").to_string()));
+    }
     let (mut leftover, mut recover, mut via) = (Vec::new(), Vec::new(), Vec::new());
-    let mut recorded = Ok(()); 
+    let mut recorded = Ok(());
     for c in data {
         if only.is_some_and(|h| !h.contains(&c.quarantine)) {
             leftover.push(c);
             continue;
         }
-        if fs::symlink_metadata(&c.quarantine).is_err() {
+        if let Err(e) = fs::symlink_metadata(&c.quarantine) {
+            if e.kind() != io::ErrorKind::NotFound { return Err(e); }
             via.push((c.origin, t!("no longer in the stash")));
             continue;
         }
         let reason = if c.deleted_partial {
-            Some(t!("part of it was already deleted"))
-        } else if fs::symlink_metadata(&c.origin).is_ok() {
-            Some(t!("a newer one already exists at the original location"))
+            t!("part of it was already deleted")
         } else {
-            let parent = c.origin.parent().unwrap_or(&cfg.home);
-            fs::create_dir_all(parent).and_then(|_| fs::rename(&c.quarantine, &c.origin)).err().map(|e| e.to_string().into())
+            match move_back(&c, mode, cfg) {
+                Ok(path) => {
+                    let _ = fs::remove_dir(c.quarantine.parent().unwrap_or(session));
+                    recorded = recorded.and(history.restored(&c, &path, cfg));
+                    recover.push(c);
+                    continue;
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && *mode == RestoreMode::Skip =>
+                    t!("An item already exists at the original location."),
+                Err(e) if reviewed.is_some() => return Err(e),
+                Err(e) => e.to_string().into(),
+            }
         };
-        match reason {
-            Some(s) => {
-                via.push((c.origin.clone(), s));
-                leftover.push(c);
-            }
-            None => {
-                let _ = fs::remove_dir(c.quarantine.parent().unwrap_or(session));
-                recorded = recorded.and(history.record(&c, cfg));
-                recover.push(c);
-            }
-        }
+        via.push((c.origin.clone(), reason));
+        leftover.push(c);
     }
     if leftover.is_empty() {
         discard_session(session)?;
@@ -240,7 +320,6 @@ pub fn restore(session: &Path, only: Option<&[PathBuf]>, cfg: &Config, history: 
     }
     recorded.map(|_| (recover, via))
 }
-
 
 fn discard_session(session: &Path) -> io::Result<()> {
     for container in crate::leftovers::subfolder(session) {

@@ -4,7 +4,60 @@ use crate::settings::SELECTION_MB;
 
 impl AppWindow {
     pub(in crate::ui) fn settings(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
-        div().flex().flex_col().gap_5().child(self.folder_project(p, cx)).child(self.settings_permission(p, cx)).child(self.settings_update_progress(p, cx)).child(self.settings_big(p, cx)).child(self.settings_except(p, cx))
+        div().flex().flex_col().gap_5()
+            .child(self.folder_project(p, cx))
+            .child(self.settings_permission(p, cx))
+            .child(self.settings_update_progress(p, cx))
+            .child(self.settings_status(p, cx))
+            .child(self.settings_capacity(p, cx))
+            .child(self.settings_stash(p, cx))
+            .child(self.settings_measurements(p, cx))
+            .child(self.settings_big(p, cx))
+            .child(self.settings_except(p, cx))
+    }
+
+    fn settings_measurements(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let current = self.hub.cfg.settings.measurement_limit();
+        let k = self.hub.view();
+        let n = k.measurements.len();
+        let can = !k.scan();
+        let clear = can && (n > 0 || k.measurement_error.is_some());
+        div().flex().flex_col().gap_1().px_3().text_sm()
+            .child(div().font_weight(FontWeight::MEDIUM).child(t!("Scan History").to_string()))
+            .child(div().note().text_color(p.dim).child(t!("Keep project paths, cache paths, and sizes on this Mac. Saved scans: {0}.", n).to_string()))
+            .when_some(k.measurement_error.as_ref(), |d, e| d.child(div().note().text_color(p.error).child(e.to_string())))
+            .child(div().flex().items_center().gap_1().children([0usize, 2, 10, 30].map(|keep| {
+                let label = if keep == 0 { t!("Off") } else { t!("{0} scans", keep) };
+                components::button(p, ("keep", keep), label, can)
+                    .when(keep == current, |d| d.bg(p.blue).border_color(p.blue).text_color(white()))
+                    .when(can && keep != current, |d| d.on_click(cx.listener(move |s, _, _, cx| {
+                        if keep < n || keep == 0 {
+                            s.open_dialog(Dialog::TrimMeasurements(Some(keep)), cx);
+                        } else {
+                            s.notification = s.hub.manage_measurements(Some(keep)).err().map(Message::from);
+                            cx.notify();
+                        }
+                    })))
+            })).child(div().flex_1())
+                .child(components::button(p, "clear-scans", t!("Clear Scans…"), clear)
+                    .when(clear, |d| d.on_click(cx.listener(|s, _, _, cx| s.open_dialog(Dialog::TrimMeasurements(None), cx))))))
+    }
+
+    fn settings_stash(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let current = self.hub.cfg.settings.stash_reminder_days();
+        div().flex().items_center().gap_3().px_3().text_sm()
+            .child(div().flex_1().min_w_0()
+                .child(div().font_weight(FontWeight::MEDIUM).child(t!("Stash Reminder").to_string()))
+                .child(div().note().text_color(p.dim).child(t!("Show older items in Overview. Nothing is deleted automatically.").to_string())))
+            .child(div().flex_none().flex().gap_1().children([None, Some(7), Some(30), Some(90)].map(|days| {
+                let label = days.map_or(t!("Off"), |n| t!("{0} days", usize::from(n)));
+                components::button(p, ("stash-days", usize::from(days.unwrap_or(0))), label, true)
+                    .when(days == current, |d| d.bg(p.blue).border_color(p.blue).text_color(white()))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.notification = s.hub.cfg.settings.set_stash_reminder_days(days).err().map(Message::from);
+                        cx.notify();
+                    }))
+            })))
     }
 
     fn settings_big(&self, p: &Palette, cx: &mut Context<Self>) -> Div {

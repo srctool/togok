@@ -34,6 +34,8 @@ pub struct Row {
     pub time: i64,
     pub action: Kind,
     pub path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored_from: Option<PathBuf>,
     pub size: u64,
     pub kind: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -129,7 +131,16 @@ impl Recorder {
     }
 
     pub fn record_path(&mut self, path: &Path, size: u64, kind: String, reason: String) -> io::Result<()> {
-        let b = Row { id: self.id.clone(), time: self.time, action: self.action, path: path.to_path_buf(), size, kind, reason };
+        self.append(path, size, kind, reason, None)
+    }
+
+    pub(crate) fn restored(&mut self, c: &Content, target: &Path, cfg: &Config) -> io::Result<()> {
+        let old = (target != c.origin).then(|| c.origin.clone());
+        self.append(target, c.size, crate::quarantine::kind_content(c, cfg), c.reason.clone(), old)
+    }
+
+    fn append(&mut self, path: &Path, size: u64, kind: String, reason: String, restored_from: Option<PathBuf>) -> io::Result<()> {
+        let b = Row { id: self.id.clone(), time: self.time, action: self.action, path: path.to_path_buf(), size, kind, reason, restored_from };
         self.file.write_all(format!("{}\n", serde_json::to_string(&b)?).as_bytes())
     }
 }
@@ -158,6 +169,6 @@ pub fn read(cfg: &Config) -> Vec<Operation> {
 
 
 pub fn afterwards(all: &[Operation], n: usize, path: &Path) -> Option<Kind> {
-    let followup = all.iter().skip(n + 1).find(|t| t.content.iter().any(|b| b.path == path))?;
+    let followup = all.iter().skip(n + 1).find(|t| t.content.iter().any(|b| b.restored_from.as_deref().unwrap_or(&b.path) == path))?;
     (!followup.action.saved()).then_some(followup.action)
 }

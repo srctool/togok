@@ -4,7 +4,7 @@ Togok membantu developer Mac memahami apa yang memakan ruang, memilih apa yang b
 
 Rencana ini berangkat dari **v0.0.2**. Nomor versi menunjukkan urutan yang diusulkan dan bisa disesuaikan. Kerjakan satu kotak dalam satu waktu. Centang setelah hasilnya diuji.
 
-**Berikutnya** — Tambahkan pencarian dan pratinjau item di Stash. Tampilkan ukuran dan umur setiap sesi.
+**Berikutnya** · Dua syarat rilis masih terbuka. Mac ini belum memiliki identitas Developer ID Application. Paket sudah diuji di Apple Silicon dan melalui Rosetta, tetapi belum di Mac Intel. Lihat [hasil uji dan langkah verifikasi rilis](docs/rilis-macos.md).
 
 ## v0.0.3 · Tampilan dan interaksi macOS
 
@@ -79,10 +79,10 @@ Gabungkan pencarian file terkait ala Pearcleaner dengan pemindaian ulang setelah
 
 - [x] Tampilkan ruang kosong sebelum dan sesudah penghapusan di GUI, seperti pada CLI. Pisahkan perubahan ruang yang terukur dari ukuran item yang dihapus.
 - [x] Bedakan item yang dipindahkan ke Stash, dipulihkan, dihapus, dilewati, dan gagal. Tampilkan alasan lengkap serta tautan ke History.
-- [ ] Tambahkan pencarian dan pratinjau item di Stash. Tampilkan ukuran dan umur setiap sesi.
-- [ ] Tambahkan **Restore session** dengan ringkasan jumlah item, ukuran, dan lokasi tujuan.
-- [ ] Tangani konflik lokasi asal dengan pilihan lewati, simpan keduanya, atau pulihkan ke folder lain. Pertahankan file yang lebih baru.
-- [ ] Sediakan pengingat opsional untuk Stash lama beserta kapasitas yang masih terpakai. Penghapusan permanen tetap membutuhkan konfirmasi.
+- [x] Tambahkan pencarian dan pratinjau item di Stash. Tampilkan ukuran dan umur setiap sesi.
+- [x] Tambahkan **Restore session** dengan ringkasan jumlah item, ukuran, dan lokasi tujuan.
+- [x] Tangani konflik lokasi asal dengan pilihan lewati, simpan keduanya, atau pulihkan ke folder lain. Pertahankan file yang lebih baru.
+- [x] Sediakan pengingat opsional untuk Stash lama beserta kapasitas yang masih terpakai. Penghapusan permanen tetap membutuhkan konfirmasi.
 
 **Uji selesai** — Pindahkan folder build ke Stash, buat ulang folder tersebut, lalu pulihkan versi lama ke lokasi lain. Pastikan kedua versi tetap utuh dan riwayat mencatat hasilnya.
 
@@ -90,11 +90,11 @@ Gabungkan pencarian file terkait ala Pearcleaner dengan pemindaian ulang setelah
 
 **Prioritas menengah** · Pengguna bisa menelusuri penyebab disk penuh hingga ke file atau folder tertentu.
 
-- [ ] Tampilkan disk internal dan eksternal beserta ruang terpakai dan ruang tersedia.
-- [ ] Buat grafik interaktif yang terhubung dengan daftar folder terbesar. Sinkronkan pilihan, breadcrumb, dan tombol kembali.
-- [ ] Tambahkan Quick Look dengan `Space` untuk file yang didukung di Explorer, Big files, dan Stash.
-- [ ] Bedakan ukuran logis, penggunaan fisik, dan estimasi ruang yang bisa dibebaskan. Jelaskan ketidakpastian akibat hard link, klon APFS, dan snapshot.
-- [ ] Tandai folder yang tidak dapat dibaca dan hasil pemindaian parsial agar pengguna memahami cakupan angka yang ditampilkan.
+- [x] Tampilkan disk internal dan eksternal beserta ruang terpakai dan ruang tersedia.
+- [x] Buat grafik interaktif yang terhubung dengan daftar folder terbesar. Sinkronkan pilihan, breadcrumb, dan tombol kembali.
+- [x] Tambahkan Quick Look dengan `Space` untuk file yang didukung di Explorer, Big files, dan Stash.
+- [x] Bedakan ukuran logis, penggunaan fisik, dan estimasi ruang yang bisa dibebaskan. Jelaskan ketidakpastian akibat hard link, klon APFS, dan snapshot.
+- [x] Tandai folder yang tidak dapat dibaca dan hasil pemindaian parsial agar pengguna memahami cakupan angka yang ditampilkan.
 
 **Uji selesai** — Telusuri kapasitas dari disk hingga file, lihat pratinjau, lalu kembali tanpa kehilangan posisi. Periksa hasil pada folder dengan hard link dan akses terbatas.
 
@@ -102,23 +102,23 @@ Gabungkan pencarian file terkait ala Pearcleaner dengan pemindaian ulang setelah
 
 **Prioritas menengah** · Pengguna bisa mengetahui apa yang bertambah sejak pemindaian sebelumnya.
 
-- [ ] Simpan ringkasan pemindaian secara lokal. Sediakan pengaturan retensi dan hapus riwayat pengukuran.
-- [ ] Bandingkan dua pemindaian dengan cakupan setara. Tampilkan pertumbuhan terbesar per proyek, cache, dan kategori.
-- [ ] Tambahkan menu bar opsional berisi ruang kosong, ukuran Stash, waktu scan terakhir, dan pintasan ke hasil.
-- [ ] Sediakan pengingat kapasitas rendah yang bisa diatur dan dimatikan. Ukur konsumsi CPU, memori, dan energi saat idle.
+- [x] Simpan ringkasan pemindaian secara lokal. Sediakan pengaturan retensi dan hapus riwayat pengukuran.
+- [x] Bandingkan dua pemindaian dengan cakupan setara. Tampilkan pertumbuhan terbesar per proyek, cache, dan kategori.
+- [x] Tambahkan menu bar opsional berisi ruang kosong, ukuran Stash, waktu scan terakhir, dan pintasan ke hasil.
+- [x] Sediakan pengingat kapasitas rendah yang bisa diatur dan dimatikan. Ukur konsumsi CPU, memori, dan energi saat idle.
 
-**Uji selesai** — Setelah dua pemindaian, pengguna bisa menemukan folder yang tumbuh paling besar. Saat monitoring dimatikan, pastikan tidak ada pemindaian berkala.
+**Uji selesai** — Setelah dua pemindaian, pengguna bisa menemukan folder yang tumbuh paling besar. Saat monitoring dimatikan, pastikan tidak ada pemindaian berkala. [Hasil pengukuran idle](docs/idle.md).
 
 ## v1.0.0 · Identitas, kepercayaan, dan distribusi
 
 **Target rilis stabil** · Pengguna bisa memahami, memasang, memperbarui, dan meminta bantuan untuk Togok.
 
-- [ ] Pertajam ikon dan identitas visual Togok. Pertahankan perbedaan yang jelas antara ikon Dev dan Production.
-- [ ] Evaluasi pesan produk *The Mac cleaner built for developers. Know what you remove. Keep what matters.*
-- [ ] Buat halaman About berisi versi, lisensi, tautan dukungan, dan cara melaporkan masalah.
-- [ ] Siapkan halaman produk, dokumentasi privasi, penjelasan izin, dan panduan pemulihan.
-- [ ] Perbarui screenshot README dan tulis catatan rilis yang menjelaskan dampak perubahan bagi pengguna.
-- [ ] Siapkan DMG universal dan uji instalasi, pembaruan, serta pemulihan jika update gagal.
+- [x] Pertajam ikon dan identitas visual Togok. Pertahankan perbedaan yang jelas antara ikon Dev dan Production.
+- [x] Evaluasi pesan produk *The Mac cleaner built for developers. Know what you remove. Keep what matters.* [Hasil evaluasi](docs/pesan-produk.md).
+- [x] Buat halaman About berisi versi, lisensi, tautan dukungan, dan cara melaporkan masalah.
+- [x] Siapkan halaman produk, dokumentasi privasi, penjelasan izin, dan panduan pemulihan.
+- [x] Perbarui screenshot README dan tulis catatan rilis yang menjelaskan dampak perubahan bagi pengguna.
+- [x] Siapkan DMG universal dan uji instalasi, pembaruan, serta pemulihan jika update gagal.
 - [ ] Saat anggaran tersedia, gunakan Developer ID dan notarization untuk distribusi publik. Selama masih ad-hoc, jelaskan proses instalasi dengan jujur.
 - [ ] Uji versi rilis pada Apple Silicon dan Intel, termasuk saat Togok Dev terpasang di Mac yang sama.
 

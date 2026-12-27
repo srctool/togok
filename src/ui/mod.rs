@@ -7,6 +7,9 @@ mod dialog;
 mod exclude;
 mod filter;
 mod search;
+mod preview;
+mod status;
+mod restore_stash;
 mod selection;
 mod frame;
 mod first_scan;
@@ -116,6 +119,13 @@ struct AppWindow {
     
     at_big: HashSet<Id>,
     filter_file: filter::Filter,
+    filter_stash: filter::Filter,
+    explorer: pages::explorer::Explorer,
+    status: status::Status,
+    compare_start: Option<usize>,
+    compare_end: Option<usize>,
+    #[cfg(test)]
+    previewed: Option<PathBuf>,
     filter_app: filter::Filter,
     focus_ring_find: FocusHandle,
     
@@ -243,6 +253,13 @@ impl AppWindow {
             version: 0,
             at_big: HashSet::new(),
             filter_file: Default::default(),
+            filter_stash: Default::default(),
+            explorer: Default::default(),
+            status: Default::default(),
+            compare_start: None,
+            compare_end: None,
+            #[cfg(test)]
+            previewed: None,
             filter_app: Default::default(),
             focus_ring_find: cx.focus_handle().tab_index(0),
             selected: [0; N],
@@ -265,6 +282,7 @@ impl AppWindow {
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
+        self.sync_status(cx);
         self.check_permission(cx);
         if motion::refresh_animation() {
             self.collapsed.clear();
@@ -382,6 +400,8 @@ impl AppWindow {
         if l == Screen::Big && self.hub.view().big == Searching::Pending {
             self.hub.find_big();
         }
+        if l == Screen::Changes { (self.compare_start, self.compare_end) = (None, None); }
+        if l == Screen::Explorer { self.open_explorer(cx); } else { self.explorer.cancel(); }
         if l == Screen::Trash {
             self.hub.load_trash(); 
         }
@@ -509,6 +529,9 @@ impl Render for AppWindow {
             Screen::Developer => scroll(self.developer(&p, cx)),
             Screen::Kind(_) | Screen::Detail(_) | Screen::Info => scroll(self.detail(&p, cx)),
             Screen::Quarantine => scroll(self.quarantine(&p, cx)),
+            Screen::About => scroll(self.about(&p)),
+            Screen::Changes => scroll(self.changes(&p, cx)),
+            Screen::Explorer => scroll(self.explorer(&p, cx)),
             Screen::Big => scroll(self.big(&p, cx)),
             Screen::Trash => scroll(self.trash(&p, cx)),
             Screen::Root => scroll(self.root(&p, cx)),
@@ -518,6 +541,7 @@ impl Render for AppWindow {
             Screen::Operation(n) => scroll(self.operation(&p, n, cx)),
         };
         self.serve_menu(base, window, cx)
+            .on_key_down(cx.listener(Self::quick_look))
             .on_action(cx.listener(|s, _: &Step, w, cx| {
                 if s.focus_ring_find.is_focused(w) && s.dialog.is_none() {
                     s.filter_mut().input = Default::default();
@@ -526,7 +550,11 @@ impl Render for AppWindow {
                     return;
                 }
                 if s.close_dialog(cx).is_none() {
-                    s.open(s.screen.parent(), cx);
+                    if s.screen == Screen::Explorer && s.explorer.depth() > 0 {
+                        s.explorer_back(s.explorer.depth() - 1, cx);
+                    } else {
+                        s.open(s.screen.parent(), cx);
+                    }
                 }
                 cx.notify();
             }))

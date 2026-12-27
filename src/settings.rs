@@ -22,12 +22,19 @@ struct Content {
     check_updates: bool,
     welcome_done: bool,
     first_scan_pending: bool,
+    stash_reminder_days: Option<u16>,
+    measurement_limit: usize,
+    menu_bar: bool,
+    low_space_gb: u64,
 }
 
 impl Default for Content {
     fn default() -> Self {
         
-        Self { big_file_mb: 1024, check_updates: true, welcome_done: true, first_scan_pending: false }
+        Self {
+            big_file_mb: 1024, check_updates: true, welcome_done: true, first_scan_pending: false,
+            stash_reminder_days: None, measurement_limit: 10, menu_bar: false, low_space_gb: 0,
+        }
     }
 }
 
@@ -66,6 +73,34 @@ impl Settings {
     }
 
     
+    pub fn low_space_gb(&self) -> u64 { self.view().low_space_gb }
+
+    pub fn set_low_space_gb(&self, limit: u64) -> Result<(), Text> {
+        self.change(|s| s.low_space_gb = limit)
+    }
+
+    pub fn menu_bar(&self) -> bool { self.view().menu_bar }
+
+    pub fn set_menu_bar(&self, on: bool) -> Result<(), Text> {
+        self.change(|s| s.menu_bar = on)
+    }
+
+    pub fn measurement_limit(&self) -> usize {
+        self.view().measurement_limit.min(30)
+    }
+
+    pub fn set_measurement_limit(&self, keep: usize) -> Result<(), Text> {
+        self.change(|s| s.measurement_limit = keep.min(30))
+    }
+
+    pub fn stash_reminder_days(&self) -> Option<u16> {
+        self.view().stash_reminder_days.filter(|n| *n > 0)
+    }
+
+    pub fn set_stash_reminder_days(&self, days: Option<u16>) -> Result<(), Text> {
+        self.change(|s| s.stash_reminder_days = days)
+    }
+
     pub fn check_automatic(&self) -> bool {
         self.view().check_updates
     }

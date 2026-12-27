@@ -54,6 +54,7 @@ impl AppWindow {
                     .child(
                         div().flex_1().min_w_0().text_color(p.dim)
                             .child(div().truncate().child(components::path(p, self.hub.cfg.short(&b.path))))
+                            .when_some(b.restored_from.as_ref(), |d, from| d.child(div().note().child(t!("From {0}", self.hub.cfg.short(from)).to_string())))
                             .child(div().note().truncate().child(if b.reason.is_empty() { b.kind.clone() } else { format!("{}: {}", b.kind, b.reason) })),
                     )
                     .children(fate.map(|x| div().flex_none().note().text_color(p.dim).child(x.to_string())))

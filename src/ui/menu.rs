@@ -2,7 +2,7 @@
 
 use super::*;
 
-actions!(togok, [OpenSettings, ScanAgain, Find, SelectAll, ShowAtFinder, Revert]);
+actions!(togok, [About, OpenSettings, ScanAgain, Find, SelectAll, ShowAtFinder, Revert]);
 
 
 #[derive(Clone, Copy, Debug, PartialEq, Action)]
@@ -14,7 +14,7 @@ fn list() -> Vec<Menu> {
     vec![
         Menu {
             name: crate::channel::NAME.into(),
-            items: vec![MenuItem::action(t!("Settings…"), OpenSettings), MenuItem::separator(), MenuItem::action(t!("Quit"), Exit)],
+            items: vec![MenuItem::action(t!("About {0}", crate::channel::NAME), About), MenuItem::separator(), MenuItem::action(t!("Settings…"), OpenSettings), MenuItem::separator(), MenuItem::action(t!("Quit"), Exit)],
         },
         Menu {
             name: t!("Edit").into(),
@@ -46,7 +46,7 @@ pub(super) fn install(cx: &mut App) {
         KeyBinding::new("cmd-enter", ShowAtFinder, None),
         KeyBinding::new("cmd-z", Revert, None),
     ]);
-    cx.bind_keys((0..MENU.len()).map(|n| KeyBinding::new(&format!("cmd-{}", n + 1), ToPage(n), None)));
+    cx.bind_keys((0..MENU.len()).map(|n| KeyBinding::new(&format!("cmd-{}", (n + 1) % 10), ToPage(n), None)));
     cx.set_menus(list());
     #[cfg(all(target_os = "macos", not(test)))]
     {
@@ -69,6 +69,7 @@ impl AppWindow {
         
         let undo = self.notification.as_ref().and_then(|k| k.undo.clone()).filter(|_| !self.focus_ring_find.is_focused(w));
         d.on_action(cx.listener(|s, h: &ToPage, w, cx| s.to_page(MENU[h.0].0, w, cx)))
+            .on_action(cx.listener(|s, _: &About, w, cx| s.to_page(Screen::About, w, cx)))
             .on_action(cx.listener(|s, _: &OpenSettings, w, cx| s.to_page(Screen::Settings, w, cx)))
             .when(can_scan, |d| d.on_action(cx.listener(|s, _: &ScanAgain, _, cx| s.scan_again(cx))))
             .when(self.can_select_all(), |d| d.on_action(cx.listener(|s, _: &SelectAll, _, cx| s.select_all(cx))))

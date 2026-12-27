@@ -37,7 +37,7 @@ pub(super) fn cluster(i: &Item) -> Option<usize> {
 }
 
 
-pub(super) const MENU: [(Screen, &str, &str); 9] = [
+pub(super) const MENU: [(Screen, &str, &str); 10] = [
     (Screen::Main, "overview", "Overview"),
     (Screen::Developer, "developer", "Developer"),
     (Screen::AppEntry, "apps", "Apps"),
@@ -47,6 +47,7 @@ pub(super) const MENU: [(Screen, &str, &str); 9] = [
     (Screen::History, "history", "History"),
     (Screen::Root, "root", "Needs root"),
     (Screen::Settings, "settings", "Settings"),
+    (Screen::Explorer, "explorer", "Explorer"),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -64,6 +65,9 @@ pub(super) enum Screen {
     History,
     AppEntry,
     Settings,
+    Explorer,
+    Changes,
+    About,
     
     Operation(usize),
 }
@@ -73,7 +77,8 @@ impl Screen {
         match self {
             Screen::Detail(_) | Screen::Info => Screen::Main,
             Screen::Kind(_) => Screen::Developer,
-            Screen::Operation(_) => Screen::History,
+            Screen::About => Screen::Settings,
+            Screen::Operation(_) | Screen::Changes => Screen::History,
             l => l,
         }
     }
@@ -90,6 +95,9 @@ impl Screen {
             Screen::Settings => 7,
             Screen::Trash => 8,
             Screen::Big => 9,
+            Screen::Explorer => 15,
+            Screen::Changes => 16,
+            Screen::About => 17,
             Screen::Detail(g) => 10 + g,
             Screen::Kind(j) => 20 + 2 * j,
             Screen::Operation(n) => 21 + 2 * n,

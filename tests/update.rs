@@ -72,9 +72,13 @@ struct Test {
 impl Test {
     
     fn new() -> Self {
+        Self::with_version("0.1.0")
+    }
+
+    fn with_version(version: &'static str) -> Self {
         let r = Home::new();
         let app = r.home.join("Applications/Togok.app");
-        create_app(&app, &Shape { version: "0.1.0", ..GOOD });
+        create_app(&app, &Shape { version, ..GOOD });
         let page = Page::default();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
@@ -90,7 +94,7 @@ impl Test {
                 let _ = s.write_all(&content);
             }
         });
-        let source = Source { api: format!("{address}/latest"), release: format!("{address}/releases"), version: "0.1.0".into(), app: Some(app.clone()), job: r.home.join(togok::channel::DATA_DIR).join("update") };
+        let source = Source { api: format!("{address}/latest"), release: format!("{address}/releases"), version: version.into(), app: Some(app.clone()), job: r.home.join(togok::channel::DATA_DIR).join("update") };
         Self { r, source, app, page, address }
     }
 
@@ -331,4 +335,37 @@ fn welcome_only_for_profile_new() {
         assert!(!r.cfg().settings.needs_welcome(), "{file}");
         assert!(!r.cfg().settings.needs_summary(), "{file}");
     }
+}
+
+#[test]
+#[ignore = "requires the packaged universal release"]
+fn packaged_update_can_retry_after_rejected_install() {
+    let u = Test::with_version("0.0.0");
+    let version = env!("CARGO_PKG_VERSION");
+    let name = format!("Togok-{version}-macos-universal.zip");
+    let archive = Path::new("dist").join(&name);
+    let data = fs::read(&archive).unwrap();
+    let sha = spawn("shasum", &["-a", "256", archive.to_str().unwrap()]);
+    let tag = format!("v{version}");
+    let base = format!("/releases/download/{tag}");
+    u.answer(&tag, &format!("{}/releases/download", u.address), data.len());
+    u.install_page(&format!("{base}/SHA256SUMS.txt"), 200, format!("{}  {name}\n", &sha[..64]));
+    u.install_page(&format!("{base}/{name}"), 200, data);
+    let rel = u.release();
+    let previous = fs::read(u.app.join("Contents/MacOS/togok")).unwrap();
+    let marker = write(u.r.home.join(".togok/stash/fixture/original"), "keep");
+    u.source.fetch(&rel, &mut |_| ()).unwrap();
+    write(u.source.job.join("unpacked/Togok.app/Contents/Resources/changed"), "changed");
+    assert!(u.source.install(&rel).is_err());
+    assert_eq!(fs::read(u.app.join("Contents/MacOS/togok")).unwrap(), previous);
+    assert_eq!(version_app(&u.app), "0.0.0");
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "keep");
+    u.source.fetch(&rel, &mut |_| ()).unwrap();
+    u.source.install(&rel).unwrap();
+    assert_eq!(version_app(&u.app), version);
+    let output = Command::new(u.app.join("Contents/MacOS/togok")).env("HOME", &u.r.home)
+        .arg("--version").output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), format!("Togok {version} (local.togok, ~/.togok)"));
+    assert_eq!(fs::read_to_string(marker).unwrap(), "keep");
 }

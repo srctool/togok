@@ -4,9 +4,11 @@ use super::*;
 #[derive(Clone)]
 pub(super) enum Dialog {
     Commit,
+    RestoreStash(restore_stash::Review),
     DeleteStash(Vec<PathBuf>),
     EmptyTrash(Vec<TrashItem>),
     DeleteHistory,
+    TrimMeasurements(Option<usize>),
     
     ScanFirst(first_scan::Summary),
     CommandCopied(String),
@@ -33,6 +35,9 @@ pub(super) struct ContentDialog {
 impl AppWindow {
     
     pub(super) fn focus_ring_dialog(&self, w: &mut Window, back: bool) {
+        if let Some(Dialog::RestoreStash(review)) = &self.dialog {
+            return review.focus(self, w, back);
+        }
         if matches!(self.dialog, Some(Dialog::Commit)) {
             self.focus_ring_commit(w, back);
             return;
@@ -78,8 +83,13 @@ impl AppWindow {
     fn approve(&mut self, d: Dialog, cx: &mut Context<Self>) {
         match d {
             Dialog::Commit => {} 
+            Dialog::RestoreStash(review) => self.start(|p| p.restore_reviewed(review.items, review.mode), cx),
             Dialog::DeleteStash(x) => self.start(|p| p.delete(x), cx),
             Dialog::EmptyTrash(x) => self.start(|p| p.empty_trash(x), cx),
+            Dialog::TrimMeasurements(limit) => {
+                self.notification = self.hub.manage_measurements(limit).err().map(Message::from);
+                cx.notify();
+            }
             Dialog::DeleteHistory => self.start(|p| p.delete_history(), cx),
             Dialog::CommandCopied(_) | Dialog::ScanFirst(_) => cx.notify(),
             Dialog::NeedsRoot(_, x) => self.copy_command(x, cx),
@@ -97,9 +107,20 @@ impl AppWindow {
         let open = self.dialog.is_some();
         let content = match self.dialog.as_ref().or(self.dialog_fade.as_ref())? {
             Dialog::Commit => return Some(self.dialog_commit(p, cx).into_any_element()),
+            Dialog::RestoreStash(items) => self.dialog_restore(p, items, cx),
             Dialog::DeleteStash(x) => self.dialog_quarantine(p, x),
             Dialog::EmptyTrash(x) => self.dialog_trash(x),
             Dialog::DeleteHistory => self.dialog_history(),
+            Dialog::TrimMeasurements(keep) => ContentDialog {
+                title: match keep {
+                    Some(0) => t!("Turn off scan history and clear saved scans?"),
+                    Some(n) => t!("Keep only the last {0} scans?", *n),
+                    None => t!("Clear saved scans?"),
+                },
+                desc: t!("Removed measurements cannot be recovered. History and Stash stay unchanged."),
+                body: vec![], button: if keep.is_some() { t!("Apply") } else { t!("Clear") },
+                cancel: Some(t!("Cancel")), danger: true,
+            },
             Dialog::ScanFirst(r) => self.dialog_summary(p, r),
             Dialog::CommandCopied(x) => self.dialog_command(p, x),
             Dialog::NeedsRoot(n, x) => self.dialog_needs_root(p, *n, x),

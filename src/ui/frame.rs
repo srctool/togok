@@ -63,6 +63,7 @@ impl AppWindow {
                 menu = menu.child(row);
             }
         }
+        let low = status::low((total, empty), self.hub.cfg.settings.low_space_gb());
         let used = if total > 0 { 1. - empty as f32 / total as f32 } else { 0. };
         let brand = div().flex_none().flex().items_center().gap_2().px_2().pb_3().child(components::logo(24.)).child(
             div().child(div().text_size(px(14.)).line_height(px(16.)).font_weight(FontWeight::BOLD).child(crate::channel::NAME))
@@ -77,8 +78,10 @@ impl AppWindow {
             .child(
                 div().flex_none().mt_1().pt_2().border_t_1().border_color(p.line).px_2().flex().flex_col().gap_1().text_size(px(11.)).line_height(px(14.)).text_color(p.dim)
                     .children(job.map(|j| self.progress(p, "berjalan", aliases(j)).pb_1()))
-                    .child(t!("{0} free", size_ui(empty)).to_string())
-                    .child(components::track(p, used, if used > 0.9 { p.yellow } else { p.blue }))
+                    .child(div().when(low, |d| d.text_color(p.error).font_weight(FontWeight::SEMIBOLD))
+                        .child(if low { t!("Low · {0} free", size_ui(empty)) } else if total == 0 { t!("Space unavailable") }
+                            else { t!("{0} free", size_ui(empty)) }.to_string()))
+                    .child(components::track(p, used, if low { p.error } else if used > 0.9 { p.yellow } else { p.blue }))
                     .child(div().flex().items_center().justify_between()
                         .child(t!("{0}% used", (used * 100.).round() as usize).to_string())
                         .child(div().text_size(px(10.)).child(concat!("v", env!("CARGO_PKG_VERSION"))))),
@@ -87,6 +90,9 @@ impl AppWindow {
 
     pub(super) fn title_page(&self) -> Text {
         match self.screen {
+            Screen::About => t!("About"),
+            Screen::Changes => t!("Storage Changes"),
+            Screen::Explorer => t!("Storage Explorer"),
             Screen::Detail(g) => CLUSTER[g].title(),
             Screen::Kind(j) => self.name_group(j).into(),
             Screen::Info => t!("For your information"),
@@ -107,6 +113,16 @@ impl AppWindow {
                 )
             })
             .child(motion::enter(("judul", self.screen.number()), self.direction, div().min_w_0().truncate().title_page().child(title.to_string())))
+            .when(self.screen == Screen::Settings, |d| {
+                d.child(div().flex_1()).child(components::button(p, "about", t!("About"), true)
+                    .debug_selector(|| "about".into())
+                    .on_click(cx.listener(|s, _, _, cx| s.open(Screen::About, cx))))
+            })
+            .when(self.screen == Screen::History, |d| {
+                d.child(div().flex_1()).child(components::button(p, "changes", t!("Compare Scans"), true)
+                    .debug_selector(|| "compare-scans".into())
+                    .on_click(cx.listener(|s, _, _, cx| s.open(Screen::Changes, cx))))
+            })
             .when(self.screen == Screen::Developer, |d| {
                 d.child(div().flex_1()).child(self.mode_developer(p, cx))
             })

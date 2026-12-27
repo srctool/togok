@@ -5,10 +5,17 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 
 pub(super) fn logo(big: f32) -> Div {
-    let s = move |x: f32| px(x * big / 24.);
-    let line = |width: f32, color: u32| div().w(s(width)).h(s(2.5)).rounded_full().bg(rgb(color));
-    div().flex_none().size(px(big)).rounded(s(6.)).bg(if crate::channel::PRODUCTION { rgb(0x3f6fe0) } else { rgb(0x7653cc) }).flex().flex_col().justify_center().gap(s(2.5)).pl(s(4.5))
-        .child(line(15., 0xffffff)).child(line(10., 0xd9e2fa)).child(line(5.5, 0xaec1f3))
+    static MARK: std::sync::OnceLock<Arc<Image>> = std::sync::OnceLock::new();
+    let mark = MARK.get_or_init(|| {
+        let png: &[u8] = if crate::channel::PRODUCTION {
+            include_bytes!("../../docs/images/icon.png")
+        } else {
+            include_bytes!("../../docs/images/icon-dev.png")
+        };
+        Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec()))
+    });
+    div().flex_none().size(px(big)).flex().items_center().justify_center()
+        .child(img(mark.clone()).flex_none().size(px(big * 1.2)))
 }
 
 pub(super) fn button(p: &Palette, id: impl Into<ElementId>, text: impl Into<SharedString>, active: bool) -> Stateful<Div> {

@@ -27,6 +27,16 @@ impl AppWindow {
             }));
         }
         if self.screen == Screen::Main {
+            if let Some(note) = self.stash_reminder() {
+                return Some(box_().flex().items_center().gap_2()
+                    .child(div().flex_1().child(note.to_string()))
+                    .child(components::button(p, "old-stash", t!("Review Stash"), true)
+                        .debug_selector(|| "review-stash".into())
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.filter_stash = Default::default();
+                            s.open(Screen::Quarantine, cx);
+                        }))));
+            }
             let desc = t!("Build output stays unselected until you review your projects in Settings → Manage Projects.").to_string();
             return (!self.hub.cfg.project.current().known).then(|| box_().text_color(p.dim).child(desc));
         }

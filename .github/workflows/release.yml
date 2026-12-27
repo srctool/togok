@@ -65,10 +65,41 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  verify-package:
+    name: Test packaged app on ${{ matrix.cpu }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cpu: arm64
+            runner: macos-26
+          - cpu: x86_64
+            runner: macos-26-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: togok-macOS
+          path: dist
+      - name: Check host architecture and install Rust
+        run: |
+          test "$(uname -m)" = "${{ matrix.cpu }}"
+          rust=$(sed -n 's/^rust-version = "\([^"]*\)".*/\1/p' Cargo.toml)
+          rustup toolchain install "$rust" --profile minimal
+          rustup default "$rust"
+      - name: Test install, Stash, Restore, and retry after an invalid update
+        run: |
+          shasum -a 256 dist/*.dmg dist/*.zip
+          ./scripts/verify-dmg.sh dist/*.dmg dist/*.zip
+          cargo test --locked --test channel --test commands --test update -- --ignored packaged_
+
   publish:
     name: Publish the release
     if: github.event_name == 'push'
-    needs: [test, build]
+    needs: [test, build, verify-package]
     runs-on: ubuntu-latest
     permissions:
       contents: write

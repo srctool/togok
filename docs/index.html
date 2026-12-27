@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Togok · Clean up your development Mac</title>
+<meta name="description" content="Review build output and caches on macOS. Stash files before you delete them and restore them if you need them back.">
+<link rel="icon" href="images/icon.png">
+<style>
+:root{color-scheme:light dark;--paper:#f6f8fd;--ink:#142342;--muted:#425674;--blue:#174bb8;--rule:#ccd7ea}
+@media(prefers-color-scheme:dark){:root{--paper:#101725;--ink:#f0f5ff;--muted:#b4c4db;--blue:#89bfff;--rule:#314462}}
+*{box-sizing:border-box}body{margin:auto;background:var(--paper);color:var(--ink);font:17px/1.55 system-ui,sans-serif;max-width:1120px;padding:0 5vw 5rem}
+a{color:var(--blue);text-underline-offset:4px}nav,header,footer,.brand,.links{display:flex;align-items:center;gap:1.2rem;flex-wrap:wrap}
+nav,footer{justify-content:space-between;padding:1.4rem 0;font-size:.92rem}.brand{gap:6px;font-size:1.3rem;font-weight:720}
+header{padding:6vw 0 5vw;justify-content:space-between}h1{font-size:clamp(2.7rem,5.8vw,4.5rem);line-height:1.03;letter-spacing:-.055em;margin:.25em 0}
+h2{font-size:clamp(1.6rem,3vw,2.35rem);letter-spacing:-.035em;line-height:1.12;margin:0}p,li{color:var(--muted);max-width:66ch}
+.hero{flex:1 1 25rem}.hero p{max-width:43ch;font-size:1.13rem}.action{display:inline-block;background:#1757cf;color:white;padding:.7em 1.15em;border-radius:.75em;text-decoration:none;font-weight:620}
+.platform{font-size:.85rem;color:var(--muted);display:block;margin-top:.8em}.shot{display:block;width:100%;height:auto;border-radius:1rem;box-shadow:0 1rem 3rem #18346c22}
+section,footer{border-top:1px solid var(--rule)}section{padding:2.8rem 0;display:grid;grid-template-columns:1fr 1.8fr;gap:2rem}
+section p:first-child{margin-top:0}section :last-child{margin-bottom:0}figure{margin:0 0 4rem}strong{color:var(--ink)}code{overflow-wrap:anywhere;font-size:.9em}
+@media(max-width:720px){section{grid-template-columns:1fr;gap:1.2rem}header>img{display:none}nav,.links{gap:.8rem}figure{margin-bottom:2rem}}
+</style>
+<nav aria-label="Main"><span class="brand"><img src="images/icon.png" width="40" height="40" alt="">Togok</span>
+<div class="links"><a href="#restore">Restore</a><a href="#privacy">Privacy</a><a href="#permissions">Permissions</a><a href="https://github.com/srctool/togok">GitHub</a></div></nav>
+<main>
+<header><div class="hero"><h1>Clean up your<br>development Mac.</h1>
+<p>Find build folders, caches, and large files. Review each path and move your selection to Stash. Restore what you need, then delete the rest to free space.</p>
+<div class="links"><a class="action" href="https://github.com/srctool/togok/releases/latest">View Mac Downloads</a><a href="#install">Installation guide</a></div>
+<span class="platform">macOS 12 or later · Apple silicon and Intel · Ad-hoc signed</span></div>
+<img src="images/icon.png" width="200" height="200" alt=""></header>
+<figure><img class="shot" src="images/overview.png" alt="Togok Overview groups selected cleanup items by category and shows the size of the selection."></figure>
+<section id="install"><h2>Install and scan</h2><div>
+<p>Download the universal release from GitHub. Open the disk image or extract the ZIP. Copy <strong>Togok.app</strong> into Applications before opening it.</p>
+<p>The app uses an ad-hoc signature. It has no Developer ID or Apple notarization. macOS may block the first launch. Only proceed if you trust the download. After an opening attempt, look for <strong>Open Anyway</strong> in System Settings under Privacy &amp; Security. If your Mac is managed, ask your administrator.</p>
+<p>Add project folders, mark active projects, and run <strong>Start scan</strong>. Review the selected items. Removing dependencies may require an internet connection or a long rebuild. Stash still occupies disk space.</p></div></section>
+<section id="restore"><h2>Recover a build folder</h2><div>
+<p>Use the same app that moved the files. Open <strong>Stash</strong>, search for the original path, and preview the result. Choose <strong>Restore</strong> for the selection or clear search and choose <strong>Restore Session</strong> for an entire batch.</p>
+<p>If a build recreated the folder, <strong>Skip</strong> leaves the old copy in Stash. <strong>Keep Both</strong> adds a suffix to the restored copy. <strong>Choose Folder</strong> puts the selection in another folder on the same volume. Check the actual path in History before deleting either copy.</p>
+<p>If recovery fails, check permissions and available destinations, then retry. Leave the Stash and its manifest together. Permanent deletion, emptying Finder Trash, and actions performed by another uninstaller cannot be reversed here. Use a separate backup for those cases.</p></div></section>
+<section id="privacy"><h2>What stays on your Mac</h2><div>
+<p>Togok reads file metadata, project manifests, local Git state, and running processes. It stores configuration, exclusions, project choices, app identifiers, and action records under <code>~/.togok</code>. Togok Dev uses <code>~/.togok-dev</code>. Stash contains the actual files and their original paths.</p>
+<p>Scan History keeps the last ten Overview summaries by default, including paths, sizes, and times. In Settings, change retention, choose <strong>Clear Scans</strong>, or turn recording off. Clearing action History separately leaves Stash intact.</p>
+<p>Release builds can contact GitHub to check for updates and download them. Turn automatic checks off in Settings. Scan summaries are not uploaded by the updater. Git sync and push use the repository’s configured remote. Support links open in your browser. Redact private paths and secrets before sharing reports.</p></div></section>
+<section id="permissions"><h2>When macOS asks for access</h2><div>
+<p><strong>Files and Folders</strong> lets the app inspect selected locations and protected user folders. <strong>Full Disk Access</strong> can make more app data visible. If you decline, some paths may be missing and measurements can be partial.</p>
+<p><strong>Automation for Finder</strong> lets Togok ask Finder to list or empty Trash when direct access is unavailable. Denying it can make that page unavailable. <strong>App Management</strong> may be required to move an app or install an update. A denied operation can leave items in place.</p>
+<p>Review access in System Settings under Privacy &amp; Security. Returning from the disk permission shortcut starts another scan. Returning from the Finder shortcut refreshes Trash without emptying it.</p></div></section>
+</main>
+<footer><span>Togok for macOS</span><div class="links"><a href="https://github.com/srctool/togok#readme">User guide</a><a href="https://github.com/srctool/togok/issues">Support</a></div></footer>
+</html>

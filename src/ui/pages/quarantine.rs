@@ -1,8 +1,35 @@
 
 use super::*;
+use chrono::{Local, NaiveDateTime};
+
+fn moved(session: &str) -> Option<NaiveDateTime> {
+    NaiveDateTime::parse_from_str(session.get(..15)?, "%Y%m%d-%H%M%S").ok()
+}
+
+fn age(session: &str, now: NaiveDateTime) -> Text {
+    let Some(date) = moved(session).filter(|d| *d <= now) else { return t!("Age unknown") };
+    let elapsed = now - date;
+    match elapsed.num_minutes() {
+        0 => t!("Just now"),
+        m @ 1..60 => t!("{0} min ago", m),
+        60..1440 => t!("{0} hr ago", elapsed.num_hours()),
+        1440..2880 => t!("1 day ago"),
+        _ => t!("{0} days ago", elapsed.num_days()),
+    }
+}
 
 impl AppWindow {
     
+    pub(in crate::ui) fn stash_reminder(&self) -> Option<Text> {
+        let days = self.hub.cfg.settings.stash_reminder_days()?;
+        let cutoff = Local::now().naive_local() - chrono::Duration::days(i64::from(days));
+        let k = self.hub.view();
+        let old = k.quarantine.chunk_by(|a, b| a.session == b.session)
+            .filter(|group| moved(&name(&group[0].session)).is_some_and(|date| date <= cutoff)).flatten();
+        let (n, bytes) = old.fold((0, 0u64), |(n, bytes), c| (n + 1, bytes.saturating_add(c.content.size)));
+        (n > 0).then(|| t!("{0} in Stash for {1}+ days · {2} still on disk", item(n), usize::from(days), size_ui(bytes)))
+    }
+
     pub(in crate::ui) fn quarantine(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
         let busy = self.busy();
         let k = self.hub.view();
@@ -14,26 +41,42 @@ impl AppWindow {
         let total: u64 = k.quarantine.iter().map(|c| c.content.size).sum();
         let mut d = div().flex().flex_col().text_sm()
             .child(div().px_3().text_color(p.dim).child(t!("{0} · {1} still on disk. Delete to free space.", item(k.quarantine.len()), size_ui(total)).to_string()));
-        let mut session: Vec<&PathBuf> = k.quarantine.iter().map(|c| &c.session).collect();
-        session.dedup();
-        let list_session: Vec<_> = session.into_iter().rev().map(|s| {
-            (s, per_kind(k.quarantine.iter().filter(|c| c.session == *s)))
+        let now = Local::now().naive_local();
+        let searching = self.filter_stash.active();
+        let list_session: Vec<_> = k.quarantine.chunk_by(|a, b| a.session == b.session).rev().filter_map(|items| {
+            let groups = per_kind(items.iter().filter(|c| self.filter_stash.stash(c)));
+            (!groups.is_empty()).then(|| (&items[0].session, items, groups))
         }).collect();
+        if list_session.is_empty() { return self.empty_filter(p); }
         
         let mut order = Vec::new();
-        for (s, group) in &list_session {
+        for (s, _, group) in &list_session {
             for (kind, content) in group {
-                if content.len() == 1 || self.open.contains(&((*s).clone(), kind.clone())) {
+                if searching || content.len() == 1 || self.open.contains(&((*s).clone(), kind.clone())) {
                     order.extend(content.iter().map(|c| c.content.quarantine.clone()));
                 }
             }
         }
         let order: Arc<[PathBuf]> = order.into();
         let (mut number, mut group) = (0usize, 0usize);
-        for (s, cluster) in list_session {
-            d = d.child(components::title_part(p.dim, title_session(&name(s))));
+        for (index, (s, items, cluster)) in list_session.into_iter().enumerate() {
+            let bytes = items.iter().map(|c| c.content.size).sum();
+            let session = name(s);
+            let summary = t!("{0} · {1} · {2} · {3}", title_session(&session), age(&session, now), item(items.len()), size_ui(bytes));
+            let can = !busy && items.iter().any(|c| !c.content.deleted_partial);
+            d = d.child(div().flex().items_center().pr_3().pt_2().gap_2()
+                .child(components::title_part(p.dim, summary.to_string()).flex_1().pt_1())
+                .when(!searching, |d| {
+                    let session = s.clone();
+                    d.child(components::button(p, ("restore-session", index), t!("Restore Session…"), can)
+                        .debug_selector(|| format!("restore-session-{index}"))
+                        .when(can, |d| d.on_click(cx.listener(move |s, _, _, cx| {
+                            let items = s.hub.view().quarantine.iter().filter(|c| c.session == session).cloned().collect();
+                            s.review_restore(items, cx);
+                        }))))
+                }));
             for (kind, content) in cluster {
-                let single = content.len() == 1;
+                let single = searching || content.len() == 1;
                 let key = (s.clone(), kind.clone());
                 let open = single || self.open.contains(&key);
                 let fold = ElementId::from(SharedString::from(format!("{}/{kind}", s.display())));
@@ -75,6 +118,7 @@ impl AppWindow {
                     number += 1;
                     let (a, b, light) = (c.content.quarantine.clone(), c.content.quarantine.clone(), p.text);
                     let order = order.clone();
+                    let preview = a.clone();
                     let locked = busy || c.content.deleted_partial;
                     let checked = if self.select_quarantine.contains(&a) { "✓" } else { "" };
                     list = list.child(
@@ -93,6 +137,12 @@ impl AppWindow {
                             .when(c.content.at_risk, |d| d.child(components::status(p.error, t!("Local-only work"))))
                             .when(c.content.deleted_partial, |d| d.child(components::status(p.error, t!("Partly deleted"))))
                             .child(components::size(c.content.size))
+                            .child(components::link(p, ("preview", number), t!("Preview"))
+                                .debug_selector(|| format!("preview:{number}"))
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    cx.stop_propagation();
+                                    s.preview(preview.clone(), cx);
+                                })))
                             .child(
                                 div().id(("pulih", number)).flex_none().w(px(46.)).text_right().note().text_color(p.dim).child(t!("Restore").to_string())
                                     .when(locked, |d| d.opacity(0.45))
@@ -100,8 +150,8 @@ impl AppWindow {
                                         d.cursor_pointer().tab_index(0).hover(move |s| s.text_color(light)).focus_ring(p, move |s| s.text_color(light))
                                             .on_click(cx.listener(move |s, _, _, cx| {
                                                 cx.stop_propagation();
-                                                let x = b.clone();
-                                                s.start(|p| p.restore(vec![x]), cx);
+                                                let hit = s.hub.view().quarantine.iter().filter(|c| c.content.quarantine == b).cloned().collect();
+                                                s.review_restore(hit, cx);
                                             }))
                                     }),
                             ),
@@ -120,11 +170,12 @@ impl AppWindow {
         if k.quarantine.is_empty() {
             return None;
         }
-        let all: Vec<_> = k.quarantine.iter().map(|c| c.content.quarantine.clone()).collect();
+        let all: Vec<_> = k.quarantine.iter().filter(|c| self.filter_stash.stash(c)).map(|c| c.content.quarantine.clone()).collect();
+        if all.is_empty() { return None; }
         let target = destination(&all, &self.select_quarantine);
         let n = target.len();
         let full = n == all.len();
-        let hit = k.quarantine.iter().filter(|c| self.select_quarantine.contains(&c.content.quarantine));
+        let hit = k.quarantine.iter().filter(|c| self.filter_stash.stash(c) && self.select_quarantine.contains(&c.content.quarantine));
         let recover_can = !hit.clone().any(|c| c.content.deleted_partial);
         let (u, risk) = hit.fold((0, 0usize), |(u, r), c| (u + c.content.size, r + usize::from(c.content.at_risk)));
         drop(k);
@@ -140,18 +191,19 @@ impl AppWindow {
         let select = components::button(p, "all-stash", if full { t!("Deselect all") } else { t!("Select all {0}", all.len()) }, job.is_none())
             .when(job.is_none(), |d| d.on_click(cx.listener(move |s, _, _, cx| {
                 s.anchor.stash = None;
-                s.select_quarantine.clear();
-                if !full { s.select_quarantine.extend(all.iter().cloned()); }
+                for path in &all {
+                    if full { s.select_quarantine.remove(path); } else { s.select_quarantine.insert(path.clone()); }
+                }
                 cx.notify();
             })));
         let recover = target.clone();
         let restore = components::numeric(components::button(p, "pulihkan", t!("Restore"), can && recover_can), n, p.line).when(can && recover_can, |d| {
             d.on_click(cx.listener(move |s, _, _, cx| {
-                let x = recover.clone();
-                s.start(|p| p.restore(x), cx);
+                let hit = s.hub.view().quarantine.iter().filter(|c| recover.contains(&c.content.quarantine)).cloned().collect();
+                s.review_restore(hit, cx);
             }))
         });
-        let delete = components::numeric(components::button(p, "delete", t!("Delete…"), can).text_color(p.error), n, p.line).when(can, |d| {
+        let delete = components::numeric(components::button(p, "delete", t!("Delete…"), can).debug_selector(|| "stash-delete".into()).text_color(p.error), n, p.line).when(can, |d| {
             d.on_click(cx.listener(move |s, _, _, cx| {
                 let x = target.clone();
                 s.open_dialog(Dialog::DeleteStash(x), cx);
@@ -222,6 +274,16 @@ fn destination(all: &[PathBuf], selection: &HashSet<PathBuf>) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::{destination, PathBuf, HashSet};
+    #[test]
+    fn session_age_handles_old_or_unknown_names() {
+        let now = super::moved("20261227-120000-000123").unwrap();
+        for (session, label) in [("20261227-115959-1", "Just now"), ("20261227-110000", "1 hr ago"),
+            ("20261226-120000", "1 day ago"), ("20261127-120000", "30 days ago"),
+            ("legacy", "Age unknown"), ("20271227-120000", "Age unknown")] {
+            assert_eq!(super::age(session, now).to_string(), label);
+        }
+    }
+
     #[test]
     fn releasing_last_not_choosing_all() {
         let all = vec![PathBuf::from("a"), PathBuf::from("b")];
