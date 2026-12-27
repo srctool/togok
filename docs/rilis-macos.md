@@ -1,7 +1,8 @@
 # Verifikasi rilis macOS
 
-Paket lokal versi 0.1.0 memakai tanda tangan ad hoc. Versi mengikuti `Cargo.toml`.
-Belum ada publikasi, pengiriman ke Apple, atau penggantian aplikasi di Applications.
+Paket lokal versi 0.1.0 memakai Developer ID Application. Notarization belum selesai.
+Build standar GitHub Actions memakai tanda tangan ad hoc. Versi mengikuti `Cargo.toml`.
+Belum ada publikasi rilis atau penggantian aplikasi di Applications.
 Proyek belum menetapkan lisensi. About menampilkan status tersebut.
 
 ## Hasil pengujian lokal
@@ -10,18 +11,28 @@ Proyek belum menetapkan lisensi. About menampilkan status tersebut.
 | --- | --- |
 | Apple Silicon | Biner universal memuat arm64 dan x86_64. Tanda tangan kedua arsitektur valid. ZIP dan salinan dari DMG berhasil menjalankan `--version` dan `--help`. |
 | Production berdampingan dengan Dev | Di HOME sementara, CLI Production memindai dan memindahkan folder contoh ke Stash. CLI Dev melihat Stash kosong. Restore dari Production mengembalikan isi file persis seperti semula. Riwayat hanya muncul di profil Production. |
+| Dua GUI aktif bersamaan | Di macOS 27.2.1, Production dari ZIP dibuka bersama Dev arm64 dalam satu HOME sementara. WindowServer melaporkan satu jendela untuk setiap proses. Setiap profil menyimpan satu hasil scan yang hanya memuat proyek contohnya sendiri. Hasil sama saat Production dijalankan dalam mode arm64 dan x86_64 melalui Rosetta. |
+| Quick Look | Pada percobaan pertama proses pratinjau berhenti lebih awal. Pada pengulangan, `qlmanage -p` membuka jendela untuk PNG di jalur Stash sementara dan checksum berkas tetap sama. Tes UI memeriksa penerusan path ketika Space ditekan secara terpisah. |
 | Pembaruan | Server HTTP lokal menyediakan ZIP asli dan checksum. Perubahan pada paket setelah unduh menggagalkan instalasi. Aplikasi contoh lama dan isi Stash tetap utuh. Unduh ulang dan instalasi berhasil. |
 | Rosetta | Biner x86_64 dari ZIP terakhir berhasil menjalankan Scan, Stash, dan Restore di Apple Silicon bersama Dev. Kedua arsitektur lulus pemeriksaan tanda tangan, versi dan bantuan tanpa membuat profil. |
-| Developer ID | Tidak ada identitas Developer ID Application yang valid di Keychain lokal. Skrip menolak konfigurasi yang tidak lengkap. Jalur pengiriman ke Apple belum diuji. |
+| Developer ID | Tanda tangan Developer ID Application dan timestamp Apple pada DMG dan kedua arsitektur aplikasi valid. Kedua biner memakai hardened runtime. Tes ZIP, pemulihan update dan dua GUI diulang pada paket bertanda tangan. |
 
-Tes paket memakai data buatan dan menjalankan biner dari bundle sementara. Tes ini belum
-mencakup pembukaan unduhan lewat Finder dengan Gatekeeper, tampilan jendela Quick Look,
-atau penelusuran disk eksternal fisik.
+Tes paket memakai data buatan dan menjalankan biner dari bundle sementara. Uji GUI lokal
+memakai salinan bundle Dev dengan biner debug dari kode yang sama. Tes ini belum
+mencakup pembukaan unduhan lewat Finder dengan Gatekeeper atau penelusuran disk eksternal fisik.
 
 ## Mengulang pengujian
 
 Jalankan dari root repo dengan Rust dan Xcode Command Line Tools pada macOS.
-Biarkan `TARGETS` tidak disetel agar kedua arsitektur dibangun.
+Biarkan `TARGETS` tidak disetel agar kedua arsitektur dibangun. Pilih satu mode
+pengemasan. Setiap mode menulis nama berkas yang sama di `dist/` dan akan
+menggantikan hasil sebelumnya setelah verifikasi berhasil.
+
+| Perintah | Hasil |
+| --- | --- |
+| `./scripts/package-macos.sh` | Paket ad hoc untuk pengujian lokal atau CI |
+| `./scripts/package-macos.sh --sign` | Tanda tangan Developer ID dan timestamp untuk uji lokal tanpa mengunggah paket ke Apple |
+| `./scripts/package-macos.sh --notarize` | Tanda tangan Developer ID, pengiriman ke Apple, pemasangan tiket dan pemeriksaan Gatekeeper |
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -58,10 +69,15 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 1. **Developer ID dan notarization.** Paket ad hoc tidak mengidentifikasi penerbit.
    Ikuti [panduan Apple untuk membuka aplikasi](https://support.apple.com/en-us/102445)
    dan periksa sumber unduhan. Jangan lanjutkan jika macOS melaporkan aplikasi rusak
-   atau berbahaya. Untuk distribusi dengan Developer ID, siapkan sertifikat beserta
-   kunci privat dan profil Keychain sesuai [panduan notarization Apple](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
-   Setel `TOGOK_DEVELOPER_ID` ke nama lengkap identitas dan `TOGOK_NOTARY_PROFILE`
-   ke nama profil. Jalankan `./scripts/package-macos.sh --notarize` hanya jika pengiriman
+   atau berbahaya. Untuk distribusi dengan Developer ID, minta Account Holder
+   [menerbitkan Developer ID Application](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/).
+   Periksa ketersediaan identitas beserta kunci privat melalui `security find-identity -v -p codesigning`.
+   Buat profil lewat `xcrun notarytool store-credentials togok-notary` di Terminal
+   dan isi kredensial pada prompt lokal. Lihat [panduan profil Keychain Apple](https://developer.apple.com/documentation/technotes/tn3147-migrating-to-the-latest-notarization-tool)
+   dan [panduan notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+   Setel `TOGOK_DEVELOPER_ID` ke nama lengkap identitas untuk kedua mode bertanda tangan.
+   Untuk notarization, setel `TOGOK_NOTARY_PROFILE` ke nama profil Keychain.
+   Jalankan `./scripts/package-macos.sh --notarize` hanya jika pengiriman
    paket ke Apple sudah diizinkan. Skrip mengirim ZIP lalu DMG, menunggu penerimaan
    dan memeriksa tiket masing-masing. Periksa ulang paket hasilnya pada profil baru
    dan sesuaikan keterangan tanda tangan di dokumentasi sebelum publikasi.
