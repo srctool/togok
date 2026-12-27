@@ -426,3 +426,8 @@ If a tag already has an empty GitHub release, the publish job uploads the verifi
 
 The release stops if the tag and `Cargo.toml` differ, or if a test fails. A version such as `0.1.0-beta.1` becomes a
 pre-release, which installed copies do not offer as an update. To try the build without publishing, run the **Release** workflow by hand from the Actions tab.
+
+## License
+
+Togok is licensed under the [GNU General Public License v3](LICENSE).
+The About page in the app shows the same license.

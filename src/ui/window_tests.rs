@@ -1608,7 +1608,7 @@ fn about_opens_from_settings_and_returns_without_opening_links() {
     let b = u.cx.debug_bounds("about").unwrap();
     u.cx.simulate_click(b.center(), Modifiers::default());
     assert_eq!(u.read(|s| s.screen), Screen::About);
-    for selector in ["about-version", "support-0", "support-1", "support-2"] {
+    for selector in ["about-version", "about-developer", "contributors", "support-0", "support-1", "support-2"] {
         assert!(u.cx.debug_bounds(selector).is_some());
     }
     u.press("escape");
