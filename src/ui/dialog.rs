@@ -12,6 +12,8 @@ pub(super) enum Dialog {
     CommandCopied(String),
     
     NeedsRoot(usize, String),
+    
+    AppRunning(String, String, PathBuf, Option<String>, Option<(usize, String)>),
 }
 
 
@@ -79,6 +81,12 @@ impl AppWindow {
             Dialog::DeleteHistory => self.start(|p| p.delete_history(), cx),
             Dialog::CommandCopied(_) | Dialog::ScanFirst(_) => cx.notify(),
             Dialog::NeedsRoot(_, x) => self.copy_command(x, cx),
+            Dialog::AppRunning(_, id, path, _, root) => {
+                self.start(|p| p.quit_and_detach(id, path), cx);
+                if let Some((count, command)) = root {
+                    self.open_dialog(Dialog::NeedsRoot(count, command), cx);
+                }
+            }
         }
     }
 
@@ -92,6 +100,7 @@ impl AppWindow {
             Dialog::ScanFirst(r) => self.dialog_summary(p, r),
             Dialog::CommandCopied(x) => self.dialog_command(p, x),
             Dialog::NeedsRoot(n, x) => self.dialog_needs_root(p, *n, x),
+            Dialog::AppRunning(name, _, _, brew, _) => self.dialog_app_running(p, name, brew.as_deref()),
         };
         let card = div().when(open, |d| d.occlude()).w(px(380.)).flex().flex_col().gap_3().p_4().rounded_xl().bg(p.card).border_1().border_color(p.line).shadow_lg()
             .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(content.title.to_string()))

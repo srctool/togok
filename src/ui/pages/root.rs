@@ -45,7 +45,7 @@ impl AppWindow {
         self.open_dialog(Dialog::CommandCopied(command), cx);
     }
 
-    fn box_command(&self, p: &Palette, command: &str) -> AnyElement {
+    pub(in crate::ui) fn box_command(&self, p: &Palette, command: &str) -> AnyElement {
         let content = div().id("perintah").px_3().py_2().rounded_lg().bg(p.highlight).font_family("Menlo").note().child(command.to_string());
         self.scroll_dialog.wrap(p, content).max_h(px(180.)).into_any_element()
     }

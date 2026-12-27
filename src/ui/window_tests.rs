@@ -1175,3 +1175,31 @@ fn sync_conflict_cancel_and_offer_when_opened_again() {
     }
     assert!(u.read(|s| s.dialog.is_none()));
 }
+
+#[test]
+#[ignore]
+fn sleep_until_killed() {
+    std::thread::sleep(Duration::from_secs(60));
+}
+
+#[test]
+fn uninstall_running_app_asks_quit_first() {
+    let mut u = Test::new();
+    let app = u.home.join("Applications/Kopi.app");
+    fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+    let program = app.join("Contents/MacOS/kip");
+    fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+    let mut run = std::process::Command::new(&program).args(["--ignored", "--exact", "sleep_until_killed"]).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    let note = t!("Installed with Homebrew. Then also run: brew uninstall --cask kopi");
+    let entry = AppEntry { name: "Kopi".into(), path: app.clone(), id: "com.contoh.Kopi".into(), measured: true, note: Some(note), ..Default::default() };
+    u.state(|k| k.app = Some(vec![entry]));
+    u.change(|s, cx| s.tidy_app(vec![app.clone()], cx));
+    let d = u.read(|s| match &s.dialog {
+        Some(Dialog::AppRunning(n, _, _, brew, _)) => Some((n.clone(), brew.clone())),
+        _ => None,
+    });
+    assert_eq!(d, Some(("Kopi".to_string(), Some("kopi".to_string()))));
+    let _ = run.kill();
+    let _ = run.wait();
+}

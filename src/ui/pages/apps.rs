@@ -7,6 +7,12 @@ fn fold(path: &std::path::Path) -> ElementId {
 }
 
 
+/// Homebrew cask token, when the app was installed with Homebrew.
+fn brew_cask(note: Option<&Text>) -> Option<String> {
+    let s = note?.to_string();
+    Some(s.split_once("brew uninstall --cask ")?.1.trim().to_string())
+}
+
 fn for_finder(a: &AppEntry) -> Option<PathBuf> {
     if !a.leftover {
         return Some(a.path.clone());
@@ -255,20 +261,49 @@ impl AppWindow {
     }
 
     
-    fn tidy_app(&mut self, hit: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let (direct, count, command) = {
+    pub(in crate::ui) fn tidy_app(&mut self, hit: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let (direct, count, command, running) = {
             let k = self.hub.view();
             let apps: Vec<&AppEntry> = k.app.iter().flatten().filter(|a| hit.contains(&a.path)).collect();
             let root = || apps.iter().flat_map(|a| a.content_root()).filter(|i| i.method != Method::Not);
             let direct: Vec<PathBuf> = apps.iter().filter(|a| !a.leftover || !a.data.is_empty() || !a.review.is_empty()).map(|a| a.path.clone()).collect();
-            (direct, root().count(), leftovers::command(root()))
+            let running = apps.iter()
+                .find(|a| !a.leftover && crate::running::process_running(&[crate::apps::pattern_process(&a.path)]).is_some())
+                .map(|a| (a.name.clone(), a.id.clone(), a.path.clone(), brew_cask(a.note.as_ref())));
+            (direct, root().count(), leftovers::command(root()), running)
         };
+        if let Some((name, id, path, brew)) = running {
+            let root = command.map(|x| (count, x));
+            self.open_dialog(Dialog::AppRunning(name, id, path, brew, root), cx);
+            return;
+        }
         if !direct.is_empty() {
             (self.root_requested, self.detached, self.cleaning) = (false, direct.clone(), false);
             self.start(|p| p.detach(direct), cx);
         }
         if let Some(x) = command {
             self.open_dialog(Dialog::NeedsRoot(count, x), cx);
+        }
+    }
+
+    pub(in crate::ui) fn dialog_app_running(&self, p: &Palette, name: &str, brew: Option<&str>) -> ContentDialog {
+        match brew {
+            Some(token) => ContentDialog {
+                title: t!("{0} is running", name),
+                desc: t!("Quit {0}, then try again. Homebrew has the official uninstaller, and Stash cannot undo what it removes.", name),
+                body: vec![self.box_command(p, &format!("brew uninstall --cask {token}"))],
+                button: t!("Quit {0}", name),
+                cancel: Some(t!("Cancel")),
+                danger: false,
+            },
+            None => ContentDialog {
+                title: t!("{0} is running", name),
+                desc: t!("Quit {0}, then try again. Moving an app while it is open can leave files behind.", name),
+                body: vec![],
+                button: t!("Quit {0}", name),
+                cancel: Some(t!("Cancel")),
+                danger: false,
+            },
         }
     }
 
@@ -328,9 +363,17 @@ impl AppWindow {
 
 #[cfg(test)]
 mod test {
-    use super::{AppEntry, for_finder};
+    use super::{AppEntry, for_finder, brew_cask};
+    use crate::language::Text;
     use crate::leftovers::{Method, ContentRoot, LeftoverRoot};
     use std::path::PathBuf;
+
+    #[test]
+    fn brew_cask_read_from_note() {
+        let note: Text = "Installed with Homebrew. Then also run: brew uninstall --cask kopi".to_string().into();
+        assert_eq!(brew_cask(Some(&note)).as_deref(), Some("kopi"));
+        assert_eq!(brew_cask(None), None);
+    }
 
     #[test]
     fn finder_showing_which_still_exists() {

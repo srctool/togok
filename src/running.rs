@@ -122,6 +122,24 @@ pub fn from_bundle(pattern: &str) -> Result<Option<String>, Text> {
 }
 
 
+/// Ask the app to quit, then wait briefly for it to close.
+pub fn quit_app(id: &str, bundle: &Path) {
+    let pattern = crate::apps::pattern_process(bundle);
+    if process_running(std::slice::from_ref(&pattern)).is_none() {
+        return;
+    }
+    if !id.is_empty() {
+        let script = format!("tell application id \"{id}\" to quit");
+        run("/usr/bin/osascript", ["-e", &script], 10);
+    }
+    for _ in 0..20 {
+        if process_running(std::slice::from_ref(&pattern)).is_none() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+}
+
 pub fn matches_open(list: Option<&[(PathBuf, String)]>, folder: &Path) -> Result<Option<String>, Text> {
     let d = list.ok_or(t!("could not check running processes"))?;
     Ok(d.iter().find(|(p, _)| at_inside(p, folder)).map(|(_, s)| s.clone()))

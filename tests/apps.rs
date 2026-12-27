@@ -194,6 +194,22 @@ fn app_which_running_not_touched_same_once() {
 }
 
 #[test]
+fn quit_and_detach_idle_app_uninstalls_in_one_session() {
+    let r = Home::new();
+    let app = install(&r, "Kopi.app", "com.contoh.Kopi", "Kopi");
+    content(&r, &["Library/Application Support/Kopi"]);
+    let hub = Hub::new(r.cfg());
+    hub.load_app(true);
+    wait(&hub);
+    assert!(hub.quit_and_detach("com.contoh.Kopi".into(), app.clone()));
+    wait(&hub);
+    let k = hub.view();
+    let h = &k.outcome.as_ref().unwrap().1;
+    assert_eq!((h.count, h.via.len(), h.failed.is_none()), (2, 0, true));
+    assert!(!app.exists() && k.app.as_ref().unwrap().is_empty());
+}
+
+#[test]
 fn data_followup_after_app_discarded_via_finder() {
     let r = Home::new();
     let app = install(&r, "Kopi.app", "com.contoh.Kopi", "Kopi");

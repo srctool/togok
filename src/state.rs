@@ -594,23 +594,34 @@ impl Hub {
     
     pub fn detach(self: &Arc<Self>, list: Vec<PathBuf>) -> bool {
         let this = self.clone();
-        self.start(Job::Detach, move |p| {
-            let apps = AppInstalled::new(&p.cfg.folder_app);
-            let (mut outcome, mut gone) = (Outcome::default(), Vec::new());
-            for path in list {
-                let app = p.view().app.iter().flatten().find(|a| a.path == path).cloned();
-                match app {
-                    None => outcome.merge(Outcome::failed(t!("the app is no longer in the list"))),
-                    Some(a) if path.exists() => outcome.merge(p.detach_one(&a)),
-                    Some(a) if apps.has(&a.name, &a.id.to_lowercase()) => outcome.merge(Outcome::failed(t!("{0} is installed again; refresh the list first", &a.name))),
-                    Some(a) => gone.push(a),
-                }
+        self.start(Job::Detach, move |_p| this.detach_list(list))
+    }
+
+    fn detach_list(self: &Arc<Self>, list: Vec<PathBuf>) -> Outcome {
+        let apps = AppInstalled::new(&self.cfg.folder_app);
+        let (mut outcome, mut gone) = (Outcome::default(), Vec::new());
+        for path in list {
+            let app = self.view().app.iter().flatten().find(|a| a.path == path).cloned();
+            match app {
+                None => outcome.merge(Outcome::failed(t!("the app is no longer in the list"))),
+                Some(a) if path.exists() => outcome.merge(self.detach_one(&a)),
+                Some(a) if apps.has(&a.name, &a.id.to_lowercase()) => outcome.merge(Outcome::failed(t!("{0} is installed again; refresh the list first", &a.name))),
+                Some(a) => gone.push(a),
             }
-            if !gone.is_empty() {
-                outcome.merge(p.save_leftover(gone));
-            }
-            this.load_app(false); 
-            outcome
+        }
+        if !gone.is_empty() {
+            outcome.merge(self.save_leftover(gone));
+        }
+        self.load_app(false);
+        outcome
+    }
+
+    /// Quit the running app (best effort), then uninstall it in one session.
+    pub fn quit_and_detach(self: &Arc<Self>, id: String, path: PathBuf) -> bool {
+        let this = self.clone();
+        self.start(Job::Detach, move |_p| {
+            running::quit_app(&id, &path);
+            this.detach_list(vec![path])
         })
     }
 
