@@ -88,6 +88,10 @@ pub(super) fn title_outcome(job: Job, h: &Outcome) -> Option<String> {
         Job::DeleteHistory => t!("History cleared."),
     };
     let failed = h.failed.as_ref().map(|g| t!("Failed: {0}", g.clone()));
-    let part: Vec<String> = (h.count > 0).then_some(succeeded).into_iter().chain(failed).map(|t| t.to_string()).collect();
+    let removed = matches!(job, Job::Delete | Job::EmptyTrash);
+    let free = h.free.filter(|(a, b)| *a != *b || (removed && h.count > 0))
+        .map(|(a, b)| t!("Free space: {0} before, {1} after.", size_ui(a), size_ui(b)));
+    let part: Vec<String> = (h.count > 0).then_some(succeeded).into_iter().chain(free).chain(failed).map(|t| t.to_string()).collect();
     Some(if part.is_empty() { t!("Nothing was changed.").to_string() } else { part.join(" ") })
 }
+

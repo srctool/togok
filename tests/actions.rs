@@ -218,13 +218,17 @@ fn flow_ui_per_item() {
     let ids = ["satu", "dua", "tiga"].map(|n| id(&p, &format!("{n}/node_modules"))).to_vec();
     assert!(p.clean(ids));
     wait(&p);
-    assert_eq!(p.view().outcome.as_ref().unwrap().1.count, 3);
+    let clean = p.view().outcome.as_ref().unwrap().1.clone();
+    assert_eq!(clean.count, 3);
+    assert!(clean.free.is_some_and(|(a, b)| a > 0 && b > 0));
     assert!(!a.exists() && !b.exists() && !c.exists());
     p.restore(vec![at_quarantine(&p, "satu/node_modules")]);
     wait(&p);
     assert!(a.join("a/index.js").exists());
     p.delete(vec![at_quarantine(&p, "dua/node_modules")]);
     wait(&p);
+    let delete = p.view().outcome.as_ref().unwrap().1.clone();
+    assert_eq!((delete.count, delete.free.is_some_and(|(a, b)| a > 0 && b > 0)), (1, true));
     assert_eq!(p.view().quarantine.len(), 1);
     p.restore(vec![at_quarantine(&p, "tiga/node_modules")]);
     wait(&p);

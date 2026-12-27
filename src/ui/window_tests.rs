@@ -1228,3 +1228,16 @@ fn stash_leftover_asks_separately_then_cancel_keeps_files() {
     assert!(!data.exists(), "file dipindah setelah konfirmasi");
     assert_eq!(u.read(|s| s.hub.view().outcome.as_ref().unwrap().1.count), 1);
 }
+#[test]
+fn outcome_keeps_measured_space_apart_from_item_size() {
+    let space = |a: u64, b: u64| t!("Free space: {0} before, {1} after.", size_ui(a), size_ui(b)).to_string();
+    let deleted = t!("{0} deleted, {1}.", item(2), size_ui(2048)).to_string();
+    let h = Outcome { count: 2, size: 2048, free: Some((1_000_000, 3_000_000)), ..Default::default() };
+    let s = messages::title_outcome(Job::Delete, &h).unwrap();
+    assert!(s.contains(&deleted), "{s}");
+    assert!(s.ends_with(&space(1_000_000, 3_000_000)), "{s}");
+    let same = Outcome { count: 2, size: 2048, free: Some((5_000, 5_000)), ..Default::default() };
+    assert!(messages::title_outcome(Job::Delete, &same).unwrap().ends_with(&space(5_000, 5_000)));
+    let stash = Outcome { count: 1, size: 2048, free: Some((5_000, 5_000)), ..Default::default() };
+    assert!(!messages::title_outcome(Job::Clean, &stash).unwrap().contains("Free space"));
+}

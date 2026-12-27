@@ -46,6 +46,8 @@ pub struct Outcome {
     
     pub via: Vec<(String, Text)>,
     pub failed: Option<Text>,
+    
+    pub free: Option<(u64, u64)>,
 }
 
 impl Outcome {
@@ -234,9 +236,11 @@ impl Hub {
         });
         if can {
             let p = self.clone();
+            let before = disk(&self.cfg.home).1;
             std::thread::spawn(move || {
-                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&p)))
+                let mut outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&p)))
                     .unwrap_or_else(|_| Outcome { failed: Some(t!("something went wrong inside the app")), ..Outcome::default() });
+                outcome.free = Some((before, disk(&p.cfg.home).1));
                 p.reload();
                 p.change(|k| (k.job, k.outcome) = (None, Some((job, outcome))));
             });
@@ -388,6 +392,7 @@ impl Hub {
                 size: h.move_.iter().map(|c| c.size).sum(),
                 via: h.skipped.iter().map(|(i, s)| (p.cfg.short(&i.path), s.clone())).collect(),
                 failed: None,
+                ..Outcome::default()
             }
         })
     }
@@ -633,6 +638,7 @@ impl Hub {
             size: h.move_.iter().map(|c| c.size).sum(),
             via: h.skipped.iter().map(|(i, s)| (self.cfg.short(&i.path), s.clone())).collect(),
             failed: None,
+            ..Outcome::default()
         }
     }
 

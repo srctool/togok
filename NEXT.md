@@ -4,7 +4,7 @@ Togok membantu developer Mac memahami apa yang memakan ruang, memilih apa yang b
 
 Rencana ini berangkat dari **v0.0.2**. Nomor versi menunjukkan urutan yang diusulkan dan bisa disesuaikan. Kerjakan satu kotak dalam satu waktu. Centang setelah hasilnya diuji.
 
-**Berikutnya** — Tampilkan ruang kosong sebelum dan sesudah penghapusan di GUI, seperti pada CLI. Pisahkan perubahan ruang yang terukur dari ukuran item yang dihapus.
+**Berikutnya** — Bedakan item yang dipindahkan ke Stash, dipulihkan, dihapus, dilewati, dan gagal. Tampilkan alasan lengkap serta tautan ke History.
 
 ## v0.0.3 · Tampilan dan interaksi macOS
 
@@ -77,7 +77,7 @@ Gabungkan pencarian file terkait ala Pearcleaner dengan pemindaian ulang setelah
 
 **Prioritas tinggi** · Pengguna bisa memeriksa hasil setiap tindakan dan memulihkan file saat lokasi asal berubah.
 
-- [ ] Tampilkan ruang kosong sebelum dan sesudah penghapusan di GUI, seperti pada CLI. Pisahkan perubahan ruang yang terukur dari ukuran item yang dihapus.
+- [x] Tampilkan ruang kosong sebelum dan sesudah penghapusan di GUI, seperti pada CLI. Pisahkan perubahan ruang yang terukur dari ukuran item yang dihapus.
 - [ ] Bedakan item yang dipindahkan ke Stash, dipulihkan, dihapus, dilewati, dan gagal. Tampilkan alasan lengkap serta tautan ke History.
 - [ ] Tambahkan pencarian dan pratinjau item di Stash. Tampilkan ukuran dan umur setiap sesi.
 - [ ] Tambahkan **Restore session** dengan ringkasan jumlah item, ukuran, dan lokasi tujuan.
