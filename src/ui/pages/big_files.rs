@@ -7,7 +7,7 @@ impl AppWindow {
         let exists = !self.at_big.is_empty();
         let limit = self.hub.cfg.settings.min_big_mb();
         let desc = if finding {
-            self.progress(p, "searching", t!("Looking for files of {0} MB or more...", limit.to_string()))
+            self.progress(p, "searching", t!("Looking for files of {0} MB or more…", limit.to_string()))
         } else {
             div().child(t!("Files of {0} MB or more in your home folder. Selecting a folder moves all its contents.", limit.to_string()).to_string())
         };

@@ -308,7 +308,7 @@ fn scan_project(cfg: &Config, repo: &[PathBuf]) -> Vec<Item> {
         let project = cfg.project.current();
         let content = project.protected.iter().find(|l| at_inside(l, r))
             .map(|l| t!("contains an active or protected project: {0}", cfg.short(l)))
-            .or_else(|| project.loading_root(r).then(|| t!("This folder is or contains a project location from Settings.")))
+            .or_else(|| project.loading_root(r).then(|| t!("This folder is a project location from Settings or contains one.")))
             .or_else(|| worktree_protected(r, cfg).map(|w| t!("contains a worktree of a protected project: {0}", cfg.short(&w))));
         if let Some(reason) = content {
             (i.level, i.reason) = (Level::Note, reason);
@@ -320,7 +320,7 @@ fn scan_project(cfg: &Config, repo: &[PathBuf]) -> Vec<Item> {
             if problem.is_empty() { continue; }
             let reason = Text::merge(problem, " · ");
             let relative = x.strip_prefix(r).unwrap_or(x);
-            m.push(if x == r { reason } else { t!("{0} — {1}", relative.display().to_string(), reason) });
+            m.push(if x == r { reason } else { t!("{0}: {1}", relative.display().to_string(), reason) });
         }
         let at_risk = !m.is_empty();
         i.reason = if at_risk {

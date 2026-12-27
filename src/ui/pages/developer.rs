@@ -18,7 +18,7 @@ fn column() -> Div {
 }
 
 fn number(size: u64, available: bool) -> Div {
-    let text = if available { size_ui(size) } else { "—".into() };
+    let text = if available { size_ui(size) } else { "-".into() };
     column().font_family("Menlo").text_size(px(12.)).child(text)
 }
 
@@ -187,7 +187,7 @@ impl AppWindow {
             let box_ = order.clone();
             let (n, select) = selection(&content, &self.chosen);
             let checkmark = n > 0 || content.iter().any(|(_, i)| i.level == Level::Safe);
-            let mark = if n == 0 { "" } else if n == content.len() { "✓" } else { "–" };
+            let mark = if n == 0 { "" } else if n == content.len() { "✓" } else { "-" };
             let count = |f: fn(&Item) -> bool| content.iter().filter(|(_, i)| f(i)).count();
             let (dev, active) = (count(|i| i.category == Category::Dev), count(|i| i.category == Category::Active));
             let deps = count(|i| i.category == Category::Dev && i.dependency);

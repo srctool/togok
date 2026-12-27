@@ -476,7 +476,7 @@ impl Render for AppWindow {
             }
         }
         let title = if self.editor_project.is_some() { t!("Projects") } else if self.welcome { t!("Welcome") } else { self.title_page() };
-        let name = format!("{} — {title}", crate::channel::NAME);
+        let name = format!("{} · {title}", crate::channel::NAME);
         if window.window_title() != name {
             window.set_window_title(&name);
         }

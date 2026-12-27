@@ -32,7 +32,7 @@ impl AppWindow {
         }
         let k = self.hub.view();
         match (&k.job, &k.outcome) {
-            (Some((job, s)), _) if *job != Job::Scan || (self.shown_item() && self.screen != Screen::Big) => Some(box_().child(self.progress(p, "kemajuan", format!("{s}...")))),
+            (Some((job, s)), _) if *job != Job::Scan || (self.shown_item() && self.screen != Screen::Big) => Some(box_().child(self.progress(p, "kemajuan", format!("{s}…")))),
             (None, Some((job, h))) if self.place_outcome(*job) => Some(box_().child(title_outcome(*job, h)?).children(skipped(p, h))),
             _ => None,
         }
@@ -67,13 +67,13 @@ pub(super) fn skipped(p: &Palette, h: &Outcome) -> Option<Div> {
 
 pub(super) fn aliases(job: Job) -> Text {
     match job {
-        Job::Scan => t!("Scanning..."),
+        Job::Scan => t!("Scanning…"),
         Job::Commit => t!("Working with Git…"),
-        Job::Clean | Job::Detach => t!("Stashing..."),
-        Job::Restore => t!("Restoring..."),
-        Job::Delete => t!("Deleting..."),
-        Job::EmptyTrash => t!("Emptying..."),
-        Job::DeleteHistory => t!("Clearing..."),
+        Job::Clean | Job::Detach => t!("Stashing…"),
+        Job::Restore => t!("Restoring…"),
+        Job::Delete => t!("Deleting…"),
+        Job::EmptyTrash => t!("Emptying…"),
+        Job::DeleteHistory => t!("Clearing…"),
     }
 }
 

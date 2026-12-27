@@ -40,7 +40,7 @@ impl AppWindow {
                         .child(div().font_weight(FontWeight::MEDIUM).child(t!("Exclude").to_string()))
                         .child(div().note().text_color(p.dim).child(t!("Never scanned, stashed, or uninstalled. In the dialog, press Cmd+Shift+. to see hidden items.").to_string())),
                 )
-                .child(components::button(p, "add-except", t!("Add..."), true).on_click(cx.listener(|s, _, _, cx| s.select_except(cx)))),
+                .child(components::button(p, "add-except", t!("Add…"), true).on_click(cx.listener(|s, _, _, cx| s.select_except(cx)))),
         );
         if list.is_empty() {
             d = d.child(div().px_3().py_2().border_t_1().border_color(p.line).text_color(p.dim).child(t!("Nothing is excluded. Add a folder or file here, or point at an item in any list and choose Exclude.").to_string()));

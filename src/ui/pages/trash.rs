@@ -18,8 +18,8 @@ impl AppWindow {
         let k = self.hub.view();
         let content = match &k.trash {
             Some(Ok(content)) if !content.is_empty() => content,
-            None => return self.loading(p, t!("Looking in the Trash...")),
-            Some(_) if seeing => return self.loading(p, t!("Checking Finder Trash...")),
+            None => return self.loading(p, t!("Looking in the Trash…")),
+            Some(_) if seeing => return self.loading(p, t!("Checking Finder Trash…")),
             Some(outcome) => {
                 let message = match outcome {
                     Err(Error::Forbidden) => Self::trash_collapsed(p, cx),

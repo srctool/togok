@@ -22,7 +22,7 @@ impl AppWindow {
         let busy = job.is_some();
         let measuring = self.hub.measuring_app();
         let k = self.hub.view();
-        let Some(all) = &k.app else { return self.loading(p, t!("Looking for apps...")) };
+        let Some(all) = &k.app else { return self.loading(p, t!("Looking for apps…")) };
         let (light, highlight) = (p.text, p.highlight);
         let tab = |id: &'static str, title: Text, leftover: bool| {
             let active = self.view_leftover == leftover;
@@ -43,7 +43,7 @@ impl AppWindow {
         let except = self.hub.cfg.except.list();
         let total = size_ui(list.iter().map(|a| a.total()).sum());
         let brief = if measuring {
-            self.progress(p, "mengukur", t!("Measuring..."))
+            self.progress(p, "mengukur", t!("Measuring…"))
         } else if self.filter_app.active() {
             div().child(t!("{0} matching apps · {1}", list.len(), total).to_string())
         } else if self.view_leftover {
@@ -229,7 +229,7 @@ impl AppWindow {
                     .children(for_finder(a).map(|x| components::button(p, ("view-app", n), t!("Show in Finder"), true).on_click(move |_, _, cx| cx.reveal_path(&x))))
                     .child(div().flex_none().text_color(p.dim).child(total.to_string()))
                     .child(if moved {
-                        let label = if !exists { aliases(Job::Detach) } else if self.cleaning { t!("Cleaning...") } else { t!("Uninstalling...") };
+                        let label = if !exists { aliases(Job::Detach) } else if self.cleaning { t!("Cleaning…") } else { t!("Uninstalling…") };
                         self.button_running(p, ("menyalin", n), label).note().into_any_element()
                     } else {
                         let app = a.path.clone();

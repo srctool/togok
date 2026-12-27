@@ -4,7 +4,7 @@ use super::*;
 impl AppWindow {
     pub(in crate::ui) fn root(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
         let k = self.hub.view();
-        let Some(list) = &k.root else { return self.loading(p, t!("Looking for app leftovers in system folders...")) };
+        let Some(list) = &k.root else { return self.loading(p, t!("Looking for app leftovers in system folders…")) };
         if list.is_empty() {
             return components::state(p, "root", t!("No system leftovers found"), t!("Check Apps for leftover data in your home folder."))
                 .child(components::button(p, "view-leftover", t!("Review removed apps"), true)
@@ -14,7 +14,7 @@ impl AppWindow {
                     })));
         }
         let mut d = div().flex().flex_col().text_sm()
-            .child(div().px_3().pb_2().text_color(p.dim).child(t!("System leftovers from apps that were not found on this Mac. Togok never runs sudo: copy a command, review it, then run it yourself in Terminal.").to_string()));
+            .child(div().px_3().pb_2().text_color(p.dim).child(t!("System leftovers from apps that are no longer on this Mac. Togok never runs sudo: copy the command, review it, then run it in Terminal.").to_string()));
         for (n, r) in list.iter().enumerate() {
             let command = leftovers::command(&r.content);
             
@@ -54,7 +54,7 @@ impl AppWindow {
     pub(in crate::ui) fn dialog_needs_root(&self, p: &Palette, count: usize, command: &str) -> ContentDialog {
         ContentDialog {
             title: t!("Needs root: {0} in system folders", item(count)),
-            desc: t!("macOS only lets an administrator move these. Copy the command, read it, then run it in Terminal. Later defers only this system step. Work on user files continues separately."),
+            desc: t!("macOS only lets an administrator move these. Copy the command, read it, then run it in Terminal. Choose Later to skip only this step. User files are handled separately."),
             body: vec![self.box_command(p, command)],
             button: t!("Copy command"),
             cancel: Some(t!("Later")),

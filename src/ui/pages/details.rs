@@ -80,7 +80,7 @@ impl AppWindow {
                     })
                     .when(!i.ignored && !i.locked, |d| d.child(components::size(i.size)))
                     .when(i.locked, |d| {
-                        let permission = components::button(p, ("permission", id as usize), t!("Allow..."), true);
+                        let permission = components::button(p, ("permission", id as usize), t!("Allow…"), true);
                         d.child(components::hint(permission, t!("Open Full Disk Access in System Settings")).on_click(cx.listener(|s, _, _, cx| s.open_permission(Permission::Disk, cx))))
                     })
                     .child(components::hint(components::button(p, ("finder", id as usize), t!("Show"), true), t!("Show in Finder")).on_click(move |_, _, cx| {

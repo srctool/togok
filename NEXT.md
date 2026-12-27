@@ -132,6 +132,18 @@ Gabungkan pencarian file terkait ala Pearcleaner dengan pemindaian ulang setelah
 - Lindungi proyek aktif, pekerjaan lokal, dan data kedua profil. Gunakan HOME sementara untuk tes yang memindahkan atau menghapus file.
 - Pertahankan CLI, aturan yang bisa dikustomisasi, dan History saat mengembangkan GUI.
 
+## Aturan copywriting
+
+Teks pengguna ditulis lewat `t!` (bahasa Inggris, ringkas, aktif, tanpa basa-basi pemasaran). Aturan berlaku untuk teks baru maupun perubahan lama.
+
+- Hindari em dash (—) dan en dash (–). Pakai koma, titik, titik dua, tanda hubung (-), atau pemisah · sesuai konteks.
+- Elipsis UI memakai … (satu karakter), bukan tiga titik; elipsis di output CLI boleh tetap `...`.
+- Istilah tetap satu untuk satu konsep dan sama dengan label tombol: Stash, Scan again, Move to Stash, Needs review, Projects, Excluded, History, Settings, Terminal. Jangan berganti sinonim antarhalaman.
+- Janji keamanan (mis. Nothing was moved or deleted) jangan diperhalus atau diganti maknanya.
+- Label tombol: Title Case, pendek. Kalimat penjelas: huruf awal kapital, tanpa tanda seru.
+- Jangan mengubah arti, urutan, atau janji saat merapikan kalimat. Preferensi yang dinilai terlalu kaku dibiarkan; yang dirapikan hanya yang jelas kaku, comma splice, atau salah tata bahasa.
+- Teks juga dipakai sebagai id/selector di tes UI: setelah mengubah teks, jalankan `cargo test --locked`.
+
 ## Referensi pembanding
 
 - [CleanMyMac Smart Care](https://macpaw.com/support/cleanmymac/knowledgebase/smart-care) — alur scan, rekomendasi, dan tinjauan hasil.

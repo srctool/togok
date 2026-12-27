@@ -214,8 +214,8 @@ impl AppWindow {
             }
             let (color, highlight) = (rgb(cluster.color), p.highlight);
             let target = if g == DEVELOPER { Screen::Developer } else { Screen::Detail(g) };
-            let mark = if n == 0 { "" } else if n == content.len() { "✓" } else { "–" };
-            let row = div().id(("grup", g)).flex_none().flex().items_center().gap_3().px_3().py(px(6.)).rounded_lg()
+            let mark = if n == 0 { "" } else if n == content.len() { "✓" } else { "-" };
+            let row = div().id(("group", g)).flex_none().flex().items_center().gap_3().px_3().py(px(6.)).rounded_lg()
                 .when(!exists, |d| d.opacity(0.5))
                 .when(exists, |d| {
                     d.cursor_pointer().tab_index(0).hover(move |s| s.bg(highlight)).focus_ring(p, move |s| s.bg(highlight))
@@ -311,7 +311,7 @@ mod tests {
     fn outcome_empty_only_after_scan_done() {
         let mut k = State::default();
         assert_eq!(condition(&k), OutcomeScan::Pending);
-        k.job = Some((Job::Scan, t!("Scanning...")));
+        k.job = Some((Job::Scan, t!("Scanning…")));
         assert_eq!(condition(&k), OutcomeScan::Running);
         k.job = None;
         k.outcome = Some((Job::Scan, crate::state::Outcome { failed: Some(t!("Interrupted")), ..Default::default() }));

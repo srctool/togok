@@ -351,7 +351,7 @@ pub fn scan_root(apps: &AppInstalled, gone: &[String], except: &Except) -> Vec<L
         let audio = p.starts_with("/Library/Audio");
         s.content.push(ContentRoot { path: p.to_string_lossy().into_owned(), kind, size: measure(&p).0, method });
         if method == Method::Not {
-            s.note = Some(t!("Do NOT move this by hand, it can lock you out of your Mac. Use the vendor's uninstaller."));
+            s.note = Some(t!("Do NOT move this by hand. It can lock you out of your Mac. Use the vendor's uninstaller."));
         }
         if audio {
             s.note = Some(t!("Audio drivers often have no app. Move it only if you do not use it, then restart your Mac."));

@@ -508,7 +508,7 @@ fn complete(apps: &mut [AppEntry]) {
     for cask in ["/opt/homebrew/Caskroom/*/*/*.app", "/usr/local/Caskroom/*/*/*.app"].iter().flat_map(|p| glob::glob(p).into_iter().flatten().flatten()) {
         let token = cask.ancestors().nth(2).map(name).unwrap_or_default();
         for a in apps.iter_mut().filter(|a| real(&cask) == real(&a.path)) {
-            a.note = Some(t!("Installed with Homebrew. Afterwards, also run: brew uninstall --cask {0}", &token));
+            a.note = Some(t!("Installed with Homebrew. Then also run: brew uninstall --cask {0}", &token));
         }
     }
 }

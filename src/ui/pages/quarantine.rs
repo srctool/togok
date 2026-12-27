@@ -42,7 +42,7 @@ impl AppWindow {
                     group += 1;
                     let all: Vec<PathBuf> = content.iter().map(|c| c.content.quarantine.clone()).collect();
                     let n = all.iter().filter(|x| self.select_quarantine.contains(*x)).count();
-                    let mark = if n == 0 { "" } else if n == all.len() { "✓" } else { "–" };
+                    let mark = if n == 0 { "" } else if n == all.len() { "✓" } else { "-" };
                     let focus_ring = p.highlight;
                     let risk = content.iter().filter(|c| c.content.at_risk).count();
                     let this = fold.clone();
