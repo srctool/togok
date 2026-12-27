@@ -3,33 +3,39 @@ group = "Python"   # its group on the Developer page
 
 [[artifact]]
 name = "venv"
+dependency = true
 contains = "pyvenv.cfg"   # proof that this is really a virtualenv
 needs = ["requirements.txt", "pyproject.toml", "Pipfile", "setup.py"]
 if_missing = "no requirements.txt/pyproject.toml"
 
 [[artifact]]
 name = ".venv"
+dependency = true
 contains = "pyvenv.cfg"
 needs = ["requirements.txt", "pyproject.toml", "Pipfile", "setup.py"]
 if_missing = "no requirements.txt/pyproject.toml"
 
 [[artifact]]
 name = ".tox"
+dependency = true
 markers = ["tox.ini", "pyproject.toml", "setup.cfg"]
 
 [[location]]
 path = "~/Library/Caches/pip"
 level = "safe"
 reason = "pip cache"
+impact = ["download"]
 
 [[location]]
 path = "~/.cache/uv"
 level = "safe"
 reason = "uv's Python package cache"
+impact = ["download"]
 processes = ["=uv", "=uvx"]
 
 [[location]]
 path = "~/Library/Caches/pypoetry/cache"
 level = "safe"
 reason = "Poetry download cache"
+impact = ["download"]
 processes = ["=poetry"]

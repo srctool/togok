@@ -1,149 +1,149 @@
-//! Daftar Exclude: tidak dipindai, tidak dipindah, dan tidak pernah gagal diam-diam.
+
 mod common;
 use common::*;
-use togok::quarantine::pindahkan;
-use togok::rules::{Config, Kategori, Level};
-use togok::safety::alasan_tolak;
-use togok::scan::{Item, pindai_semua};
-use togok::state::Pusat;
+use togok::quarantine::relocate;
+use togok::rules::{Config, Category, Level};
+use togok::safety::reason_reject;
+use togok::scan::{Item, scan_all};
+use togok::state::Hub;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
-fn pindai(c: &Config, k: Kategori) -> Vec<Item> {
-    pindai_semua(c, &[k], 0, &|_| {})
+fn scan(c: &Config, k: Category) -> Vec<Item> {
+    scan_all(c, &[k], 0, &|_| {})
 }
 
-fn cari(items: &[Item], p: &PathBuf) -> Option<(Level, bool)> {
-    items.iter().find(|i| i.path == *p).map(|i| (i.level, i.diabaikan))
+fn find(items: &[Item], p: &PathBuf) -> Option<(Level, bool)> {
+    items.iter().find(|i| i.path == *p).map(|i| (i.level, i.ignored))
 }
 
 #[test]
-fn daftar_tersimpan_dan_catatan_di_file_dibiarkan() {
-    let r = Rumah::baru();
-    let file = tulis(r.home.join(togok::channel::DATA_DIR).join("exclude"), "# punyaku\n~/satu");
+fn list_saved_and_note_at_file_left() {
+    let r = Home::new();
+    let file = write(r.home.join(togok::channel::DATA_DIR).join("exclude"), "# punyaku\n~/satu");
     let c = r.cfg();
-    c.kecuali.tambah(&r.home.join("dua tiga")).unwrap();
-    c.kecuali.tambah(&PathBuf::from("/Volumes/luar")).unwrap();
+    c.except.add(&r.home.join("dua tiga")).unwrap();
+    c.except.add(&PathBuf::from("/Volumes/luar")).unwrap();
     assert_eq!(fs::read_to_string(&file).unwrap(), "# punyaku\n~/satu\n~/dua tiga\n/Volumes/luar\n");
-    assert_eq!(r.cfg().kecuali.daftar(), [r.home.join("satu"), r.home.join("dua tiga"), "/Volumes/luar".into()]);
-    c.kecuali.hapus(&r.home.join("satu")).unwrap();
+    assert_eq!(r.cfg().except.list(), [r.home.join("satu"), r.home.join("dua tiga"), "/Volumes/luar".into()]);
+    c.except.delete(&r.home.join("satu")).unwrap();
     assert_eq!(fs::read_to_string(&file).unwrap(), "# punyaku\n~/dua tiga\n/Volumes/luar\n");
-    for (p, sebab) in [(r.home.join("dua tiga"), "already on the list"), (r.home.clone(), "nothing would be left"), ("/".into(), "nothing would be left"),
+    for (p, reason) in [(r.home.join("dua tiga"), "already on the list"), (r.home.clone(), "nothing would be left"), ("/".into(), "nothing would be left"),
         ("relatif".into(), "not supported"), (r.home.join("a\nb"), "not supported"), (r.home.join("a/../b"), "not supported")] {
-        let s = c.kecuali.tambah(&p).unwrap_err().to_string();
-        assert!(s.contains(sebab), "{s}");
+        let s = c.except.add(&p).unwrap_err().to_string();
+        assert!(s.contains(reason), "{s}");
     }
-    assert_eq!(c.kecuali.daftar().len(), 2);
+    assert_eq!(c.except.list().len(), 2);
 }
 
 #[test]
-fn file_rusak_menghentikan_togok_bukan_dianggap_kosong() {
-    let r = Rumah::baru();
+fn file_broken_stopping_togok_not_considered_empty() {
+    let r = Home::new();
     let c = r.cfg();
-    let nm = r.proyek("lama").join("node_modules");
-    tulis(r.home.join(togok::channel::DATA_DIR).join("exclude"), "tanpa/garis/miring\n");
-    assert!(Config::muat_dari(&r.home).is_err());
-    assert!(pindahkan(&[item(&nm, Kategori::Dev)], &c).is_err() && nm.exists());
-    tulis(r.home.join(togok::channel::DATA_DIR).join("exclude"), [0xff, 0xfe]);
-    assert!(Config::muat_dari(&r.home).is_err());
+    let nm = r.project("lama").join("node_modules");
+    write(r.home.join(togok::channel::DATA_DIR).join("exclude"), "tanpa/garis/miring\n");
+    assert!(Config::load_from(&r.home).is_err());
+    assert!(relocate(&[item(&nm, Category::Dev)], &c).is_err() && nm.exists());
+    write(r.home.join(togok::channel::DATA_DIR).join("exclude"), [0xff, 0xfe]);
+    assert!(Config::load_from(&r.home).is_err());
 }
 
 #[test]
-fn folder_yang_dikecualikan_tidak_dipindai() {
-    let r = Rumah::baru();
-    let (a, b, c2) = (r.proyek("lama"), r.proyek("lama2"), r.proyek("lain"));
-    let aktif = r.proyek("github/kerja/api").join("node_modules");
-    let cache = tulis(r.home.join(".cache/uv/x"), "x").parent().unwrap().to_path_buf();
-    tulis(r.home.join(".cache/pnpm/x"), "x");
+fn folder_which_excluded_not_scanned() {
+    let r = Home::new();
+    let (a, b, c2) = (r.project("lama"), r.project("lama2"), r.project("lain"));
+    let active = r.project("github/kerja/api").join("node_modules");
+    let cache = write(r.home.join(".cache/uv/x"), "x").parent().unwrap().to_path_buf();
+    write(r.home.join(".cache/pnpm/x"), "x");
     let c = r.cfg();
-    for p in [&a, &c2.join("node_modules"), &aktif, &cache] {
-        c.kecuali.tambah(p).unwrap();
+    for p in [&a, &c2.join("node_modules"), &active, &cache] {
+        c.except.add(p).unwrap();
     }
-    let dev = pindai(&c, Kategori::Dev);
-    assert_eq!(cari(&dev, &a.join("node_modules")), None);
-    assert_eq!(cari(&dev, &b.join("node_modules")), Some((Level::Aman, false))); // awalan namanya sama, tetapi folder lain
-    assert_eq!(cari(&dev, &c2.join("node_modules")), Some((Level::Catatan, true)));
-    assert_eq!(cari(&pindai(&c, Kategori::Active), &aktif), Some((Level::Catatan, true)));
-    let i = pindai(&c, Kategori::Cache).into_iter().find(|i| i.path == cache).unwrap();
-    assert_eq!((i.level, i.ukuran, i.alasan.to_string()), (Level::Catatan, 0, "ignored, on your Exclude list".into()));
+    let dev = scan(&c, Category::Dev);
+    assert_eq!(find(&dev, &a.join("node_modules")), None);
+    assert_eq!(find(&dev, &b.join("node_modules")), Some((Level::Safe, false))); 
+    assert_eq!(find(&dev, &c2.join("node_modules")), Some((Level::Note, true)));
+    assert_eq!(find(&scan(&c, Category::Active), &active), Some((Level::Note, true)));
+    let i = scan(&c, Category::Cache).into_iter().find(|i| i.path == cache).unwrap();
+    assert_eq!((i.level, i.size, i.reason.to_string()), (Level::Note, 0, "ignored, on your Exclude list".into()));
 }
 
 #[test]
-fn induk_isi_dan_jalan_lain_ke_folder_itu_ditolak() {
-    let r = Rumah::baru();
-    let (p, lain) = (r.proyek("lama"), r.proyek("lain"));
+fn parent_content_and_run_other_to_folder_that_rejected() {
+    let r = Home::new();
+    let (p, other) = (r.project("lama"), r.project("lain"));
     let nm = p.join("node_modules");
     let c = r.cfg();
-    assert_eq!(alasan_tolak(&item(&nm, Kategori::Dev), &c), None);
-    // dipilih lewat tautan dan dengan huruf besar yang berbeda
+    assert_eq!(reason_reject(&item(&nm, Category::Dev), &c), None);
+    
     symlink(&p, r.home.join("tautan")).unwrap();
     for x in [r.home.join("tautan"), r.home.join("tautan/node_modules/a"), r.dev.join("LAMA/node_modules")] {
-        c.kecuali.tambah(&x).unwrap();
-        let s = alasan_tolak(&item(&nm, Kategori::Dev), &c).unwrap_or_else(|| panic!("{} lolos", x.display())).to_string();
+        c.except.add(&x).unwrap();
+        let s = reason_reject(&item(&nm, Category::Dev), &c).unwrap_or_else(|| panic!("{} lolos", x.display())).to_string();
         assert!(s.contains("ignored"), "{s}");
-        c.kecuali.hapus(&x).unwrap();
+        c.except.delete(&x).unwrap();
     }
-    c.kecuali.tambah(&nm).unwrap();
-    let s = alasan_tolak(&item_level(&p, Kategori::Project, Level::Tinjau), &c).unwrap().to_string();
+    c.except.add(&nm).unwrap();
+    let s = reason_reject(&item_level(&p, Category::Project, Level::Review), &c).unwrap().to_string();
     assert_eq!(s, "contains an ignored folder: ~/Development/lama/node_modules");
-    // yang ditambahkan dari jendela lain tetap berlaku saat memindah
-    let lama = r.cfg();
-    c.kecuali.tambah(&lain).unwrap();
-    let h = pindahkan(&[item(lain.join("node_modules"), Kategori::Dev)], &lama).unwrap();
-    assert!(h.pindah.is_empty() && h.dilewati[0].1.to_string().contains("ignored") && lain.join("node_modules").exists());
+    
+    let old = r.cfg();
+    c.except.add(&other).unwrap();
+    let h = relocate(&[item(other.join("node_modules"), Category::Dev)], &old).unwrap();
+    assert!(h.move_.is_empty() && h.skipped[0].1.to_string().contains("ignored") && other.join("node_modules").exists());
 }
 
 #[test]
-fn hasil_pindai_langsung_ditandai() {
-    let r = Rumah::baru();
-    let nm = r.proyek("lama").join("node_modules");
-    let lain = r.proyek("lain").join("node_modules");
-    tulis(nm.join("besar"), vec![1; 21 * MB]);
-    tulis(lain.join("besar"), vec![1; 21 * MB]);
-    let p = Pusat::baru(r.cfg());
-    p.pindai();
-    tunggu(&p);
-    let level = |x: &PathBuf| p.lihat().items.values().find(|i| i.path == *x).map(|i| (i.level, i.diabaikan));
-    assert_eq!((level(&nm), level(&lain)), (Some((Level::Aman, false)), Some((Level::Aman, false))));
-    assert!(p.kecualikan(&[r.dev.join("lama")]).is_empty());
-    assert_eq!((level(&nm), level(&lain)), (Some((Level::Catatan, true)), Some((Level::Aman, false))));
-    let ids = p.lihat().items.keys().copied().collect();
-    p.bersihkan(ids);
-    tunggu(&p);
-    assert!(nm.exists() && !lain.exists());
-    assert!(!p.lihat().perlu_pindai);
-    // sudah diukur sebelum ditandai: langsung kembali seperti semula, tanpa memindai ulang
-    p.batal_kecuali(&[r.dev.join("lama")]).unwrap();
-    assert_eq!((level(&nm), p.lihat().perlu_pindai), (Some((Level::Aman, false)), false));
-    assert!(p.lihat().items.values().any(|i| i.path == nm && i.ukuran >= 21 * MB as u64));
-    // sudah dikecualikan saat memindai: belum pernah diukur
-    assert!(p.kecualikan(&[nm.clone()]).is_empty());
-    p.pindai();
-    tunggu(&p);
-    assert_eq!(level(&nm), Some((Level::Catatan, true)));
-    p.batal_kecuali(&[nm.clone()]).unwrap();
-    assert!(p.lihat().perlu_pindai && level(&nm).is_none());
-    p.pindai();
-    tunggu(&p);
-    assert_eq!((level(&nm), p.lihat().perlu_pindai), (Some((Level::Aman, false)), false));
+fn outcome_scan_direct_marked() {
+    let r = Home::new();
+    let nm = r.project("lama").join("node_modules");
+    let other = r.project("lain").join("node_modules");
+    write(nm.join("besar"), vec![1; 21 * MB]);
+    write(other.join("besar"), vec![1; 21 * MB]);
+    let p = Hub::new(r.cfg());
+    p.scan();
+    wait(&p);
+    let level = |x: &PathBuf| p.view().items.values().find(|i| i.path == *x).map(|i| (i.level, i.ignored));
+    assert_eq!((level(&nm), level(&other)), (Some((Level::Safe, false)), Some((Level::Safe, false))));
+    assert!(p.exclude(&[r.dev.join("lama")]).is_empty());
+    assert_eq!((level(&nm), level(&other)), (Some((Level::Note, true)), Some((Level::Safe, false))));
+    let ids = p.view().items.keys().copied().collect();
+    p.clean(ids);
+    wait(&p);
+    assert!(nm.exists() && !other.exists());
+    assert!(!p.view().needs_scan);
+    
+    p.cancel_except(&[r.dev.join("lama")]).unwrap();
+    assert_eq!((level(&nm), p.view().needs_scan), (Some((Level::Safe, false)), false));
+    assert!(p.view().items.values().any(|i| i.path == nm && i.size >= 21 * MB as u64));
+    
+    assert!(p.exclude(&[nm.clone()]).is_empty());
+    p.scan();
+    wait(&p);
+    assert_eq!(level(&nm), Some((Level::Note, true)));
+    p.cancel_except(&[nm.clone()]).unwrap();
+    assert!(p.view().needs_scan && level(&nm).is_none());
+    p.scan();
+    wait(&p);
+    assert_eq!((level(&nm), p.view().needs_scan), (Some((Level::Safe, false)), false));
 }
 
 #[test]
-fn dikecualikan_bertumpuk_baru_kembali_setelah_semuanya_dicabut() {
-    let r = Rumah::baru();
-    let nm = r.proyek("lama").join("node_modules");
-    tulis(nm.join("besar"), vec![1; 21 * MB]);
-    let p = Pusat::baru(r.cfg());
-    p.pindai();
-    tunggu(&p);
-    let level = || p.lihat().items.values().find(|i| i.path == nm).map(|i| (i.level, i.diabaikan));
-    let induk = r.dev.join("lama");
-    // satu yang gagal tidak membatalkan yang lain
-    let gagal = p.kecualikan(&[nm.clone(), r.home.clone(), induk.clone()]);
-    assert!(gagal.len() == 1 && gagal[0].to_string().contains("nothing would be left"));
-    p.batal_kecuali(&[nm.clone()]).unwrap();
-    assert_eq!((level(), p.lihat().perlu_pindai), (Some((Level::Catatan, true)), false));
-    p.batal_kecuali(&[induk]).unwrap();
-    assert_eq!((level(), p.lihat().perlu_pindai), (Some((Level::Aman, false)), false));
+fn excluded_overlapping_new_back_after_all_revoked() {
+    let r = Home::new();
+    let nm = r.project("lama").join("node_modules");
+    write(nm.join("besar"), vec![1; 21 * MB]);
+    let p = Hub::new(r.cfg());
+    p.scan();
+    wait(&p);
+    let level = || p.view().items.values().find(|i| i.path == nm).map(|i| (i.level, i.ignored));
+    let parent = r.dev.join("lama");
+    
+    let failed = p.exclude(&[nm.clone(), r.home.clone(), parent.clone()]);
+    assert!(failed.len() == 1 && failed[0].to_string().contains("nothing would be left"));
+    p.cancel_except(&[nm.clone()]).unwrap();
+    assert_eq!((level(), p.view().needs_scan), (Some((Level::Note, true)), false));
+    p.cancel_except(&[parent]).unwrap();
+    assert_eq!((level(), p.view().needs_scan), (Some((Level::Safe, false)), false));
 }

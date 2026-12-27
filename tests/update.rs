@@ -1,4 +1,4 @@
-//! Pembaruan diuji dengan rilis tiruan dari server kecil di komputer ini, bukan dari GitHub.
+
 mod common;
 use common::*;
 use std::collections::HashMap;
@@ -9,136 +9,140 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 use togok::rules::Config;
-use togok::state::{Pusat, Tahap};
-use togok::update::{Rilis, Sumber, Versi};
+use togok::state::{Hub, Phase};
+use togok::update::{Release, Source, Version};
 
-type Halaman = Arc<Mutex<HashMap<String, (u16, Vec<u8>)>>>;
+type Page = Arc<Mutex<HashMap<String, (u16, Vec<u8>)>>>;
 
-fn jalankan(program: &str, args: &[&str]) -> String {
+fn spawn(program: &str, args: &[&str]) -> String {
     let o = Command::new(program).args(args).output().unwrap();
     assert!(o.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8(o.stdout).unwrap()
 }
 
-/// Program kecil yang selesai dengan kode `kode`, dikompilasi sekali saja.
-fn program(kode: u8) -> &'static Path {
-    static ADA: [OnceLock<PathBuf>; 2] = [OnceLock::new(), OnceLock::new()];
-    ADA[kode as usize].get_or_init(|| {
+
+fn program(code: u8) -> &'static Path {
+    static EXISTS: [OnceLock<PathBuf>; 2] = [OnceLock::new(), OnceLock::new()];
+    EXISTS[code as usize].get_or_init(|| {
         let d = Path::new(env!("CARGO_TARGET_TMPDIR"));
-        let c = tulis(d.join(format!("program-{kode}.c")), format!("int main(void) {{ return {kode}; }}"));
+        let c = write(d.join(format!("program-{code}.c")), format!("int main(void) {{ return {code}; }}"));
         let p = c.with_extension("");
-        jalankan("cc", &["-o", p.to_str().unwrap(), c.to_str().unwrap()]);
+        spawn("cc", &["-o", p.to_str().unwrap(), c.to_str().unwrap()]);
         p
     })
 }
 
-struct Bentuk {
+struct Shape {
     id: &'static str,
-    versi: &'static str,
+    version: &'static str,
     macos: &'static str,
-    kode: u8,
+    code: u8,
 }
 
-const BAIK: Bentuk = Bentuk { id: "local.togok", versi: "0.2.0", macos: "12.0", kode: 0 };
+const GOOD: Shape = Shape { id: "local.togok", version: "0.2.0", macos: "12.0", code: 0 };
 
-fn buat_app(app: &Path, b: &Bentuk) {
-    tulis(app.join("Contents/MacOS/togok"), "");
-    fs::copy(program(b.kode), app.join("Contents/MacOS/togok")).unwrap();
-    tulis(
+fn create_app(app: &Path, b: &Shape) {
+    write(app.join("Contents/MacOS/togok"), "");
+    fs::copy(program(b.code), app.join("Contents/MacOS/togok")).unwrap();
+    write(
         app.join("Contents/Info.plist"),
         format!(
             r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>{}</string><key>CFBundleExecutable</key><string>togok</string>
 <key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>{}</string>
 <key>LSMinimumSystemVersion</key><string>{}</string></dict></plist>"#,
-            b.id, b.versi, b.macos
+            b.id, b.version, b.macos
         ),
     );
-    jalankan("codesign", &["--force", "--sign", "-", app.to_str().unwrap()]);
+    spawn("codesign", &["--force", "--sign", "-", app.to_str().unwrap()]);
 }
 
-fn versi_app(app: &Path) -> String {
-    jalankan("plutil", &["-extract", "CFBundleShortVersionString", "raw", app.join("Contents/Info.plist").to_str().unwrap()]).trim().into()
+fn version_app(app: &Path) -> String {
+    spawn("plutil", &["-extract", "CFBundleShortVersionString", "raw", app.join("Contents/Info.plist").to_str().unwrap()]).trim().into()
 }
 
-struct Uji {
-    r: Rumah,
-    sumber: Sumber,
+struct Test {
+    r: Home,
+    source: Source,
     app: PathBuf,
-    halaman: Halaman,
-    alamat: String,
+    page: Page,
+    address: String,
 }
 
-impl Uji {
-    /// Togok 0.1.0 sudah terpasang; belum ada rilis.
-    fn baru() -> Self {
-        let r = Rumah::baru();
+impl Test {
+    
+    fn new() -> Self {
+        Self::with_version("0.1.0")
+    }
+
+    fn with_version(version: &'static str) -> Self {
+        let r = Home::new();
         let app = r.home.join("Applications/Togok.app");
-        buat_app(&app, &Bentuk { versi: "0.1.0", ..BAIK });
-        let halaman = Halaman::default();
-        let pendengar = TcpListener::bind("127.0.0.1:0").unwrap();
-        let alamat = format!("http://{}", pendengar.local_addr().unwrap());
-        let h = halaman.clone();
+        create_app(&app, &Shape { version, ..GOOD });
+        let page = Page::default();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let h = page.clone();
         std::thread::spawn(move || {
-            for s in pendengar.incoming() {
+            for s in listener.incoming() {
                 let mut s = s.unwrap();
-                let mut baris = BufReader::new(s.try_clone().unwrap()).lines().map_while(Result::ok);
-                let path = baris.next().unwrap_or_default().split(' ').nth(1).unwrap_or_default().to_string();
-                baris.take_while(|b| !b.is_empty()).for_each(drop);
-                let (status, isi) = h.lock().unwrap().get(&path).cloned().unwrap_or((404, vec![]));
-                let _ = write!(s, "HTTP/1.1 {status} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", isi.len());
-                let _ = s.write_all(&isi);
+                let mut row = BufReader::new(s.try_clone().unwrap()).lines().map_while(Result::ok);
+                let path = row.next().unwrap_or_default().split(' ').nth(1).unwrap_or_default().to_string();
+                row.take_while(|b| !b.is_empty()).for_each(drop);
+                let (status, content) = h.lock().unwrap().get(&path).cloned().unwrap_or((404, vec![]));
+                let _ = write!(s, "HTTP/1.1 {status} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", content.len());
+                let _ = s.write_all(&content);
             }
         });
-        let sumber = Sumber { api: format!("{alamat}/latest"), rilis: format!("{alamat}/releases"), versi: "0.1.0".into(), app: Some(app.clone()), kerja: r.home.join(togok::channel::DATA_DIR).join("update") };
-        Self { r, sumber, app, halaman, alamat }
+        let source = Source { api: format!("{address}/latest"), release: format!("{address}/releases"), version: version.into(), app: Some(app.clone()), job: r.home.join(togok::channel::DATA_DIR).join("update") };
+        Self { r, source, app, page, address }
     }
 
-    fn pasang_halaman(&self, path: &str, status: u16, isi: impl Into<Vec<u8>>) {
-        self.halaman.lock().unwrap().insert(path.into(), (status, isi.into()));
+    fn install_page(&self, path: &str, status: u16, content: impl Into<Vec<u8>>) {
+        self.page.lock().unwrap().insert(path.into(), (status, content.into()));
     }
 
-    fn jawab(&self, tag: &str, unduhan: &str, ukuran: usize) {
+    fn answer(&self, tag: &str, download: &str, size: usize) {
         let zip = format!("Togok-{}-macos-universal.zip", tag.trim_start_matches('v'));
-        let aset = |n: &str, u: usize| format!(r#"{{"name":"{n}","size":{u},"browser_download_url":"{unduhan}/{tag}/{n}"}}"#);
-        self.pasang_halaman("/latest", 200, format!(r#"{{"tag_name":"{tag}","assets":[{},{}]}}"#, aset(&zip, ukuran), aset("SHA256SUMS.txt", 99)));
+        let asset = |n: &str, u: usize| format!(r#"{{"name":"{n}","size":{u},"browser_download_url":"{download}/{tag}/{n}"}}"#);
+        self.install_page("/latest", 200, format!(r#"{{"tag_name":"{tag}","assets":[{},{}]}}"#, asset(&zip, size), asset("SHA256SUMS.txt", 99)));
     }
 
-    /// Terbitkan `app` sebagai versi 0.2.0, dikemas seperti `scripts/package-macos.sh`.
-    fn terbitkan(&self, app: &Path) {
+    
+    fn publish(&self, app: &Path) {
         let zip = self.r.home.join("rilis.zip");
-        jalankan("ditto", &["-c", "-k", "--norsrc", "--noextattr", "--keepParent", app.to_str().unwrap(), zip.to_str().unwrap()]);
-        let isi = fs::read(&zip).unwrap();
-        let sha = jalankan("shasum", &["-a", "256", zip.to_str().unwrap()]);
-        self.jawab("v0.2.0", &format!("{}/releases/download", self.alamat), isi.len());
-        self.pasang_halaman("/releases/download/v0.2.0/SHA256SUMS.txt", 200, format!("{}  lain.zip\n{}  Togok-0.2.0-macos-universal.zip\n", "0".repeat(64), &sha[..64]));
-        self.pasang_halaman("/releases/download/v0.2.0/Togok-0.2.0-macos-universal.zip", 200, isi);
+        spawn("ditto", &["-c", "-k", "--norsrc", "--noextattr", "--keepParent", app.to_str().unwrap(), zip.to_str().unwrap()]);
+        let content = fs::read(&zip).unwrap();
+        let sha = spawn("shasum", &["-a", "256", zip.to_str().unwrap()]);
+        self.answer("v0.2.0", &format!("{}/releases/download", self.address), content.len());
+        self.install_page("/releases/download/v0.2.0/SHA256SUMS.txt", 200, format!("{}  lain.zip\n{}  Togok-0.2.0-macos-universal.zip\n", "0".repeat(64), &sha[..64]));
+        self.install_page("/releases/download/v0.2.0/Togok-0.2.0-macos-universal.zip", 200, content);
     }
 
-    fn terbitkan_bentuk(&self, b: Bentuk) {
+    fn publish_shape(&self, b: Shape) {
         let app = self.r.home.join("build/Togok.app");
-        buat_app(&app, &b);
-        self.terbitkan(&app);
+        create_app(&app, &b);
+        self.publish(&app);
     }
 
-    fn rilis(&self) -> Rilis {
-        self.sumber.cari().unwrap().expect("ada versi baru")
+    fn release(&self) -> Release {
+        self.source.find().unwrap().expect("ada versi baru")
     }
 
-    /// Unduhannya ditolak karena `sebab`, dan tidak ada yang berubah atau tertinggal.
-    fn ditolak(&self, sebab: &str) {
-        let e = self.sumber.unduh(&self.rilis(), &mut |_| ()).unwrap_err().to_string();
-        assert!(e.contains(sebab), "{e}");
-        self.utuh();
-        assert!(!self.sumber.kerja.exists());
+    
+    fn rejected(&self, reason: &str) {
+        let e = self.source.fetch(&self.release(), &mut |_| ()).unwrap_err().to_string();
+        assert!(e.contains(reason), "{e}");
+        self.whole();
+        assert!(!self.source.job.exists());
     }
 
-    fn utuh(&self) {
-        assert_eq!(versi_app(&self.app), "0.1.0");
-        assert_eq!(self.isi_applications(), ["Togok.app"]);
+    fn whole(&self) {
+        assert_eq!(version_app(&self.app), "0.1.0");
+        assert_eq!(self.content_applications(), ["Togok.app"]);
     }
 
-    fn isi_applications(&self) -> Vec<String> {
+    fn content_applications(&self) -> Vec<String> {
         let mut v: Vec<_> = fs::read_dir(self.app.parent().unwrap()).unwrap().map(|x| x.unwrap().file_name().into_string().unwrap()).collect();
         v.sort();
         v
@@ -146,164 +150,222 @@ impl Uji {
 
     fn cfg(&self) -> Config {
         let mut c = self.r.cfg();
-        c.sumber = self.sumber.clone();
+        c.source = self.source.clone();
         c
     }
 }
 
 #[test]
-fn urutan_versi() {
-    let v = |s: &str| Versi::baca(s).unwrap();
+fn order_version() {
+    let v = |s: &str| Version::read(s).unwrap();
     assert!(v("0.0.2") > v("0.0.1") && v("0.10.0") > v("0.9.9") && v("1.0.0") > v("0.99.99"));
     assert!(v("0.1.0") > v("0.1.0-beta.1") && v("0.1.0-beta.1") > v("0.0.9") && v("26.2") == v("26.2.0"));
-    assert!(["", "x", "1.x", "1.2.3.4", "1..2", "-1"].iter().all(|s| Versi::baca(s).is_none()));
+    assert!(["", "x", "1.x", "1.2.3.4", "1..2", "-1"].iter().all(|s| Version::read(s).is_none()));
 }
 
 #[test]
-fn hanya_versi_yang_lebih_baru_ditawarkan() {
-    let u = Uji::baru();
-    let di = format!("{}/releases/download", u.alamat);
-    assert_eq!(u.sumber.cari().unwrap(), None); // 404: belum pernah ada rilis
+fn only_version_which_more_new_offered() {
+    let u = Test::new();
+    let at = format!("{}/releases/download", u.address);
+    assert_eq!(u.source.find().unwrap(), None); 
     for tag in ["v0.1.0", "v0.0.9", "v0.1.0-beta"] {
-        u.jawab(tag, &di, 10);
-        assert_eq!(u.sumber.cari().unwrap(), None, "{tag}");
+        u.answer(tag, &at, 10);
+        assert_eq!(u.source.find().unwrap(), None, "{tag}");
     }
-    u.jawab("v0.1.1", &di, 10);
-    let r = u.rilis();
-    assert_eq!((r.versi.as_str(), r.ukuran, r.halaman), ("0.1.1", 10, format!("{}/releases/tag/v0.1.1", u.alamat)));
+    u.answer("v0.1.1", &at, 10);
+    let r = u.release();
+    assert_eq!((r.version.as_str(), r.size, r.page), ("0.1.1", 10, format!("{}/releases/tag/v0.1.1", u.address)));
 }
 
 #[test]
-fn jawaban_yang_salah_dijelaskan() {
-    let mut u = Uji::baru();
-    let sebab = |u: &Uji| u.sumber.cari().unwrap_err().to_string();
-    // berkas dari luar halaman rilis Togok tidak diterima
-    u.jawab("v0.2.0", "http://127.0.0.1:1/orang/lain/releases/download", 10);
-    assert!(sebab(&u).contains("unexpected file"));
-    u.jawab("v0.2.0", &format!("{}/releases/download", u.alamat), 1 << 40);
-    assert!(sebab(&u).contains("unexpected file"));
-    u.pasang_halaman("/latest", 200, r#"{"tag_name":"v0.2.0","assets":[]}"#);
-    assert!(sebab(&u).contains("no file for this Mac"));
-    u.pasang_halaman("/latest", 200, r#"{"tag_name":"terbaru","assets":[]}"#);
-    assert!(sebab(&u).contains("could not be read"));
-    u.pasang_halaman("/latest", 200, "<html>");
-    assert!(sebab(&u).contains("could not be read"));
-    u.pasang_halaman("/latest", 403, "{}");
-    assert!(sebab(&u).contains("limiting requests"));
-    u.pasang_halaman("/latest", 500, "");
-    assert!(sebab(&u).contains("500"));
-    u.sumber.api = "http://127.0.0.1:1/latest".into();
-    assert!(sebab(&u).contains("could not be reached"));
-    // sumber https tidak pernah turun ke http
-    (u.sumber.api, u.sumber.rilis) = (format!("{}/latest", u.alamat), "https://github.com/x/releases".into());
-    u.pasang_halaman("/latest", 404, "");
-    assert!(sebab(&u).contains("could not be reached"));
+fn response_which_wrong_explained() {
+    let mut u = Test::new();
+    let reason = |u: &Test| u.source.find().unwrap_err().to_string();
+    
+    u.answer("v0.2.0", "http://127.0.0.1:1/orang/lain/releases/download", 10);
+    assert!(reason(&u).contains("unexpected file"));
+    u.answer("v0.2.0", &format!("{}/releases/download", u.address), 1 << 40);
+    assert!(reason(&u).contains("unexpected file"));
+    u.install_page("/latest", 200, r#"{"tag_name":"v0.2.0","assets":[]}"#);
+    assert!(reason(&u).contains("no file for this Mac"));
+    u.install_page("/latest", 200, r#"{"tag_name":"terbaru","assets":[]}"#);
+    assert!(reason(&u).contains("could not be read"));
+    u.install_page("/latest", 200, "<html>");
+    assert!(reason(&u).contains("could not be read"));
+    u.install_page("/latest", 403, "{}");
+    assert!(reason(&u).contains("limiting requests"));
+    u.install_page("/latest", 500, "");
+    assert!(reason(&u).contains("500"));
+    u.source.api = "http://127.0.0.1:1/latest".into();
+    assert!(reason(&u).contains("could not be reached"));
+    
+    (u.source.api, u.source.release) = (format!("{}/latest", u.address), "https://github.com/x/releases".into());
+    u.install_page("/latest", 404, "");
+    assert!(reason(&u).contains("could not be reached"));
 }
 
 #[test]
-fn dari_periksa_sampai_terpasang() {
-    let u = Uji::baru();
-    let lain = tulis(u.r.home.join("Applications/Lain.app/isi"), "x");
-    u.terbitkan_bentuk(BAIK);
-    let p = Pusat::baru(u.cfg());
-    let tahap = || p.lihat().pembaruan.tahap;
-    assert!(!p.unduh_pembaruan() && !p.pasang_pembaruan()); // belum ada yang bisa diunduh atau dipasang
-    assert!(p.periksa_pembaruan());
-    tunggu(&p);
-    assert_eq!(tahap(), Tahap::Ada);
-    assert!(!p.pasang_pembaruan());
-    assert!(p.unduh_pembaruan());
-    tunggu(&p);
-    assert_eq!((tahap(), p.lihat().pembaruan.galat.clone()), (Tahap::Siap, None));
-    assert_eq!(versi_app(&u.app), "0.1.0"); // mengunduh belum mengubah apa pun
-    assert!(p.pasang_pembaruan());
-    tunggu(&p);
-    assert_eq!((tahap(), p.lihat().pembaruan.galat.clone()), (Tahap::Terpasang, None));
-    assert_eq!(versi_app(&u.app), "0.2.0");
-    jalankan("codesign", &["--verify", "--strict", u.app.to_str().unwrap()]);
-    assert!(lain.exists() && !u.sumber.kerja.exists());
-    assert_eq!(u.isi_applications(), ["Lain.app", "Togok.app"]);
-    assert!(!p.pindai()); // tinggal dibuka ulang, jadi tidak ada pekerjaan baru
+fn from_check_until_installed() {
+    let u = Test::new();
+    let other = write(u.r.home.join("Applications/Lain.app/isi"), "x");
+    u.publish_shape(GOOD);
+    let p = Hub::new(u.cfg());
+    let phase = || p.view().update_progress.phase;
+    assert!(!p.fetch_update_progress() && !p.install_update_progress()); 
+    assert!(p.check_update_progress());
+    wait(&p);
+    assert_eq!(phase(), Phase::Found);
+    assert!(!p.install_update_progress());
+    assert!(p.fetch_update_progress());
+    wait(&p);
+    assert_eq!((phase(), p.view().update_progress.error.clone()), (Phase::Ready, None));
+    assert_eq!(version_app(&u.app), "0.1.0"); 
+    assert!(p.install_update_progress());
+    wait(&p);
+    assert_eq!((phase(), p.view().update_progress.error.clone()), (Phase::Installed, None));
+    assert_eq!(version_app(&u.app), "0.2.0");
+    spawn("codesign", &["--verify", "--strict", u.app.to_str().unwrap()]);
+    assert!(other.exists() && !u.source.job.exists());
+    assert_eq!(u.content_applications(), ["Lain.app", "Togok.app"]);
+    assert!(!p.scan()); 
 }
 
 #[test]
-fn unduhan_yang_rusak_ditolak() {
-    let u = Uji::baru();
+fn download_which_broken_rejected() {
+    let u = Test::new();
     let zip = "/releases/download/v0.2.0/Togok-0.2.0-macos-universal.zip";
-    u.terbitkan_bentuk(BAIK);
-    let mut isi = u.halaman.lock().unwrap()[zip].1.clone();
-    let n = isi.len() / 2;
-    isi[n] ^= 1;
-    u.pasang_halaman(zip, 200, isi);
-    u.ditolak("checksum");
-    u.pasang_halaman(zip, 404, "");
-    u.ditolak("did not finish");
-    u.terbitkan_bentuk(BAIK);
-    u.pasang_halaman("/releases/download/v0.2.0/SHA256SUMS.txt", 200, "abc  lain.zip\n");
-    u.ditolak("checksum");
+    u.publish_shape(GOOD);
+    let mut content = u.page.lock().unwrap()[zip].1.clone();
+    let n = content.len() / 2;
+    content[n] ^= 1;
+    u.install_page(zip, 200, content);
+    u.rejected("checksum");
+    u.install_page(zip, 404, "");
+    u.rejected("did not finish");
+    u.publish_shape(GOOD);
+    u.install_page("/releases/download/v0.2.0/SHA256SUMS.txt", 200, "abc  lain.zip\n");
+    u.rejected("checksum");
 }
 
 #[test]
-fn aplikasi_yang_tidak_cocok_ditolak() {
-    let u = Uji::baru();
-    for (b, sebab) in [
-        (Bentuk { id: "com.orang.lain", ..BAIK }, "is not Togok 0.2.0"),
-        (Bentuk { versi: "0.3.0", ..BAIK }, "is not Togok 0.2.0"),
-        (Bentuk { macos: "99.0", ..BAIK }, "needs macOS 99.0"),
-        (Bentuk { kode: 1, ..BAIK }, "does not start"),
+fn app_which_not_matches_rejected() {
+    let u = Test::new();
+    for (b, reason) in [
+        (Shape { id: "com.orang.lain", ..GOOD }, "is not Togok 0.2.0"),
+        (Shape { version: "0.3.0", ..GOOD }, "is not Togok 0.2.0"),
+        (Shape { macos: "99.0", ..GOOD }, "needs macOS 99.0"),
+        (Shape { code: 1, ..GOOD }, "does not start"),
     ] {
-        u.terbitkan_bentuk(b);
-        u.ditolak(sebab);
+        u.publish_shape(b);
+        u.rejected(reason);
     }
-    // diubah setelah ditandatangani
+    
     let app = u.r.home.join("build/Togok.app");
-    buat_app(&app, &BAIK);
-    tulis(app.join("Contents/Resources/tambahan"), "x");
-    u.terbitkan(&app);
-    u.ditolak("signature");
+    create_app(&app, &GOOD);
+    write(app.join("Contents/Resources/tambahan"), "x");
+    u.publish(&app);
+    u.rejected("signature");
 }
 
 #[test]
-fn unduhan_diperiksa_lagi_sebelum_ditukar() {
-    let u = Uji::baru();
-    u.terbitkan_bentuk(BAIK);
-    let r = u.rilis();
-    let mut masuk = vec![];
-    u.sumber.unduh(&r, &mut |n| masuk.push(n)).unwrap();
-    assert!(masuk.is_sorted() && masuk.last() == Some(&r.ukuran));
-    tulis(u.sumber.kerja.join("unpacked/Togok.app/Contents/Resources/selundupan"), "x");
-    assert!(u.sumber.pasang(&r).unwrap_err().to_string().contains("signature"));
-    u.utuh();
+fn download_checked_again_before_swapped() {
+    let u = Test::new();
+    u.publish_shape(GOOD);
+    let r = u.release();
+    let mut enter = vec![];
+    u.source.fetch(&r, &mut |n| enter.push(n)).unwrap();
+    assert!(enter.is_sorted() && enter.last() == Some(&r.size));
+    write(u.source.job.join("unpacked/Togok.app/Contents/Resources/selundupan"), "x");
+    assert!(u.source.install(&r).unwrap_err().to_string().contains("signature"));
+    u.whole();
 }
 
 #[test]
-fn yang_tidak_bisa_diganti_diberi_tahu_sebelum_mengunduh() {
+fn which_not_can_replaced_given_know_before_downloading() {
     use std::os::unix::fs::PermissionsExt;
-    let mut u = Uji::baru();
-    u.terbitkan_bentuk(BAIK);
-    let r = u.rilis();
+    let mut u = Test::new();
+    u.publish_shape(GOOD);
+    let r = u.release();
     let folder = u.app.parent().unwrap().to_path_buf();
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
-    let e = u.sumber.unduh(&r, &mut |_| ()).unwrap_err().to_string();
+    let e = u.source.fetch(&r, &mut |_| ()).unwrap_err().to_string();
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(e.contains("this account cannot change"), "{e}");
-    u.sumber.app = Some("/private/var/folders/x/AppTranslocation/y/d/Togok.app".into());
-    assert!(u.sumber.unduh(&r, &mut |_| ()).unwrap_err().to_string().contains("Applications folder"));
-    u.sumber.app = None;
-    assert!(u.sumber.unduh(&r, &mut |_| ()).is_err());
-    assert!(!u.sumber.kerja.exists());
-    // dengan HOME tiruan, aplikasi yang sedang berjalan tidak pernah diganti
-    assert_eq!(u.r.cfg().sumber.app, None);
+    u.source.app = Some("/private/var/folders/x/AppTranslocation/y/d/Togok.app".into());
+    assert!(u.source.fetch(&r, &mut |_| ()).unwrap_err().to_string().contains("Applications folder"));
+    u.source.app = None;
+    assert!(u.source.fetch(&r, &mut |_| ()).is_err());
+    assert!(!u.source.job.exists());
+    
+    assert_eq!(u.r.cfg().source.app, None);
 }
 
 #[test]
-fn setelan_disimpan_tanpa_menghapus_yang_lain() {
-    let r = Rumah::baru();
-    tulis(r.home.join(togok::channel::DATA_DIR).join("settings.json"), r#"{"big_file_mb": 250}"#); // ditulis oleh versi lama
-    let s = r.cfg().setelan;
-    assert!(s.periksa_otomatis());
-    s.atur_periksa_otomatis(false).unwrap();
-    s.atur_min_besar(500).unwrap();
-    let s = r.cfg().setelan;
-    assert_eq!((s.periksa_otomatis(), s.min_besar_mb()), (false, 500));
+fn settings_saved_without_deleting_which_other() {
+    let r = Home::new();
+    write(r.home.join(togok::channel::DATA_DIR).join("settings.json"), r#"{"big_file_mb": 250}"#); 
+    let s = r.cfg().settings;
+    assert!(s.check_automatic());
+    s.set_check_automatic(false).unwrap();
+    s.set_min_big(500).unwrap();
+    let s = r.cfg().settings;
+    assert_eq!((s.check_automatic(), s.min_big_mb()), (false, 500));
+}
+
+#[test]
+fn welcome_only_for_profile_new() {
+    let r = Home::new();
+    let data = r.home.join(togok::channel::DATA_DIR);
+    assert!(r.cfg().settings.needs_welcome());
+    write(data.join("config.toml"), ""); 
+    let s = r.cfg().settings;
+    s.set_min_big(500).unwrap(); 
+    assert!(s.needs_welcome() && r.cfg().settings.needs_welcome());
+    s.welcome_done().unwrap();
+    let s = r.cfg().settings;
+    assert!(!s.needs_welcome() && s.min_big_mb() == 500);
+    assert!(s.needs_summary());
+    s.summary_done().unwrap();
+    assert!(!r.cfg().settings.needs_summary());
+
+    
+    for (file, content) in [("settings.json", r#"{"big_file_mb": 250}"#), ("exclude", ""), ("history.jsonl", ""), ("stash/20261224-205441-1/isi", "")] {
+        let r = Home::new();
+        write(r.home.join(togok::channel::DATA_DIR).join(file), content);
+        assert!(!r.cfg().settings.needs_welcome(), "{file}");
+        assert!(!r.cfg().settings.needs_summary(), "{file}");
+    }
+}
+
+#[test]
+#[ignore = "requires the packaged universal release"]
+fn packaged_update_can_retry_after_rejected_install() {
+    let u = Test::with_version("0.0.0");
+    let version = env!("CARGO_PKG_VERSION");
+    let name = format!("Togok-{version}-macos-universal.zip");
+    let archive = Path::new("dist").join(&name);
+    let data = fs::read(&archive).unwrap();
+    let sha = spawn("shasum", &["-a", "256", archive.to_str().unwrap()]);
+    let tag = format!("v{version}");
+    let base = format!("/releases/download/{tag}");
+    u.answer(&tag, &format!("{}/releases/download", u.address), data.len());
+    u.install_page(&format!("{base}/SHA256SUMS.txt"), 200, format!("{}  {name}\n", &sha[..64]));
+    u.install_page(&format!("{base}/{name}"), 200, data);
+    let rel = u.release();
+    let previous = fs::read(u.app.join("Contents/MacOS/togok")).unwrap();
+    let marker = write(u.r.home.join(".togok/stash/fixture/original"), "keep");
+    u.source.fetch(&rel, &mut |_| ()).unwrap();
+    write(u.source.job.join("unpacked/Togok.app/Contents/Resources/changed"), "changed");
+    assert!(u.source.install(&rel).is_err());
+    assert_eq!(fs::read(u.app.join("Contents/MacOS/togok")).unwrap(), previous);
+    assert_eq!(version_app(&u.app), "0.0.0");
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "keep");
+    u.source.fetch(&rel, &mut |_| ()).unwrap();
+    u.source.install(&rel).unwrap();
+    assert_eq!(version_app(&u.app), version);
+    let output = Command::new(u.app.join("Contents/MacOS/togok")).env("HOME", &u.r.home)
+        .arg("--version").output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), format!("Togok {version} (local.togok, ~/.togok)"));
+    assert_eq!(fs::read_to_string(marker).unwrap(), "keep");
 }

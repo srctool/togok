@@ -1,10 +1,10 @@
-//! Trash macOS: melihat isinya dan mengosongkannya.
-//!
-//! macOS menolak pembacaan `~/.Trash` kecuali aplikasinya punya Full Disk Access. Jika ditolak,
-//! Finder yang ditanya dan Finder pula yang mengosongkannya; pengguna cukup mengizinkannya sekali.
-//!
-//! Yang dihapus hanya yang sudah dilihat pengguna: isi yang datang belakangan tidak ikut.
-use crate::language::Teks;
+
+
+
+
+
+
+use crate::language::Text;
 use crate::rules::Config;
 use crate::t;
 use crate::util::*;
@@ -14,179 +14,179 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Benda {
-    pub nama: String,
-    /// None jika Finder tidak tahu, biasanya untuk folder.
-    pub ukuran: Option<u64>,
+pub struct TrashItem {
+    pub name: String,
+    
+    pub size: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
-pub enum Galat {
-    /// macOS atau pengguna tidak mengizinkan.
-    Dilarang,
-    Lain(Teks),
+pub enum Error {
+    
+    Forbidden,
+    Other(Text),
 }
 
-impl From<Galat> for Teks {
-    fn from(g: Galat) -> Self {
+impl From<Error> for Text {
+    fn from(g: Error) -> Self {
         match g {
-            Galat::Dilarang => t!("macOS does not allow it"),
-            Galat::Lain(s) => s,
+            Error::Forbidden => t!("macOS does not allow it"),
+            Error::Other(s) => s,
         }
     }
 }
 
-/// Satu cara menjangkau Trash.
-pub trait Sampah {
-    /// Isinya, yang terbesar dulu.
-    fn isi(&self) -> Result<Vec<Benda>, Galat>;
 
-    /// Hapus permanen `benda` saja. `terhapus` dipanggil untuk setiap yang sudah hilang.
-    /// Hasilnya yang masih tertinggal beserta sebabnya.
-    fn kosongkan(&self, benda: &[Benda], terhapus: &mut dyn FnMut(&Benda)) -> Result<Vec<(String, Teks)>, Galat>;
+pub trait Trash {
+    
+    fn content(&self) -> Result<Vec<TrashItem>, Error>;
+
+    
+    
+    fn empty(&self, entry: &[TrashItem], deleted: &mut dyn FnMut(&TrashItem)) -> Result<Vec<(String, Text)>, Error>;
 }
 
 pub fn folder(cfg: &Config) -> PathBuf {
     cfg.home.join(".Trash")
 }
 
-/// Cara yang diizinkan di Mac ini. Finder hanya dipakai untuk HOME yang sebenarnya.
-pub fn buka(cfg: &Config) -> Box<dyn Sampah> {
-    let langsung = Langsung { folder: folder(cfg) };
-    if cfg.mac_asli && langsung.ditolak() { Box::new(LewatFinder::baru(tanya_finder)) } else { Box::new(langsung) }
+
+pub fn open(cfg: &Config) -> Box<dyn Trash> {
+    let direct = Direct { folder: folder(cfg) };
+    if cfg.mac_pristine && direct.rejected() { Box::new(ViaFinder::new(ask_finder)) } else { Box::new(direct) }
 }
 
-fn urutkan(mut isi: Vec<Benda>) -> Vec<Benda> {
-    isi.sort_by(|a, b| b.ukuran.cmp(&a.ukuran).then_with(|| a.nama.cmp(&b.nama)));
-    isi
+fn sort(mut content: Vec<TrashItem>) -> Vec<TrashItem> {
+    content.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name)));
+    content
 }
 
-// ---------- langsung ----------
 
-/// Membaca dan menghapus sendiri.
-pub struct Langsung {
+
+
+pub struct Direct {
     pub folder: PathBuf,
 }
 
-impl Langsung {
-    fn ditolak(&self) -> bool {
+impl Direct {
+    fn rejected(&self) -> bool {
         fs::read_dir(&self.folder).is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
     }
 
-    /// Hanya isi langsung dari folder Trash; nama seperti "../x" atau "a/b" tidak pernah sah.
-    fn lokasi(&self, nama: &str) -> Option<PathBuf> {
-        let mut bagian = Path::new(nama).components();
-        let tunggal = matches!((bagian.next(), bagian.next()), (Some(Component::Normal(x)), None) if x == nama);
-        (tunggal && !self.folder.is_symlink()).then(|| self.folder.join(nama))
+    
+    fn location(&self, name: &str) -> Option<PathBuf> {
+        let mut part = Path::new(name).components();
+        let single = matches!((part.next(), part.next()), (Some(Component::Normal(x)), None) if x == name);
+        (single && !self.folder.is_symlink()).then(|| self.folder.join(name))
     }
 }
 
-impl Sampah for Langsung {
-    fn isi(&self) -> Result<Vec<Benda>, Galat> {
-        let daftar = match fs::read_dir(&self.folder) {
+impl Trash for Direct {
+    fn content(&self) -> Result<Vec<TrashItem>, Error> {
+        let list = match fs::read_dir(&self.folder) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Err(Galat::Dilarang),
-            r => r.map_err(|e| Galat::Lain(e.to_string().into()))?,
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Err(Error::Forbidden),
+            r => r.map_err(|e| Error::Other(e.to_string().into()))?,
         };
-        let nama = daftar.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n != ".DS_Store").collect();
-        Ok(urutkan(paralel(nama, |nama: String| Benda { ukuran: Some(ukur(&self.folder.join(&nama)).0), nama })))
+        let name = list.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n != ".DS_Store").collect();
+        Ok(sort(parallel(name, |name: String| TrashItem { size: Some(measure(&self.folder.join(&name)).0), name })))
     }
 
-    fn kosongkan(&self, benda: &[Benda], terhapus: &mut dyn FnMut(&Benda)) -> Result<Vec<(String, Teks)>, Galat> {
-        let mut sisa = Vec::new();
-        for b in benda {
-            let hasil = self.lokasi(&b.nama).ok_or(t!("not in the Trash")).and_then(|p| hapus_permanen(&p).map_err(|e| e.to_string().into()));
-            match hasil {
-                Ok(()) => terhapus(b),
-                Err(s) => sisa.push((b.nama.clone(), s)),
+    fn empty(&self, entry: &[TrashItem], deleted: &mut dyn FnMut(&TrashItem)) -> Result<Vec<(String, Text)>, Error> {
+        let mut leftover = Vec::new();
+        for b in entry {
+            let outcome = self.location(&b.name).ok_or(t!("not in the Trash")).and_then(|p| delete_permanent(&p).map_err(|e| e.to_string().into()));
+            match outcome {
+                Ok(()) => deleted(b),
+                Err(s) => leftover.push((b.name.clone(), s)),
             }
         }
-        Ok(sisa)
+        Ok(leftover)
     }
 }
 
-// ---------- lewat Finder ----------
 
-const DAFTAR: &str = include_str!("../assets/finder/list.applescript");
-const KOSONGKAN: &str = include_str!("../assets/finder/empty.applescript");
-/// Pemisah antarnama dan pemisah nama dari ukuran, sama dengan di kedua skrip.
-const ANTAR_BENDA: char = '\u{1e}';
-const ANTAR_BAGIAN: char = '\u{1f}';
-/// Kode kesalahan Apple Events.
-const TIDAK_DIIZINKAN: &str = "-1743";
-const DIBATALKAN: &str = "-128";
-/// Finder bisa menjawab sebelum semuanya hilang.
-const PERIKSA_ULANG: usize = 20;
 
-fn tanya_finder(skrip: &str) -> String {
-    run("/usr/bin/osascript", ["-e", skrip], 3660).1
+const LIST: &str = include_str!("../assets/finder/list.applescript");
+const EMPTY: &str = include_str!("../assets/finder/empty.applescript");
+
+const BETWEEN_ENTRY: char = '\u{1e}';
+const BETWEEN_PART: char = '\u{1f}';
+
+const NOT_ALLOWED: &str = "-1743";
+const CANCELLED: &str = "-128";
+
+const CHECK_AGAIN: usize = 20;
+
+fn ask_finder(script: &str) -> String {
+    run("/usr/bin/osascript", ["-e", script], 3660).1
 }
 
-/// Finder yang mengerjakan. `tanya` menjalankan satu skrip dan mengembalikan jawabannya.
-pub struct LewatFinder<F> {
-    tanya: F,
-    pub jeda: Duration,
+
+pub struct ViaFinder<F> {
+    ask: F,
+    pub delay: Duration,
 }
 
-impl<F: Fn(&str) -> String> LewatFinder<F> {
-    pub fn baru(tanya: F) -> Self {
-        Self { tanya, jeda: Duration::from_millis(500) }
+impl<F: Fn(&str) -> String> ViaFinder<F> {
+    pub fn new(ask: F) -> Self {
+        Self { ask, delay: Duration::from_millis(500) }
     }
 
-    fn jawaban(&self, skrip: &str) -> Result<(String, String), Galat> {
-        let teks = (self.tanya)(skrip);
-        let teks = teks.trim_end_matches('\n');
-        match teks.split_once(ANTAR_BAGIAN) {
+    fn response(&self, script: &str) -> Result<(String, String), Error> {
+        let text = (self.ask)(script);
+        let text = text.trim_end_matches('\n');
+        match text.split_once(BETWEEN_PART) {
             Some((a, b)) => Ok((a.to_string(), b.to_string())),
-            None if teks == TIDAK_DIIZINKAN => Err(Galat::Dilarang),
-            None if teks == DIBATALKAN => Err(Galat::Lain(t!("cancelled in Finder"))),
-            None if teks.is_empty() => Err(Galat::Lain(t!("Finder did not answer"))),
-            None => Err(Galat::Lain(t!("Finder reported error {0}", teks))),
+            None if text == NOT_ALLOWED => Err(Error::Forbidden),
+            None if text == CANCELLED => Err(Error::Other(t!("cancelled in Finder"))),
+            None if text.is_empty() => Err(Error::Other(t!("Finder did not answer"))),
+            None => Err(Error::Other(t!("Finder reported error {0}", text))),
         }
     }
 
-    /// Yang dari `benda` masih ada. Nama yang sama bisa muncul lebih dari sekali.
-    fn pilah(&self, benda: &[Benda]) -> Result<(Vec<Benda>, Vec<Benda>), Galat> {
-        let mut kini = self.isi()?;
-        Ok(benda.iter().cloned().partition(|b| kini.iter().position(|x| x.nama == b.nama).map(|n| kini.swap_remove(n)).is_some()))
+    
+    fn split(&self, entry: &[TrashItem]) -> Result<(Vec<TrashItem>, Vec<TrashItem>), Error> {
+        let mut current = self.content()?;
+        Ok(entry.iter().cloned().partition(|b| current.iter().position(|x| x.name == b.name).map(|n| current.swap_remove(n)).is_some()))
     }
 }
 
-/// AppleScript menulis bilangan besar sebagai "1.5E+10", atau "1,5E+10" menurut bahasa sistem.
-fn angka(s: &str) -> Option<u64> {
+
+fn number(s: &str) -> Option<u64> {
     s.replace(',', ".").parse::<f64>().ok().filter(|x| *x >= 0.).map(|x| x as u64)
 }
 
-impl<F: Fn(&str) -> String> Sampah for LewatFinder<F> {
-    fn isi(&self) -> Result<Vec<Benda>, Galat> {
-        let (nama, ukuran) = self.jawaban(DAFTAR)?;
-        if nama.is_empty() {
+impl<F: Fn(&str) -> String> Trash for ViaFinder<F> {
+    fn content(&self) -> Result<Vec<TrashItem>, Error> {
+        let (name, size) = self.response(LIST)?;
+        if name.is_empty() {
             return Ok(vec![]);
         }
-        let ukuran = ukuran.split(ANTAR_BENDA).map(angka).chain(std::iter::repeat(None));
-        Ok(urutkan(nama.split(ANTAR_BENDA).zip(ukuran).map(|(n, ukuran)| Benda { nama: n.to_string(), ukuran }).collect()))
+        let size = size.split(BETWEEN_ENTRY).map(number).chain(std::iter::repeat(None));
+        Ok(sort(name.split(BETWEEN_ENTRY).zip(size).map(|(n, size)| TrashItem { name: n.to_string(), size }).collect()))
     }
 
-    /// Finder hanya bisa mengosongkan semuanya, jadi isinya harus persis yang sudah dilihat pengguna.
-    fn kosongkan(&self, benda: &[Benda], terhapus: &mut dyn FnMut(&Benda)) -> Result<Vec<(String, Teks)>, Galat> {
-        let nama = |isi: &[Benda]| {
-            let mut n: Vec<String> = isi.iter().map(|b| b.nama.clone()).collect();
+    
+    fn empty(&self, entry: &[TrashItem], deleted: &mut dyn FnMut(&TrashItem)) -> Result<Vec<(String, Text)>, Error> {
+        let name = |content: &[TrashItem]| {
+            let mut n: Vec<String> = content.iter().map(|b| b.name.clone()).collect();
             n.sort();
             n
         };
-        if nama(&self.isi()?) != nama(benda) {
-            return Err(Galat::Lain(t!("the Trash has changed. Check it, then try again")));
+        if name(&self.content()?) != name(entry) {
+            return Err(Error::Other(t!("the Trash has changed. Check it, then try again")));
         }
-        self.jawaban(KOSONGKAN)?;
-        let (mut sisa, mut hilang) = self.pilah(benda)?;
-        for _ in 0..PERIKSA_ULANG {
-            if sisa.is_empty() {
+        self.response(EMPTY)?;
+        let (mut leftover, mut gone) = self.split(entry)?;
+        for _ in 0..CHECK_AGAIN {
+            if leftover.is_empty() {
                 break;
             }
-            std::thread::sleep(self.jeda);
-            (sisa, hilang) = self.pilah(benda)?;
+            std::thread::sleep(self.delay);
+            (leftover, gone) = self.split(entry)?;
         }
-        hilang.iter().for_each(terhapus);
-        Ok(sisa.into_iter().map(|b| (b.nama, t!("Finder left it in the Trash"))).collect())
+        gone.iter().for_each(deleted);
+        Ok(leftover.into_iter().map(|b| (b.name, t!("Finder left it in the Trash"))).collect())
     }
 }

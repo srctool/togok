@@ -1,169 +1,169 @@
-//! Big files: hanya file milik pengguna yang bisa dipindah; data aplikasi dan proyek terlindung hanya dilihat.
+
 mod common;
 use common::*;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use togok::big_files::cari;
-use togok::quarantine::pindahkan;
-use togok::rules::{Config, Kategori, Level};
-use togok::safety::alasan_tolak;
-use togok::state::Pusat;
+use togok::big_files::find;
+use togok::quarantine::relocate;
+use togok::rules::{Config, Category, Level};
+use togok::safety::reason_reject;
+use togok::state::Hub;
 
-/// File 51 MB. Salinannya klon APFS, jadi tidak memakan ruang.
-fn besar(r: &Rumah, p: &str) -> PathBuf {
-    let (asal, p) = (r.home.parent().unwrap().join("asal"), r.home.join(p));
-    if !asal.exists() {
-        tulis(&asal, vec![1; 51 * MB]);
+
+fn big(r: &Home, p: &str) -> PathBuf {
+    let (origin, p) = (r.home.parent().unwrap().join("asal"), r.home.join(p));
+    if !origin.exists() {
+        write(&origin, vec![1; 51 * MB]);
     }
     fs::create_dir_all(p.parent().unwrap()).unwrap();
-    fs::copy(asal, &p).unwrap();
+    fs::copy(origin, &p).unwrap();
     p
 }
 
-fn cfg_kecil(r: &Rumah) -> Config {
+fn cfg_small(r: &Home) -> Config {
     let c = r.cfg();
-    c.setelan.atur_min_besar(50).unwrap();
+    c.settings.set_min_big(50).unwrap();
     c
 }
 
 #[test]
-fn yang_ditampilkan_dan_yang_bisa_dipilih() {
-    let r = Rumah::baru();
-    let (lama, _) = (r.proyek("lama"), r.proyek("github/kerja/api"));
-    let bisa = [("Downloads/film.MOV", "Video"), ("Desktop/a b.zip", "Archive"), ("Development/lama/data.sql", "Database or dump"), ("tanpa-akhiran", "File")];
-    let paket = [("Parallels/Windows.pvm", "Virtual machine"), ("Development/lama/simbol/WebRTC.framework.dSYM", "Debug symbols")];
-    let lihat = [("Library/Containers/x/Docker.raw", "app data"), (".ollama/blob", "app data"), ("Development/github/kerja/api/a.zip", "protected project"), ("Development/lama/terlacak.bin", "tracked by git")];
-    let tidak = ["Development/lama/node_modules/x.bin", ".Trash/a.dmg", ".togok/stash/1/a", ".togok-dev/stash/1/b", "Pictures/Foto.photoslibrary/originals/a.mov", "Development/lama/.git/objects/pack/x.pack", "lewati/a.mov"];
-    bisa.iter().chain(&lihat).map(|x| x.0).chain(tidak).chain(["simpan.mov"]).for_each(|p| _ = besar(&r, p));
-    paket.iter().for_each(|p| _ = besar(&r, &format!("{}/isi/disk", p.0)));
-    git(&lama, &["add", "-f", "terlacak.bin"]);
+fn which_shown_and_which_can_chosen() {
+    let r = Home::new();
+    let (old, _) = (r.project("lama"), r.project("github/kerja/api"));
+    let can = [("Downloads/film.MOV", "Video"), ("Desktop/a b.zip", "Archive"), ("Development/lama/data.sql", "Database or dump"), ("without-suffix", "File")];
+    let package = [("Parallels/Windows.pvm", "Virtual machine"), ("Development/lama/simbol/WebRTC.framework.dSYM", "Debug symbols")];
+    let view = [("Library/Containers/x/Docker.raw", "app data"), (".ollama/blob", "app data"), ("Development/github/kerja/api/a.zip", "protected project"), ("Development/lama/terlacak.bin", "tracked by git")];
+    let not = ["Development/lama/node_modules/x.bin", ".Trash/a.dmg", ".togok/stash/1/a", ".togok-dev/stash/1/b", "Pictures/Foto.photoslibrary/originals/a.mov", "Development/lama/.git/objects/pack/x.pack", "lewati/a.mov"];
+    can.iter().chain(&view).map(|x| x.0).chain(not).chain(["simpan.mov"]).for_each(|p| _ = big(&r, p));
+    package.iter().for_each(|p| _ = big(&r, &format!("{}/isi/disk", p.0)));
+    git(&old, &["add", "-f", "terlacak.bin"]);
     symlink(r.home.join("simpan.mov"), r.home.join("tautan.mov")).unwrap();
-    fs::File::create(r.home.join("renggang.img")).unwrap().set_len(1 << 40).unwrap(); // tidak memakai disk
-    tulis(r.home.join("kecil.mov"), vec![1; MB]);
-    let c = cfg_kecil(&r);
-    c.kecuali.tambah(&r.home.join("lewati")).unwrap();
-    c.kecuali.tambah(&r.home.join("simpan.mov")).unwrap();
-    let temu = cari(&c);
-    let ambil = |p: &str| temu.iter().find(|i| i.path == r.home.join(p)).unwrap_or_else(|| panic!("{p} tidak ketemu"));
-    for (p, jenis) in bisa.into_iter().chain(paket) {
-        assert_eq!((ambil(p).level, ambil(p).alasan.to_string().as_str()), (Level::Tinjau, jenis), "{p}");
-        assert!(ambil(p).ukuran >= 51 * MB as u64);
+    fs::File::create(r.home.join("renggang.img")).unwrap().set_len(1 << 40).unwrap(); 
+    write(r.home.join("kecil.mov"), vec![1; MB]);
+    let c = cfg_small(&r);
+    c.except.add(&r.home.join("lewati")).unwrap();
+    c.except.add(&r.home.join("simpan.mov")).unwrap();
+    let found = find(&c);
+    let take = |p: &str| found.iter().find(|i| i.path == r.home.join(p)).unwrap_or_else(|| panic!("{p} tidak ketemu"));
+    for (p, kind) in can.into_iter().chain(package) {
+        assert_eq!((take(p).level, take(p).reason.to_string().as_str()), (Level::Review, kind), "{p}");
+        assert!(take(p).size >= 51 * MB as u64);
     }
-    for (p, sebab) in lihat {
-        assert!(ambil(p).level == Level::Catatan && ambil(p).alasan.to_string().contains(sebab), "{p}: {}", ambil(p).alasan);
+    for (p, reason) in view {
+        assert!(take(p).level == Level::Note && take(p).reason.to_string().contains(reason), "{p}: {}", take(p).reason);
     }
-    assert!(ambil("simpan.mov").diabaikan);
-    assert_eq!(temu.len(), bisa.len() + paket.len() + lihat.len() + 1, "{:?}", temu.iter().map(|i| &i.path).collect::<Vec<_>>());
+    assert!(take("simpan.mov").ignored);
+    assert_eq!(found.len(), can.len() + package.len() + view.len() + 1, "{:?}", found.iter().map(|i| &i.path).collect::<Vec<_>>());
 }
 
 #[test]
-fn pengaman_menilai_ulang_sebelum_dipindah() {
-    let r = Rumah::baru();
-    r.proyek("github/kerja/api");
+fn guard_assess_again_before_moved() {
+    let r = Home::new();
+    r.project("github/kerja/api");
     let c = r.cfg();
-    let tolak = |p: &Path| alasan_tolak(&item_level(p, Kategori::Besar, Level::Tinjau), &c).map(|s| s.to_string());
+    let reject = |p: &Path| reason_reject(&item_level(p, Category::Big, Level::Review), &c).map(|s| s.to_string());
     for p in ["Library/Application Support/a/b", ".ssh/id", "library/x", "Applications/A.app/x", "Development/github/kerja/api/a.zip", "Pictures/Foto.photoslibrary/a/b.mov", "Development/x/.git/pack", "Parallels/Windows.pvm/a/disk.hds"] {
-        let f = tulis(r.home.join(p), "x");
-        assert!(tolak(&f).is_some() && f.exists(), "{p} lolos");
+        let f = write(r.home.join(p), "x");
+        assert!(reject(&f).is_some() && f.exists(), "{p} lolos");
     }
-    // folder utuh, folder pribadi, dan tautan bukan file besar
-    tulis(r.home.join("Downloads/isi/a"), "x");
+    
+    write(r.home.join("Downloads/isi/a"), "x");
     symlink(r.home.join("Downloads/isi/a"), r.home.join("tautan")).unwrap();
     for p in ["Downloads", "Downloads/isi", "tautan", ""] {
-        assert!(tolak(&r.home.join(p)).is_some(), "{p} lolos");
+        assert!(reject(&r.home.join(p)).is_some(), "{p} lolos");
     }
-    let terbuka = tulis(r.home.join("Downloads/terbuka.log"), "x");
-    let _tail = Anak::baru(Command::new("/usr/bin/tail").arg("-f").arg(&terbuka).current_dir("/"));
-    togok::running::potret_baru();
-    assert!(tolak(&terbuka).unwrap().contains("a process is working"));
-    assert_eq!(tolak(&r.home.join("Downloads/isi/a")), None);
-    assert_eq!(tolak(&r.home.join("Parallels/Windows.pvm")), None);
+    let open = write(r.home.join("Downloads/terbuka.log"), "x");
+    let _tail = Proc::new(Command::new("/usr/bin/tail").arg("-f").arg(&open).current_dir("/"));
+    togok::running::snapshot_new();
+    assert!(reject(&open).unwrap().contains("a process is working"));
+    assert_eq!(reject(&r.home.join("Downloads/isi/a")), None);
+    assert_eq!(reject(&r.home.join("Parallels/Windows.pvm")), None);
 }
 
 #[test]
-fn dipindah_lalu_dikembalikan() {
-    let r = Rumah::baru();
-    let f = besar(&r, "Downloads/film.mov");
-    let c = cfg_kecil(&r);
-    let h = pindahkan(&cari(&c), &c).unwrap();
-    assert_eq!((h.pindah.len(), h.pindah[0].jenis.as_str(), f.exists()), (1, "Big file", false));
-    pulihkan(&h.sesi.unwrap(), None, &c).unwrap();
+fn moved_then_returned() {
+    let r = Home::new();
+    let f = big(&r, "Downloads/film.mov");
+    let c = cfg_small(&r);
+    let h = relocate(&find(&c), &c).unwrap();
+    assert_eq!((h.move_.len(), h.move_[0].kind.as_str(), f.exists()), (1, "Big file", false));
+    restore(&h.session.unwrap(), None, &c).unwrap();
     assert!(f.exists());
 }
 
 #[test]
-fn batas_tersimpan_dan_file_rusak_dilaporkan() {
-    let r = Rumah::baru();
-    assert_eq!(r.cfg().setelan.min_besar_mb(), 1024);
-    r.cfg().setelan.atur_min_besar(250).unwrap();
-    assert_eq!(r.cfg().setelan.min_besar_mb(), 250);
-    r.cfg().setelan.atur_min_besar(0).unwrap();
-    assert_eq!(r.cfg().setelan.min_besar_mb(), 50);
-    tulis(r.home.join(togok::channel::DATA_DIR).join("settings.json"), "{}");
-    assert_eq!(r.cfg().setelan.min_besar_mb(), 1024);
-    tulis(r.home.join(togok::channel::DATA_DIR).join("settings.json"), "{rusak");
-    assert!(Config::muat_dari(&r.home).err().unwrap().contains("settings.json"));
+fn limit_saved_and_file_broken_reported() {
+    let r = Home::new();
+    assert_eq!(r.cfg().settings.min_big_mb(), 1024);
+    r.cfg().settings.set_min_big(250).unwrap();
+    assert_eq!(r.cfg().settings.min_big_mb(), 250);
+    r.cfg().settings.set_min_big(0).unwrap();
+    assert_eq!(r.cfg().settings.min_big_mb(), 50);
+    write(r.home.join(togok::channel::DATA_DIR).join("settings.json"), "{}");
+    assert_eq!(r.cfg().settings.min_big_mb(), 1024);
+    write(r.home.join(togok::channel::DATA_DIR).join("settings.json"), "{rusak");
+    assert!(Config::load_from(&r.home).err().unwrap().contains("settings.json"));
 }
 
 #[test]
-fn hasilnya_mengikuti_pengaturan_dan_daftar_exclude() {
-    let r = Rumah::baru();
-    let f = besar(&r, "Downloads/film.mov");
-    let p = Pusat::baru(r.cfg());
-    let keadaan = || p.lihat().items.values().find(|i| i.path == f).map(|i| (i.level, i.diabaikan));
-    p.atur_min_besar(100).unwrap(); // halamannya belum pernah dibuka, jadi belum mencari
-    assert_eq!(p.lihat().besar, togok::state::Pencarian::Belum);
-    p.cari_besar();
-    tunggu(&p);
-    assert_eq!(keadaan(), None);
-    p.atur_min_besar(50).unwrap();
-    p.cari_besar(); // selagi mencari: diulang, bukan dobel
-    tunggu(&p);
-    assert_eq!((keadaan(), p.lihat().items.len()), (Some((Level::Tinjau, false)), 1));
-    p.pindai(); // pemindaian biasa tidak menghapus hasilnya
-    tunggu(&p);
-    assert_eq!(keadaan(), Some((Level::Tinjau, false)));
-    // Exclude lalu Undo langsung, tanpa mencari ulang
-    assert!(p.kecualikan(&[f.clone()]).is_empty());
-    assert_eq!(keadaan(), Some((Level::Catatan, true)));
-    p.batal_kecuali(&[f.clone()]).unwrap();
-    assert_eq!((keadaan(), p.lihat().besar), (Some((Level::Tinjau, false)), togok::state::Pencarian::Selesai));
-    // sudah dikecualikan saat mencari: Include mencari ulang sendiri
-    p.kecualikan(&[f.clone()]);
-    p.cari_besar();
-    tunggu(&p);
-    p.batal_kecuali(&[f.clone()]).unwrap();
-    tunggu(&p);
-    assert_eq!(keadaan(), Some((Level::Tinjau, false)));
+fn outcome_following_preferences_and_list_exclude() {
+    let r = Home::new();
+    let f = big(&r, "Downloads/film.mov");
+    let p = Hub::new(r.cfg());
+    let state = || p.view().items.values().find(|i| i.path == f).map(|i| (i.level, i.ignored));
+    p.set_min_big(100).unwrap(); 
+    assert_eq!(p.view().big, togok::state::Searching::Pending);
+    p.find_big();
+    wait(&p);
+    assert_eq!(state(), None);
+    p.set_min_big(50).unwrap();
+    p.find_big(); 
+    wait(&p);
+    assert_eq!((state(), p.view().items.len()), (Some((Level::Review, false)), 1));
+    p.scan(); 
+    wait(&p);
+    assert_eq!(state(), Some((Level::Review, false)));
+    
+    assert!(p.exclude(&[f.clone()]).is_empty());
+    assert_eq!(state(), Some((Level::Note, true)));
+    p.cancel_except(&[f.clone()]).unwrap();
+    assert_eq!((state(), p.view().big), (Some((Level::Review, false)), togok::state::Searching::Done));
+    
+    p.exclude(&[f.clone()]);
+    p.find_big();
+    wait(&p);
+    p.cancel_except(&[f.clone()]).unwrap();
+    wait(&p);
+    assert_eq!(state(), Some((Level::Review, false)));
 }
 
 #[test]
-fn file_di_dalam_folder_yang_bisa_dipilih_diwakili_foldernya() {
-    let r = Rumah::baru();
-    let foto = besar(&r, "Downloads/film.mov");
-    besar(&r, "Library/Caches/Homebrew/downloads/a.bin"); // aturannya tidak menunggu program apa pun, jadi tidak bergantung pada Mac ini
-    besar(&r, "Library/Caches/Homebrew/downloads/b.bin");
-    let lepas = besar(&r, "Library/Application Support/Kopi/data.bin");
-    let p = Pusat::baru(cfg_kecil(&r));
-    p.cari_besar();
-    tunggu(&p);
-    assert_eq!(p.lihat().tampil_besar().len(), 4); // belum dipindai: filenya sendiri
-    p.pindai();
-    tunggu(&p);
-    let tampil = || -> Vec<(PathBuf, bool)> {
-        let k = p.lihat();
-        let mut v: Vec<_> = k.tampil_besar().iter().map(|id| &k.items[id]).map(|i| (i.path.clone(), i.level != Level::Catatan)).collect();
+fn file_at_inside_folder_which_can_chosen_represented_folder() {
+    let r = Home::new();
+    let photo = big(&r, "Downloads/film.mov");
+    big(&r, "Library/Caches/Homebrew/downloads/a.bin"); 
+    big(&r, "Library/Caches/Homebrew/downloads/b.bin");
+    let release = big(&r, "Library/Application Support/Kopi/data.bin");
+    let p = Hub::new(cfg_small(&r));
+    p.find_big();
+    wait(&p);
+    assert_eq!(p.view().shown_big().len(), 4); 
+    p.scan();
+    wait(&p);
+    let shown = || -> Vec<(PathBuf, bool)> {
+        let k = p.view();
+        let mut v: Vec<_> = k.shown_big().iter().map(|id| &k.items[id]).map(|i| (i.path.clone(), i.level != Level::Note)).collect();
         v.sort();
         v
     };
     let cache = r.home.join("Library/Caches/Homebrew");
-    assert_eq!(tampil(), [(foto.clone(), true), (lepas.clone(), false), (cache.clone(), true)]);
-    // foldernya dipindah dari Big files seperti dari halaman asalnya
-    let id = p.lihat().items.iter().find(|(_, i)| i.path == cache).map(|x| *x.0).unwrap();
-    p.bersihkan(vec![id]);
-    tunggu(&p);
+    assert_eq!(shown(), [(photo.clone(), true), (release.clone(), false), (cache.clone(), true)]);
+    
+    let id = p.view().items.iter().find(|(_, i)| i.path == cache).map(|x| *x.0).unwrap();
+    p.clean(vec![id]);
+    wait(&p);
     assert!(!cache.exists());
-    assert_eq!(p.lihat().karantina.len(), 1);
+    assert_eq!(p.view().quarantine.len(), 1);
 }

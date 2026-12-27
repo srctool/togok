@@ -1,5 +1,5 @@
-//! Identitas ditentukan saat kompilasi. Memindahkan atau mengganti nama
-//! aplikasi tidak boleh mengubah profil data maupun jalur pembaruannya.
+
+
 pub const PRODUCTION: bool = cfg!(feature = "production");
 pub const NAME: &str = if PRODUCTION { "Togok" } else { "Togok Dev" };
 pub const DATA_DIR: &str = if PRODUCTION { ".togok" } else { ".togok-dev" };

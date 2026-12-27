@@ -1,6 +1,6 @@
 # togok config for this computer. The general rules are built into the app (see: togok --rules).
 
-# The folder that holds all your projects.
+# Default projects folder. You can select multiple folders in Settings.
 dev_root = "{{dev_root}}"
 
 # Projects you still work on, relative to dev_root. They are never offered for cleaning,

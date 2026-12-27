@@ -1,9 +1,9 @@
-//! Memindahkan ke karantina, memulihkan, dan menghapus permanen.
-//! Manifest dengan nama kolom lama, termasuk dari versi Python, tetap terbaca.
+
+
 use crate::apps;
-use crate::history::{Aksi, Pencatat};
-use crate::language::Teks;
-use crate::rules::{Config, Kategori};
+use crate::history::{Kind, Recorder};
+use crate::language::Text;
+use crate::rules::{Config, Category};
 use crate::running;
 use crate::safety;
 use crate::scan::Item;
@@ -16,281 +16,373 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct Isi {
+pub struct Content {
     #[serde(rename = "origin", alias = "asal")]
-    pub asal: PathBuf,
+    pub origin: PathBuf,
     #[serde(rename = "stashed", alias = "karantina")]
-    pub karantina: PathBuf,
+    pub quarantine: PathBuf,
     #[serde(rename = "size", alias = "ukuran")]
-    pub ukuran: u64,
-    /// Penghapusan sudah dimulai: isinya mungkin tidak lengkap, jadi tidak boleh dipulihkan.
+    pub size: u64,
+    
     #[serde(rename = "partly_deleted", alias = "terhapus_sebagian", default, skip_serializing_if = "std::ops::Not::not")]
-    pub terhapus_sebagian: bool,
-    /// Kosong pada karantina yang dibuat sebelum ada riwayat.
+    pub deleted_partial: bool,
+    
     #[serde(rename = "kind", alias = "jenis", default, skip_serializing_if = "String::is_empty")]
-    pub jenis: String,
+    pub kind: String,
     #[serde(rename = "reason", alias = "alasan", default, skip_serializing_if = "String::is_empty")]
-    pub alasan: String,
-    /// Berisi pekerjaan yang hanya ada di komputer ini.
+    pub reason: String,
+    
     #[serde(rename = "at_risk", alias = "berisiko", default, skip_serializing_if = "std::ops::Not::not")]
-    pub berisiko: bool,
+    pub at_risk: bool,
 }
 
-/// Nama folder Stash sebelum memakai bahasa Inggris.
-const FOLDER_LAMA: &str = "karantina";
 
-pub struct Hasil {
-    pub sesi: Option<PathBuf>,
-    pub pindah: Vec<Isi>,
-    pub dilewati: Vec<(Item, Teks)>,
+const FOLDER_OLD: &str = "karantina";
+
+pub struct Outcome {
+    pub session: Option<PathBuf>,
+    pub move_: Vec<Content>,
+    pub skipped: Vec<(Item, Text)>,
 }
 
-fn tulis_manifest(sesi: &Path, data: &[Isi]) -> io::Result<()> {
-    let tmp = sesi.join("manifest.json.tmp");
+fn write_manifest(session: &Path, data: &[Content]) -> io::Result<()> {
+    let tmp = session.join("manifest.json.tmp");
     fs::write(&tmp, serde_json::to_vec_pretty(data)?)?;
-    fs::rename(tmp, sesi.join("manifest.json"))
+    fs::rename(tmp, session.join("manifest.json"))
 }
 
-fn baca_manifest(sesi: &Path) -> io::Result<Vec<Isi>> {
-    let mut data: Vec<Isi> = serde_json::from_slice(&fs::read(sesi.join("manifest.json"))?)?;
-    // sesi yang ikut pindah dari folder lama masih mencatat path lamanya
-    if let (Some(nama), Some(togok)) = (sesi.file_name(), sesi.parent().and_then(Path::parent)) {
-        let lama = togok.join(FOLDER_LAMA).join(nama);
+fn read_manifest(session: &Path) -> io::Result<Vec<Content>> {
+    let mut data: Vec<Content> = serde_json::from_slice(&fs::read(session.join("manifest.json"))?)?;
+    
+    if let (Some(name), Some(togok)) = (session.file_name(), session.parent().and_then(Path::parent)) {
+        let old = togok.join(FOLDER_OLD).join(name);
         for c in &mut data {
-            if let Ok(ekor) = c.karantina.strip_prefix(&lama) {
-                c.karantina = sesi.join(ekor);
+            if let Ok(tail) = c.quarantine.strip_prefix(&old) {
+                c.quarantine = session.join(tail);
             }
         }
     }
     Ok(data)
 }
 
-/// Pindahkan sesi dari folder yang dulu bernama `karantina` ke `stash`. Aman diulang: setiap sesi
-/// dipindah utuh, dan yang namanya sudah ada dibiarkan di tempat lama.
-pub fn pindahkan_folder_lama(cfg: &Config) -> io::Result<()> {
-    let baru = cfg.karantina();
-    let lama = baru.with_file_name(FOLDER_LAMA);
-    if !fs::symlink_metadata(&lama).is_ok_and(|m| m.is_dir()) {
+
+
+pub fn relocate_folder_old(cfg: &Config) -> io::Result<()> {
+    let new = cfg.quarantine();
+    let old = new.with_file_name(FOLDER_OLD);
+    if !fs::symlink_metadata(&old).is_ok_and(|m| m.is_dir()) {
         return Ok(());
     }
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(&baru)?;
-    for sesi in crate::leftovers::subfolder(&lama) {
-        let tujuan = baru.join(nama(&sesi));
-        if fs::symlink_metadata(&tujuan).is_err() {
-            fs::rename(&sesi, &tujuan)?;
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(&new)?;
+    for session in crate::leftovers::subfolder(&old) {
+        let target = new.join(name(&session));
+        if fs::symlink_metadata(&target).is_err() {
+            fs::rename(&session, &target)?;
         }
     }
-    let _ = fs::remove_file(lama.join(".DS_Store"));
-    let _ = fs::remove_dir(&lama); // gagal jika masih ada isinya, dan itu memang harus tetap ada
+    let _ = fs::remove_file(old.join(".DS_Store"));
+    let _ = fs::remove_dir(&old); 
     Ok(())
 }
 
-pub fn pindahkan(items: &[Item], cfg: &Config) -> io::Result<Hasil> {
-    pindah(items, cfg, Aksi::Stash, &[])
+pub fn relocate(items: &[Item], cfg: &Config) -> io::Result<Outcome> {
+    move_(items, cfg, Kind::Stash, &[])
 }
 
-/// Pindahkan aplikasi beserta datanya. Kalau item pertama adalah bundelnya dan itu gagal, datanya
-/// tidak disentuh, supaya tidak ada aplikasi yang tertinggal tanpa datanya.
-pub fn copot(nama: &str, items: &[Item], cfg: &Config) -> io::Result<Hasil> {
-    pindah(items, cfg, Aksi::Uninstall, &vec![format!("{nama} (app)"); items.len()])
+
+
+pub fn detach(name: &str, items: &[Item], cfg: &Config) -> io::Result<Outcome> {
+    move_(items, cfg, Kind::Uninstall, &vec![format!("{name} (app)"); items.len()])
 }
 
-/// Pindahkan data beberapa aplikasi yang sudah tidak ada, semuanya dalam satu sesi.
-pub fn simpan_bekas(isi: Vec<(String, Vec<Item>)>, cfg: &Config) -> io::Result<Hasil> {
-    let (label, items): (Vec<String>, Vec<Item>) = isi.into_iter().flat_map(|(nama, d)| d.into_iter().map(move |i| (format!("{nama} (app data)"), i))).unzip();
-    pindah(&items, cfg, Aksi::Stash, &label)
+
+pub fn stash_cache(name: &str, items: &[Item], cfg: &Config) -> io::Result<Outcome> {
+    move_(items, cfg, Kind::Cleanup, &vec![format!("{name} (app cache)"); items.len()])
 }
 
-/// `label` sejajar dengan `items`; kosong berarti jenisnya dibaca dari path.
-fn pindah(items: &[Item], cfg: &Config, aksi: Aksi, label: &[String]) -> io::Result<Hasil> {
-    let bundel_dulu = aksi == Aksi::Uninstall && items.first().is_some_and(|i| apps::bundel_sah(&i.path, cfg));
-    cfg.kecuali.baca_ulang().map_err(io::Error::other)?;
-    let mut riwayat = Pencatat::mulai(cfg, aksi)?;
-    running::potret_baru();
-    let akar = cfg.karantina();
-    let sesi = akar.join(chrono::Local::now().format("%Y%m%d-%H%M%S-%6f").to_string());
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(&akar)?;
-    fs::DirBuilder::new().mode(0o700).create(&sesi)?;
-    let volume = fs::metadata(&sesi)?.dev();
-    let (mut pindah, mut dilewati) = (Vec::new(), Vec::new());
+
+pub fn save_leftover(content: Vec<(String, Vec<Item>)>, cfg: &Config) -> io::Result<Outcome> {
+    let (label, items): (Vec<String>, Vec<Item>) = content.into_iter().flat_map(|(name, d)| d.into_iter().map(move |i| (format!("{name} (app data)"), i))).unzip();
+    move_(&items, cfg, Kind::Stash, &label)
+}
+
+
+fn move_(items: &[Item], cfg: &Config, action: Kind, label: &[String]) -> io::Result<Outcome> {
+    let bundle_previously = action == Kind::Uninstall && items.first().is_some_and(|i| apps::bundle_valid(&i.path, cfg));
+    cfg.except.read_again().map_err(io::Error::other)?;
+    let mut history = Recorder::start(cfg, action)?;
+    running::snapshot_new();
+    let root = cfg.quarantine();
+    let session = root.join(chrono::Local::now().format("%Y%m%d-%H%M%S-%6f").to_string());
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(&root)?;
+    fs::DirBuilder::new().mode(0o700).create(&session)?;
+    let volume = fs::metadata(&session)?.dev();
+    let (mut move_, mut skipped) = (Vec::new(), Vec::new());
     for (n, i) in items.iter().enumerate() {
-        if bundel_dulu && !dilewati.is_empty() && pindah.is_empty() {
+        if bundle_previously && !skipped.is_empty() && move_.is_empty() {
             break;
         }
-        let mut tolak = safety::alasan_tolak(i, cfg);
-        if tolak.is_none() && !fs::symlink_metadata(&i.path).is_ok_and(|m| m.dev() == volume) {
-            tolak = Some(t!("on another volume"));
+        let mut reject = safety::reason_reject(i, cfg);
+        if reject.is_none() && !fs::symlink_metadata(&i.path).is_ok_and(|m| m.dev() == volume) {
+            reject = Some(t!("on another volume"));
         }
-        if let Some(s) = tolak {
-            dilewati.push((i.clone(), s));
+        if let Some(s) = reject {
+            skipped.push((i.clone(), s));
             continue;
         }
-        let wadah = sesi.join((n + 1).to_string());
-        fs::create_dir(&wadah)?;
-        let tujuan = wadah.join(nama(&i.path));
-        pindah.push(Isi {
-            asal: i.path.clone(),
-            karantina: tujuan.clone(),
-            ukuran: i.ukuran,
-            terhapus_sebagian: false,
-            jenis: match label.get(n) {
+        let container = session.join((n + 1).to_string());
+        fs::create_dir(&container)?;
+        let target = container.join(name(&i.path));
+        move_.push(Content {
+            origin: i.path.clone(),
+            quarantine: target.clone(),
+            size: i.size,
+            deleted_partial: false,
+            kind: match label.get(n) {
                 Some(l) => l.clone(),
-                None if i.kategori == Kategori::Project => t!("Whole project").to_string(),
-                None if i.kategori == Kategori::Besar => t!("Big file").to_string(),
-                None => jenis(&i.path, cfg).to_string(),
+                None if i.category == Category::Project => t!("Whole project").to_string(),
+                None if i.category == Category::Big => t!("Big file").to_string(),
+                None => kind(&i.path, cfg).to_string(),
             },
-            alasan: i.alasan.to_string(),
-            berisiko: i.berisiko,
+            reason: i.reason.to_string(),
+            at_risk: i.at_risk,
         });
-        tulis_manifest(&sesi, &pindah)?; // ditulis sebelum pindah supaya selalu bisa dipulihkan
-        if let Err(e) = fs::rename(&i.path, &tujuan) {
-            pindah.pop();
-            tulis_manifest(&sesi, &pindah)?;
-            fs::remove_dir(&wadah)?;
-            let di_container = di_dalam(&i.path, &cfg.home.join("Library/Containers"));
-            let sebab = if e.kind() == io::ErrorKind::PermissionDenied && di_container {
+        write_manifest(&session, &move_)?; 
+        if let Err(e) = fs::rename(&i.path, &target) {
+            move_.pop();
+            write_manifest(&session, &move_)?;
+            fs::remove_dir(&container)?;
+            let at_container = at_inside(&i.path, &cfg.home.join("Library/Containers"));
+            let reason = if e.kind() == io::ErrorKind::PermissionDenied && at_container {
                 t!("protected by macOS; delete it yourself in Finder")
-            } else if e.kind() == io::ErrorKind::PermissionDenied && apps::bundel_sah(&i.path, cfg) {
+            } else if e.kind() == io::ErrorKind::PermissionDenied && apps::bundle_valid(&i.path, cfg) {
                 t!("blocked by macOS; allow {0} in System Settings > Privacy & Security > App Management, then try again", crate::channel::NAME)
             } else {
                 e.to_string().into()
             };
-            dilewati.push((i.clone(), sebab));
-        } else if let Some(c) = pindah.last() {
-            riwayat.catat(c, cfg)?;
+            skipped.push((i.clone(), reason));
+        } else if let Some(c) = move_.last() {
+            history.record(c, cfg)?;
         }
     }
-    let kosong = pindah.is_empty();
-    if kosong {
-        fs::remove_file(sesi.join("manifest.json")).or_else(abaikan_tidak_ada)?;
-        fs::remove_dir(&sesi)?; // sengaja bukan remove_dir_all: isinya harus benar-benar kosong
+    let empty = move_.is_empty();
+    if empty {
+        fs::remove_file(session.join("manifest.json")).or_else(ignore_not_exists)?;
+        fs::remove_dir(&session)?; 
     }
-    Ok(Hasil { sesi: (!kosong).then_some(sesi), pindah, dilewati })
+    Ok(Outcome { session: (!empty).then_some(session), move_, skipped })
 }
 
-fn abaikan_tidak_ada(e: io::Error) -> io::Result<()> {
+fn ignore_not_exists(e: io::Error) -> io::Result<()> {
     if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) }
 }
 
-/// Semua sesi karantina, yang terlama dulu. Sesi yang catatannya rusak dilewati, tidak dihapus.
-pub fn daftar(cfg: &Config) -> Vec<(PathBuf, Vec<Isi>)> {
-    let sesi = crate::leftovers::subfolder(&cfg.karantina());
-    sesi.into_iter().filter_map(|s| baca_manifest(&s).ok().map(|d| (s, d))).collect()
+
+pub fn list(cfg: &Config) -> Vec<(PathBuf, Vec<Content>)> {
+    let session = crate::leftovers::subfolder(&cfg.quarantine());
+    session.into_iter().filter_map(|s| read_manifest(&s).ok().map(|d| (s, d))).collect()
 }
 
-/// Path di catatan harus benar-benar <sesi>/<nomor>/<nama>, supaya catatan yang diubah tidak bisa
-/// mengarahkan penghapusan ke tempat lain.
-fn periksa(sesi: &Path, data: &[Isi], cfg: &Config) -> io::Result<()> {
-    let salah = |s: Teks| io::Error::new(io::ErrorKind::InvalidInput, s.to_string());
-    if sesi.parent() != Some(&cfg.karantina()) || sesi.is_symlink() || ada_titik_dua(sesi) {
-        return Err(salah(t!("not a stash session")));
+
+
+fn check(session: &Path, data: &[Content], cfg: &Config) -> io::Result<()> {
+    let wrong = |s: Text| io::Error::new(io::ErrorKind::InvalidInput, s.to_string());
+    if session.parent() != Some(&cfg.quarantine()) || session.is_symlink() || exists_point_two(session) {
+        return Err(wrong(t!("not a stash session")));
     }
-    let wajar = |c: &Isi| {
-        let wadah = c.karantina.parent();
-        wadah.and_then(Path::parent) == Some(sesi) && !ada_titik_dua(&c.karantina) && !wadah.is_some_and(Path::is_symlink)
-    };
-    if data.iter().all(wajar) { Ok(()) } else { Err(salah(t!("the stash record looks tampered with"))) }
-}
-
-/// Kembalikan isi sesi; `hanya` membatasi ke path karantina tertentu.
-/// Hasil: (yang pulih, yang dilewati beserta sebabnya).
-pub fn pulihkan(sesi: &Path, hanya: Option<&[PathBuf]>, cfg: &Config, riwayat: &mut Pencatat) -> io::Result<(Vec<Isi>, Vec<(PathBuf, Teks)>)> {
-    let data = baca_manifest(sesi)?;
-    periksa(sesi, &data, cfg)?;
-    let (mut sisa, mut pulih, mut lewat) = (Vec::new(), Vec::new(), Vec::new());
-    let mut dicatat = Ok(()); // manifest tetap ditulis walau riwayat gagal
+    // Each move owns one container. Deletion removes the whole container, and
+    // restore must never resolve the same stored item to two different origins.
+    let mut containers = std::collections::HashSet::new();
     for c in data {
-        if hanya.is_some_and(|h| !h.contains(&c.karantina)) {
-            sisa.push(c);
-            continue;
-        }
-        if fs::symlink_metadata(&c.karantina).is_err() {
-            lewat.push((c.asal, t!("no longer in the stash")));
-            continue;
-        }
-        let sebab = if c.terhapus_sebagian {
-            Some(t!("part of it was already deleted"))
-        } else if fs::symlink_metadata(&c.asal).is_ok() {
-            Some(t!("a newer one already exists at the original location"))
-        } else {
-            let induk = c.asal.parent().unwrap_or(&cfg.home);
-            fs::create_dir_all(induk).and_then(|_| fs::rename(&c.karantina, &c.asal)).err().map(|e| e.to_string().into())
-        };
-        match sebab {
-            Some(s) => {
-                lewat.push((c.asal.clone(), s));
-                sisa.push(c);
-            }
-            None => {
-                let _ = fs::remove_dir(c.karantina.parent().unwrap_or(sesi));
-                dicatat = dicatat.and(riwayat.catat(&c, cfg));
-                pulih.push(c);
-            }
+        let valid = c.quarantine.parent().is_some_and(|container| {
+            container.parent() == Some(session) && !exists_point_two(&c.quarantine)
+                && !container.is_symlink() && containers.insert(container)
+        });
+        if !valid {
+            return Err(wrong(t!("the stash record looks tampered with")));
         }
     }
-    if sisa.is_empty() {
-        buang_sesi(sesi)?;
+    Ok(())
+}
+
+
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum RestoreMode {
+    #[default]
+    Skip,
+    KeepBoth,
+    Folder(PathBuf),
+}
+
+impl RestoreMode {
+    pub fn destination(&self, origin: &Path) -> PathBuf {
+        match self {
+            Self::Folder(dir) => dir.join(origin.file_name().unwrap_or_default()),
+            _ => origin.to_owned(),
+        }
+    }
+}
+
+// The existence check in the review dialog is only advisory. Never replace a
+// destination created between review and the actual move, even an empty folder.
+fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let from = CString::new(from.as_os_str().as_bytes())?;
+    let to = CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both strings remain valid and NUL-terminated for the call.
+    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+fn move_back(c: &Content, mode: &RestoreMode, cfg: &Config) -> io::Result<PathBuf> {
+    let target = mode.destination(&c.origin);
+    let invalid = || io::Error::new(io::ErrorKind::InvalidInput, t!("Invalid restore destination.").to_string());
+    if !c.origin.is_absolute() || exists_point_two(&c.origin) || c.origin.file_name().is_none()
+        || !target.is_absolute() || exists_point_two(&target) {
+        return Err(invalid());
+    }
+    let parent = target.parent().ok_or_else(invalid)?;
+    let resolved = real(parent);
+    if [".togok", ".togok-dev"].iter().any(|dir| at_inside(&resolved, &real(&cfg.home.join(dir)))) {
+        return Err(invalid());
+    }
+    if matches!(mode, RestoreMode::Folder(_)) {
+        if !parent.is_dir() { return Err(invalid()); }
     } else {
-        tulis_manifest(sesi, &sisa)?;
+        fs::create_dir_all(parent)?;
     }
-    dicatat.map(|_| (pulih, lewat))
-}
-
-/// Hapus catatan dan folder sesi yang sudah kosong. Gagal jika ternyata masih ada isinya.
-fn buang_sesi(sesi: &Path) -> io::Result<()> {
-    for wadah in crate::leftovers::subfolder(sesi) {
-        fs::remove_dir(wadah)?;
-    }
-    fs::remove_file(sesi.join("manifest.json")).or_else(abaikan_tidak_ada)?;
-    let _ = fs::remove_file(sesi.join(".DS_Store"));
-    fs::remove_dir(sesi)
-}
-
-/// Hapus permanen isi karantina. Tidak bisa dibatalkan.
-pub fn hapus(sesi: &Path, hanya: Option<&[PathBuf]>, cfg: &Config, riwayat: &mut Pencatat) -> io::Result<()> {
-    let data = baca_manifest(sesi)?;
-    periksa(sesi, &data, cfg)?;
-    let mut sisa = data;
-    for k in sisa.iter().map(|c| c.karantina.clone()).filter(|k| hanya.is_none_or(|h| h.contains(k))).collect::<Vec<_>>() {
-        for c in sisa.iter_mut().filter(|c| c.karantina == k) {
-            c.terhapus_sebagian = true;
+    let mut candidate = target.clone();
+    for n in 1..=10000 {
+        match rename_exclusive(&c.quarantine, &candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && *mode != RestoreMode::Skip => {
+                let mut file = target.file_stem().ok_or_else(invalid)?.to_owned();
+                file.push(if n == 1 { " (restored)".to_owned() } else { format!(" (restored {n})") });
+                if let Some(ext) = target.extension() {
+                    file.push(".");
+                    file.push(ext);
+                }
+                candidate = target.with_file_name(file);
+            }
+            Err(e) => return Err(e),
         }
-        tulis_manifest(sesi, &sisa)?;
-        if let Some(wadah) = k.parent().filter(|w| w.exists()) {
-            hapus_permanen(wadah)?;
+    }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, t!("No unused name was found.").to_string()))
+}
+
+pub fn restore(session: &Path, only: Option<&[PathBuf]>, cfg: &Config, history: &mut Recorder) -> io::Result<(Vec<Content>, Vec<(PathBuf, Text)>)> {
+    restore_with(session, only, cfg, history, &RestoreMode::Skip, None)
+}
+
+pub(crate) fn restore_with(session: &Path, only: Option<&[PathBuf]>, cfg: &Config, history: &mut Recorder, mode: &RestoreMode, reviewed: Option<&Content>) -> io::Result<(Vec<Content>, Vec<(PathBuf, Text)>)> {
+    let data = read_manifest(session)?;
+    check(session, &data, cfg)?;
+    if let Some(entry) = reviewed && !data.contains(entry) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, t!("The Stash record changed. Review it again.").to_string()));
+    }
+    let (mut leftover, mut recover, mut via) = (Vec::new(), Vec::new(), Vec::new());
+    let mut recorded = Ok(());
+    for c in data {
+        if only.is_some_and(|h| !h.contains(&c.quarantine)) {
+            leftover.push(c);
+            continue;
         }
-        let hilang: Vec<Isi> = sisa.extract_if(.., |c| c.karantina == k).collect();
-        tulis_manifest(sesi, &sisa)?;
-        hilang.iter().try_for_each(|c| riwayat.catat(c, cfg))?;
+        if let Err(e) = fs::symlink_metadata(&c.quarantine) {
+            if e.kind() != io::ErrorKind::NotFound { return Err(e); }
+            via.push((c.origin, t!("no longer in the stash")));
+            continue;
+        }
+        let reason = if c.deleted_partial {
+            t!("part of it was already deleted")
+        } else {
+            match move_back(&c, mode, cfg) {
+                Ok(path) => {
+                    let _ = fs::remove_dir(c.quarantine.parent().unwrap_or(session));
+                    recorded = recorded.and(history.restored(&c, &path, cfg));
+                    recover.push(c);
+                    continue;
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && *mode == RestoreMode::Skip =>
+                    t!("An item already exists at the original location."),
+                Err(e) if reviewed.is_some() => return Err(e),
+                Err(e) => e.to_string().into(),
+            }
+        };
+        via.push((c.origin.clone(), reason));
+        leftover.push(c);
     }
-    if sisa.is_empty() { buang_sesi(sesi) } else { Ok(()) }
+    if leftover.is_empty() {
+        discard_session(session)?;
+    } else {
+        write_manifest(session, &leftover)?;
+    }
+    recorded.map(|_| (recover, via))
 }
 
-pub fn jenis_isi(c: &Isi, cfg: &Config) -> String {
-    if c.jenis.is_empty() { jenis(&c.asal, cfg).to_string() } else { c.jenis.clone() }
+fn discard_session(session: &Path) -> io::Result<()> {
+    for container in crate::leftovers::subfolder(session) {
+        fs::remove_dir(container)?;
+    }
+    fs::remove_file(session.join("manifest.json")).or_else(ignore_not_exists)?;
+    let _ = fs::remove_file(session.join(".DS_Store"));
+    fs::remove_dir(session)
 }
 
-/// Jenis item karantina, dibaca dari lokasi asalnya.
-pub fn jenis(asal: &Path, cfg: &Config) -> Teks {
-    let (n, xcode) = (nama(asal), cfg.home.join("Library/Developer/Xcode"));
-    if di_dalam(asal, &cfg.dev_root) {
-        return if cfg.aturan.nama_artefak(&n) { t!("{0} (project)", n) } else { t!("Other in the projects folder") };
+
+pub fn delete(session: &Path, only: Option<&[PathBuf]>, cfg: &Config, history: &mut Recorder) -> io::Result<()> {
+    let data = read_manifest(session)?;
+    check(session, &data, cfg)?;
+    let mut leftover = data;
+    for k in leftover.iter().map(|c| c.quarantine.clone()).filter(|k| only.is_none_or(|h| h.contains(k))).collect::<Vec<_>>() {
+        for c in leftover.iter_mut().filter(|c| c.quarantine == k) {
+            c.deleted_partial = true;
+        }
+        write_manifest(session, &leftover)?;
+        if let Some(container) = k.parent().filter(|w| w.exists()) {
+            delete_permanent(container)?;
+        }
+        let gone: Vec<Content> = leftover.extract_if(.., |c| c.quarantine == k).collect();
+        write_manifest(session, &leftover)?;
+        gone.iter().try_for_each(|c| history.record(c, cfg))?;
     }
-    if let Some(x) = asal.strip_prefix(&xcode).ok().and_then(|r| r.components().next()) {
+    if leftover.is_empty() { discard_session(session) } else { Ok(()) }
+}
+
+// Identity of a stashed item: session folder name and path inside it. None when the item is not in Stash.
+pub(crate) fn session_item(c: &Content, cfg: &Config) -> (Option<String>, Option<PathBuf>) {
+    match c.quarantine.strip_prefix(&cfg.quarantine()) {
+        Ok(rest) => (rest.components().next().map(|x| x.as_os_str().to_string_lossy().into_owned()), Some(c.quarantine.clone())),
+        _ => (None, None),
+    }
+}
+
+pub fn kind_content(c: &Content, cfg: &Config) -> String {
+    if c.kind.is_empty() { kind(&c.origin, cfg).to_string() } else { c.kind.clone() }
+}
+
+
+pub fn kind(origin: &Path, cfg: &Config) -> Text {
+    let (n, xcode) = (name(origin), cfg.home.join("Library/Developer/Xcode"));
+    if cfg.project.current().at_inside_root(origin) {
+        return if cfg.rule.name_artifact(&n) { t!("{0} (project)", n) } else { t!("Other in the projects folder") };
+    }
+    if let Some(x) = origin.strip_prefix(&xcode).ok().and_then(|r| r.components().next()) {
         return format!("Xcode {}", x.as_os_str().to_string_lossy()).into();
     }
-    if di_dalam(asal, &cfg.home.join("Library/Android")) {
+    if at_inside(origin, &cfg.home.join("Library/Android")) {
         return "Android SDK".into();
     }
-    if di_dalam(asal, &cfg.home.join(".gradle")) {
+    if at_inside(origin, &cfg.home.join(".gradle")) {
         return "Gradle".into();
     }
-    if cfg.sesuai_lokasi(asal, Kategori::Junk)
-        && let Some(f) = safety::folder_data(asal, cfg)
+    if cfg.matching_location(origin, Category::Junk)
+        && let Some(f) = safety::folder_data(origin, cfg)
     {
-        return t!("{0} logs and cache", nama(&f));
+        return t!("{0} logs and cache", name(&f));
     }
-    if crate::rules::Kategori::SEMUA.iter().any(|k| cfg.sesuai_lokasi(asal, *k)) {
+    if crate::rules::Category::ALL.iter().any(|k| cfg.matching_location(origin, *k)) {
         return t!("{0} cache", n);
     }
     t!("App leftovers")

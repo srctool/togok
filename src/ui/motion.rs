@@ -1,64 +1,85 @@
-//! Gerak: perubahan yang halus, bukan melompat. Semuanya langsung selesai jika Reduce Motion
-//! menyala di macOS.
+
+
 use super::*;
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::OnceLock;
 use std::time::Instant;
 
-/// Untuk perubahan kecil: centang, panah, isi yang dibuka, dan dialog.
-pub(super) const CEPAT: Duration = Duration::from_millis(200);
-/// Untuk pergantian halaman.
-const HALAMAN: Duration = Duration::from_millis(260);
-/// Untuk ukuran: cincin, angka, dan batang.
-pub(super) const TENANG: Duration = Duration::from_millis(600);
 
-pub(super) fn boleh_gerak() -> bool {
-    static BOLEH: OnceLock<bool> = OnceLock::new();
-    *BOLEH.get_or_init(|| run("/usr/bin/defaults", ["read", "com.apple.universalaccess", "reduceMotion"], 5).1.trim() != "1")
+pub(super) const FAST: Duration = Duration::from_millis(200);
+
+const PAGE: Duration = Duration::from_millis(260);
+
+pub(super) const CALM: Duration = Duration::from_millis(600);
+
+thread_local! {
+    static ANIMATION: Cell<bool> = const { Cell::new(true) };
 }
 
-/// Beberapa angka yang bergerak bersama ke tujuannya. Jika tujuannya berubah di tengah jalan,
-/// geraknya berlanjut dari tempat terakhir.
+#[cfg(all(target_os = "macos", not(test)))]
+unsafe extern "C" {
+    fn togok_reduce_motion() -> bool;
+}
+
+
+pub(super) fn refresh_animation() -> bool {
+    
+    #[cfg(all(target_os = "macos", not(test)))]
+    let active = !unsafe { togok_reduce_motion() };
+    #[cfg(all(not(target_os = "macos"), not(test)))]
+    let active = true;
+    #[cfg(test)]
+    let active = false; 
+    ANIMATION.replace(active) != active
+}
+
+pub(super) fn allowed_animation() -> bool {
+    ANIMATION.get()
+}
+
+
+
 #[derive(Clone, Copy)]
-struct Perjalanan<const M: usize> {
-    dari: [f32; M],
-    ke: [f32; M],
-    mulai: Instant,
-    lama: Duration,
+struct Transition<const M: usize> {
+    from: [f32; M],
+    to: [f32; M],
+    start: Instant,
+    old: Duration,
 }
 
-impl<const M: usize> Perjalanan<M> {
-    fn diam(di: [f32; M], lama: Duration, kini: Instant) -> Self {
-        Self { dari: di, ke: di, mulai: kini, lama }
+impl<const M: usize> Transition<M> {
+    fn quiet(at: [f32; M], old: Duration, current: Instant) -> Self {
+        Self { from: at, to: at, start: current, old }
     }
 
-    fn tuju(&mut self, ke: [f32; M], kini: Instant) {
-        if ke != self.ke {
-            (self.dari, self.ke, self.mulai) = (self.di(kini).0, ke, kini);
+    fn destination(&mut self, to: [f32; M], current: Instant) {
+        if !allowed_animation() {
+            *self = Self::quiet(to, self.old, current);
+        } else if to != self.to {
+            (self.from, self.to, self.start) = (self.at(current).0, to, current);
         }
     }
 
-    /// Letaknya pada `kini`, dan apakah sudah sampai.
-    fn di(&self, kini: Instant) -> ([f32; M], bool) {
-        let t = kini.saturating_duration_since(self.mulai).as_secs_f32() / self.lama.as_secs_f32();
-        if t >= 1. || self.dari == self.ke {
-            return (self.ke, true);
+    
+    fn at(&self, current: Instant) -> ([f32; M], bool) {
+        let t = current.saturating_duration_since(self.start).as_secs_f32() / self.old.as_secs_f32();
+        if t >= 1. || self.from == self.to {
+            return (self.to, true);
         }
-        let t = 1. - (1. - t).powi(4); // cepat di awal, melambat di akhir
-        (std::array::from_fn(|i| self.dari[i] + (self.ke[i] - self.dari[i]) * t), false)
+        let t = 1. - (1. - t).powi(4); 
+        (std::array::from_fn(|i| self.from[i] + (self.to[i] - self.from[i]) * t), false)
     }
 }
 
-type Susun<S> = Box<dyn FnOnce(Option<S>, &mut Window) -> (AnyElement, S)>;
+type Layout<S> = Box<dyn FnOnce(Option<S>, &mut Window) -> (AnyElement, S)>;
 
-/// Elemen yang mengingat `S` selama masih tampil, dan disusun ulang di setiap bingkai.
-pub(super) struct Ingat<S> {
+
+pub(super) struct Remember<S> {
     id: ElementId,
-    susun: Option<Susun<S>>,
+    layout: Option<Layout<S>>,
 }
 
-impl<S: 'static> IntoElement for Ingat<S> {
+impl<S: 'static> IntoElement for Remember<S> {
     type Element = Self;
 
     fn into_element(self) -> Self {
@@ -66,7 +87,7 @@ impl<S: 'static> IntoElement for Ingat<S> {
     }
 }
 
-impl<S: 'static> Element for Ingat<S> {
+impl<S: 'static> Element for Remember<S> {
     type RequestLayoutState = AnyElement;
     type PrepaintState = ();
 
@@ -79,124 +100,129 @@ impl<S: 'static> Element for Ingat<S> {
     }
 
     fn request_layout(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, AnyElement) {
-        let susun = self.susun.take().expect("disusun sekali per bingkai");
-        window.with_element_state(id.expect("selalu punya id"), |lama, window| {
-            let (mut isi, baru) = susun(lama, window);
-            ((isi.request_layout(window, cx), isi), baru)
+        let layout = self.layout.take().expect("disusun sekali per bingkai");
+        window.with_element_state(id.expect("selalu punya id"), |old, window| {
+            let (mut content, new) = layout(old, window);
+            ((content.request_layout(window, cx), content), new)
         })
     }
 
-    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, isi: &mut AnyElement, window: &mut Window, cx: &mut App) {
-        isi.prepaint(window, cx);
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, content: &mut AnyElement, window: &mut Window, cx: &mut App) {
+        content.prepaint(window, cx);
     }
 
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, isi: &mut AnyElement, _: &mut (), window: &mut Window, cx: &mut App) {
-        isi.paint(window, cx);
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, content: &mut AnyElement, _: &mut (), window: &mut Window, cx: &mut App) {
+        content.paint(window, cx);
     }
 }
 
-/// Elemen yang disusun dari angka yang selalu bergerak halus ke `ke`. `awal` adalah letaknya saat pertama
-/// kali tampil; None berarti langsung di tujuan, sehingga yang bergerak hanya perubahan sesudahnya.
-pub(super) fn bergerak<E: IntoElement, const M: usize>(
-    id: impl Into<ElementId>, awal: Option<[f32; M]>, ke: [f32; M], lama: Duration, susun: impl FnOnce([f32; M]) -> E + 'static,
-) -> Ingat<impl Copy + 'static> {
-    let susun: Susun<Perjalanan<M>> = Box::new(move |s, window| {
-        let kini = Instant::now();
-        let mut s = s.unwrap_or_else(|| Perjalanan::diam(awal.filter(|_| boleh_gerak()).unwrap_or(ke), lama, kini));
-        if boleh_gerak() { s.tuju(ke, kini) } else { s = Perjalanan::diam(ke, lama, kini) }
-        let (nilai, sampai) = s.di(kini);
-        if !sampai {
+
+
+pub(super) fn moving<E: IntoElement, const M: usize>(
+    id: impl Into<ElementId>, cursor: Option<[f32; M]>, to: [f32; M], old: Duration, layout: impl FnOnce([f32; M]) -> E + 'static,
+) -> Remember<impl Copy + 'static> {
+    let layout: Layout<Transition<M>> = Box::new(move |s, window| {
+        let current = Instant::now();
+        let mut s = s.unwrap_or_else(|| Transition::quiet(cursor.unwrap_or(to), old, current));
+        s.destination(to, current);
+        let (value, until) = s.at(current);
+        if !until {
             window.request_animation_frame();
         }
-        (susun(nilai).into_any_element(), s)
+        (layout(value).into_any_element(), s)
     });
-    Ingat { id: id.into(), susun: Some(susun) }
+    Remember { id: id.into(), layout: Some(layout) }
 }
 
-pub(super) struct Lipatan {
-    gerak: Perjalanan<1>,
-    /// Tinggi isinya, diukur setiap kali digambar.
-    tinggi: Rc<Cell<f32>>,
+pub(super) struct Fold {
+    animation: Transition<1>,
+    
+    height: Rc<Cell<f32>>,
 }
 
-/// Isi yang membuka dan menutup setinggi isinya. `baru` jika memang baru saja dibuka atau ditutup; kalau
-/// tidak, isinya langsung tampil. Dengan `gulir`, daftarnya ikut bergulir supaya yang dibuka terlihat.
-pub(super) fn lipatan(id: impl Into<ElementId>, terbuka: bool, baru: bool, gulir: Option<Gulir>, isi: impl IntoElement) -> Ingat<Lipatan> {
-    let isi = div().flex_none().flex().flex_col().child(isi);
-    let ke = if terbuka { 1. } else { 0. };
-    let susun: Susun<Lipatan> = Box::new(move |s, window| {
-        let kini = Instant::now();
-        let awal = if baru && boleh_gerak() { 1. - ke } else { ke };
-        let mut s = s.unwrap_or_else(|| Lipatan { gerak: Perjalanan::diam([awal], CEPAT, kini), tinggi: Rc::default() });
-        if boleh_gerak() { s.gerak.tuju([ke], kini) } else { s.gerak = Perjalanan::diam([ke], CEPAT, kini) }
-        let ([t], sampai) = s.gerak.di(kini);
-        let luar = div().flex_none().flex().flex_col().child(isi);
-        if sampai && terbuka {
-            return (luar.into_any_element(), s); // tingginya kembali mengikuti isi
+
+
+pub(super) fn fold(id: impl Into<ElementId>, open: bool, new: bool, scroll: Option<Scroll>, content: impl IntoElement) -> Remember<Fold> {
+    let content = div().flex_none().flex().flex_col().child(content);
+    let to = if open { 1. } else { 0. };
+    let layout: Layout<Fold> = Box::new(move |s, window| {
+        let current = Instant::now();
+        let cursor = if new && allowed_animation() { 1. - to } else { to };
+        let mut s = s.unwrap_or_else(|| Fold { animation: Transition::quiet([cursor], FAST, current), height: Rc::default() });
+        s.animation.destination([to], current);
+        let ([t], until) = s.animation.at(current);
+        let outside = div().flex_none().flex().flex_col().child(content);
+        if until && open {
+            return (outside.into_any_element(), s); 
         }
-        if !sampai {
+        if !until {
             window.request_animation_frame();
         }
-        let (tinggi, ukur) = (s.tinggi.get() * t, s.tinggi.clone());
-        let luar = luar.overflow_hidden().h(px(tinggi)).opacity(t).on_children_prepainted(move |daerah, _, _| {
-            let Some(d) = daerah.first() else { return };
-            ukur.set(d.size.height.into());
-            if let Some(g) = gulir.as_ref().filter(|_| terbuka) {
-                g.tampakkan(d.top(), d.top() + px(tinggi));
+        let (height, measure) = (s.height.get() * t, s.height.clone());
+        let outside = outside.overflow_hidden().h(px(height)).opacity(t).on_children_prepainted(move |area, _, _| {
+            let Some(d) = area.first() else { return };
+            measure.set(d.size.height.into());
+            if let Some(g) = scroll.as_ref().filter(|_| open) {
+                g.reveal(d.top(), d.top() + px(height));
             }
         });
-        (luar.into_any_element(), s)
+        (outside.into_any_element(), s)
     });
-    Ingat { id: id.into(), susun: Some(susun) }
+    Remember { id: id.into(), layout: Some(layout) }
 }
 
-/// Id baris yang punya `lipatan`, supaya panah dan centangnya tidak tertukar saat urutan daftarnya berubah.
-pub(super) fn baris_dari(lipatan: &ElementId) -> ElementId {
-    ElementId::NamedChild(Box::new(lipatan.clone()), "baris".into())
+
+pub(super) fn row_from(fold: &ElementId) -> ElementId {
+    ElementId::NamedChild(Box::new(fold.clone()), "baris".into())
 }
 
-/// Isi yang baru muncul bergeser dari `arah` ke tempatnya.
-pub(super) fn masuk(id: impl Into<ElementId>, arah: (f32, f32), d: Div) -> AnyElement {
-    if !boleh_gerak() {
+
+pub(super) fn enter(id: impl Into<ElementId>, direction: (f32, f32), d: Div) -> AnyElement {
+    if !allowed_animation() {
         return d.into_any_element();
     }
-    d.with_animation(id, Animation::new(HALAMAN).with_easing(ease_out_quint()), move |d, t| {
-        d.relative().left(px(arah.0 * (1. - t))).top(px(arah.1 * (1. - t))).opacity(t)
+    d.with_animation(id, Animation::new(PAGE).with_easing(ease_out_quint()), move |d, t| {
+        d.relative().left(px(direction.0 * (1. - t))).top(px(direction.1 * (1. - t))).opacity(t)
     })
     .into_any_element()
 }
 
-/// Masuk ke rincian datang dari kanan, kembali datang dari kiri, dan antar menu mengikuti urutannya.
-pub(super) fn arah(dari: Layar, ke: Layar) -> (f32, f32) {
-    let urutan = |l: Layar| MENU.iter().position(|m| m.0 == l.induk());
-    if dari != ke && ke.induk() == dari {
+
+pub(super) fn direction(from: Screen, to: Screen) -> (f32, f32) {
+    let order = |l: Screen| MENU.iter().position(|m| m.0 == l.parent());
+    if from != to && to.parent() == from {
         (18., 0.)
-    } else if dari != ke && dari.induk() == ke {
+    } else if from != to && from.parent() == to {
         (-18., 0.)
-    } else if urutan(ke) >= urutan(dari) {
+    } else if order(to) >= order(from) {
         (0., 10.)
     } else {
         (0., -10.)
     }
 }
 
-impl Jendela {
-    /// Tandai sebuah lipatan baru dibuka atau ditutup. Isinya tetap digambar sampai selesai menutup.
-    pub(super) fn lipat(&mut self, id: ElementId, cx: &mut Context<Self>) {
-        let kini = Instant::now();
-        self.dilipat.insert(id.clone(), kini);
-        Self::setelah_gerak(cx, move |s| {
-            if s.dilipat.get(&id) == Some(&kini) {
-                s.dilipat.remove(&id);
+impl AppWindow {
+    
+    pub(super) fn fold(&mut self, id: ElementId, cx: &mut Context<Self>) {
+        if !allowed_animation() || self.keyboard {
+            self.collapsed.remove(&id);
+            cx.notify();
+            return;
+        }
+        let current = Instant::now();
+        self.collapsed.insert(id.clone(), current);
+        Self::after_animation(cx, move |s| {
+            if s.collapsed.get(&id) == Some(&current) {
+                s.collapsed.remove(&id);
             }
         });
     }
 
-    /// Jalankan sesudah gerak pendek selesai, lalu gambar ulang.
-    pub(super) fn setelah_gerak(cx: &mut Context<Self>, f: impl FnOnce(&mut Self) + 'static) {
-        cx.spawn(async move |ini, cx| {
-            cx.background_executor().timer(CEPAT + Duration::from_millis(60)).await;
-            let _ = ini.update(cx, |s, cx| {
+    
+    pub(super) fn after_animation(cx: &mut Context<Self>, f: impl FnOnce(&mut Self) + 'static) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FAST + Duration::from_millis(60)).await;
+            let _ = this.update(cx, |s, cx| {
                 f(s);
                 cx.notify();
             });
@@ -207,36 +233,52 @@ impl Jendela {
 }
 
 #[cfg(test)]
-mod uji {
-    use super::{Duration, Instant, Layar, MENU, Perjalanan, arah};
+mod test {
+    use super::{Duration, Instant, Screen, MENU, Transition, direction};
 
     #[test]
-    fn gerak_berbalik_dari_tempat_terakhir_dan_selalu_sampai() {
+    fn animation_reversed_from_place_last_and_always_until() {
         let t0 = Instant::now();
         let ms = |n| t0 + Duration::from_millis(n);
-        let mut g = Perjalanan::diam([0., 10.], Duration::from_millis(200), t0);
-        assert_eq!(g.di(ms(50)), ([0., 10.], true)); // diam: tidak meminta bingkai baru
-        g.tuju([1., 0.], t0);
-        let ([a, b], sampai) = g.di(ms(60));
-        assert!((0.5..1.).contains(&a) && (0. ..5.).contains(&b) && !sampai);
-        // berbalik di tengah jalan tidak melompat
-        g.tuju([0., 10.], ms(60));
-        assert_eq!(g.di(ms(60)).0, [a, b]);
-        assert!(g.di(ms(100)).0[0] < a);
-        assert_eq!(g.di(ms(260)), ([0., 10.], true));
-        // tujuan yang sama tidak mengulang geraknya
-        g.tuju([0., 10.], ms(300));
-        assert_eq!(g.di(ms(300)), ([0., 10.], true));
+        let mut g = Transition::quiet([0., 10.], Duration::from_millis(200), t0);
+        assert_eq!(g.at(ms(50)), ([0., 10.], true)); 
+        g.destination([1., 0.], t0);
+        let ([a, b], until) = g.at(ms(60));
+        assert!((0.5..1.).contains(&a) && (0. ..5.).contains(&b) && !until);
+        
+        g.destination([0., 10.], ms(60));
+        assert_eq!(g.at(ms(60)).0, [a, b]);
+        assert!(g.at(ms(100)).0[0] < a);
+        assert_eq!(g.at(ms(260)), ([0., 10.], true));
+        
+        g.destination([0., 10.], ms(300));
+        assert_eq!(g.at(ms(300)), ([0., 10.], true));
     }
 
     #[test]
-    fn arah_mengikuti_letak_halaman() {
-        use Layar::*;
-        assert!(arah(Developer, Jenis(1)).0 > 0. && arah(Jenis(1), Developer).0 < 0.);
-        assert!(arah(Utama, Rincian(1)).0 > 0. && arah(Tindakan(3), Riwayat).0 < 0.);
-        assert!(arah(Utama, Sampah).1 > 0. && arah(Setelan, Aplikasi).1 < 0.);
-        // dari hasil di Overview langsung ke satu tindakan: menunya ikut turun
-        assert!(arah(Utama, Tindakan(3)).1 > 0.);
-        assert!(MENU.iter().all(|m| m.0.induk() == m.0));
+    fn reduce_motion_finishing_animation_which_ongoing() {
+        let t = Instant::now();
+        let mut g = Transition::quiet([0.], super::CALM, t);
+        g.destination([1.], t);
+        let current = t + super::FAST;
+        assert!(!g.at(current).1);
+        let previous = super::ANIMATION.replace(false);
+        g.destination([1.], current);
+        let outcome = g.at(current);
+        g.destination([2.], current);
+        super::ANIMATION.set(previous);
+        assert_eq!(outcome, ([1.], true));
+        assert_eq!(g.at(current), ([2.], true));
+    }
+
+    #[test]
+    fn direction_following_placement_page() {
+        use Screen::*;
+        assert!(direction(Developer, Kind(1)).0 > 0. && direction(Kind(1), Developer).0 < 0.);
+        assert!(direction(Main, Detail(1)).0 > 0. && direction(Operation(3), History).0 < 0.);
+        assert!(direction(Main, Trash).1 > 0. && direction(Settings, AppEntry).1 < 0.);
+        
+        assert!(direction(Main, Operation(3)).1 > 0.);
+        assert!(MENU.iter().all(|m| m.0.parent() == m.0));
     }
 }

@@ -1,19 +1,19 @@
-//! Pengaman inti. Semua yang ada di sini tertanam di kode dan tidak bisa dimatikan lewat aturan.
+
 use crate::apps;
 use crate::big_files;
 use crate::git::{self, Status};
-use crate::language::Teks;
-use crate::rules::{Cek, Config, Kategori, Level};
-use crate::running::{self, cocokkan_proses, proses_berjalan, proses_di};
-use crate::scan::{Item, nilai_artefak};
+use crate::language::Text;
+use crate::rules::{Check, Config, Category, Level};
+use crate::running::{self, matches_process, process_running, process_at};
+use crate::scan::{Item, value_artifact};
 use crate::t;
 use crate::util::*;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-/// Kunci, data pribadi, dan data aplikasi inti: ditolak beserta seluruh isinya.
-const RAHASIA: &[&str] = &[
+
+const SECRET: &[&str] = &[
     ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".Trash", ".togok", ".togok-dev", ".claude",
     ".codex", ".zsh_sessions", ".oh-my-zsh", ".cups", ".git", "Desktop", "Documents", "Downloads", "Movies", "Music",
     "Pictures", "Public", "Applications", "Library/Keychains", "Library/Mail", "Library/Messages",
@@ -23,14 +23,14 @@ const RAHASIA: &[&str] = &[
     "Library/Application Support/com.apple.TCC", "Library/Application Support/CallHistoryDB",
 ];
 
-/// Cache yang berada di dalam folder pribadi. Hanya folder ini yang dibuka, tetangganya tetap ditolak.
-const CACHE_DI_RAHASIA: &[&str] = &["Movies/CapCut/User Data/Cache"];
 
-/// Proyek yang disimpan aplikasi sebagai folder: tidak boleh diambil, juga tidak satu file di dalamnya.
-const PROYEK_APLIKASI: &[&str] = &["Movies/CapCut/User Data/Projects"];
+const CACHE_AT_SECRET: &[&str] = &["Movies/CapCut/User Data/Cache"];
 
-/// Folder induk bersama: isinya boleh dinilai satu per satu, foldernya sendiri tidak boleh dipindah.
-const WADAH: &[&str] = &[
+
+const PROJECT_APP: &[&str] = &["Movies/CapCut/User Data/Projects"];
+
+
+const CONTAINER: &[&str] = &[
     "Library", "Library/Caches", "Library/Application Support", "Library/Containers", "Library/Group Containers",
     "Library/HTTPStorages", "Library/WebKit", "Library/Logs", "Library/LaunchAgents", "Library/Developer",
     "Library/Developer/Xcode", "Library/Developer/Xcode/DerivedData", "Library/Developer/Xcode/Archives",
@@ -39,214 +39,215 @@ const WADAH: &[&str] = &[
     ".m2", ".cargo", ".rustup", ".nvm", ".pyenv", ".vscode", ".cursor",
 ];
 
-/// Folder titik yang boleh dipindah utuh lewat aturan lokasi, tetapi tidak pernah dianggap sisa aplikasi.
-const BUKAN_SISA: &[&str] = &[".pub-cache", ".dartServer"];
 
-/// Alasan sebuah lokasi tidak pernah boleh dipindah, dinilai dari path-nya saja.
-/// Untuk pola dengan `*`, yang dinilai di sini hanya bagian sebelum bintang; hasil polanya
-/// dinilai lagi satu per satu sebelum dipindah.
-pub fn terlarang(home: &Path, p: &Path) -> Option<&'static str> {
-    let bintang = |s: &str| s.contains(['*', '?', '[']);
-    let tetap: PathBuf = p.components().take_while(|c| !bintang(&c.as_os_str().to_string_lossy())).collect();
-    let berpola = tetap.components().count() < p.components().count();
-    if di_dalam(home, &tetap) {
+const NOT_LEFTOVER: &[&str] = &[".pub-cache", ".dartServer"];
+
+
+
+
+pub fn forbidden(home: &Path, p: &Path) -> Option<&'static str> {
+    let star = |s: &str| s.contains(['*', '?', '[']);
+    let stays: PathBuf = p.components().take_while(|c| !star(&c.as_os_str().to_string_lossy())).collect();
+    let patterned = stays.components().count() < p.components().count();
+    if at_inside(home, &stays) {
         return Some("the home folder or its parent");
     }
-    if CACHE_DI_RAHASIA.iter().any(|c| di_dalam(&tetap, &home.join(c))) {
+    if CACHE_AT_SECRET.iter().any(|c| at_inside(&stays, &home.join(c))) {
         return None;
     }
-    let rahasia = |r: &&str| {
+    let secret = |r: &&str| {
         let r = home.join(r);
-        di_dalam(&tetap, &r) || (!berpola && di_dalam(&r, &tetap))
+        at_inside(&stays, &r) || (!patterned && at_inside(&r, &stays))
     };
-    if RAHASIA.iter().any(rahasia) {
+    if SECRET.iter().any(secret) {
         return Some("keys, settings, or personal data");
     }
-    if !berpola && WADAH.iter().any(|w| di_dalam(&home.join(w), &tetap)) {
+    if !patterned && CONTAINER.iter().any(|w| at_inside(&home.join(w), &stays)) {
         return Some("a shared parent folder, not its contents");
     }
     None
 }
 
-/// Bagian dari proyek yang disimpan sebuah aplikasi, misalnya draf CapCut.
-pub fn proyek_aplikasi(home: &Path, p: &Path) -> bool {
-    PROYEK_APLIKASI.iter().any(|x| di_dalam(p, &home.join(x)))
+
+pub fn project_app(home: &Path, p: &Path) -> bool {
+    PROJECT_APP.iter().any(|x| at_inside(p, &home.join(x)))
 }
 
-/// Nama folder titik di home yang tidak pernah dianggap sisa aplikasi.
-pub fn titik_dilarang(n: &str) -> bool {
-    RAHASIA.iter().chain(WADAH).chain(BUKAN_SISA).any(|x| x.eq_ignore_ascii_case(n))
+
+pub fn point_forbidden(n: &str) -> bool {
+    SECRET.iter().chain(CONTAINER).chain(NOT_LEFTOVER).any(|x| x.eq_ignore_ascii_case(n))
 }
 
-/// Teks alasan jika item TIDAK boleh dipindah; None jika lolos. Dicek ulang tepat sebelum aksi.
-pub fn alasan_tolak(item: &Item, cfg: &Config) -> Option<Teks> {
+
+pub fn reason_reject(item: &Item, cfg: &Config) -> Option<Text> {
     let p = &item.path;
-    let tolak = |s: &'static str| Some(Teks::kunci(s, vec![]));
-    if item.level == Level::Catatan {
-        return tolak("info only");
+    let reject = |s: &'static str| Some(Text::key(s, vec![]));
+    if item.level == Level::Note {
+        return reject("info only");
     }
-    if !p.is_absolute() || ada_titik_dua(p) {
-        return tolak("path is not absolute");
+    if !p.is_absolute() || exists_point_two(p) {
+        return reject("path is not absolute");
     }
-    let Ok(meta) = fs::symlink_metadata(p) else { return tolak("no longer exists") };
+    let Ok(meta) = fs::symlink_metadata(p) else { return reject("no longer exists") };
     if meta.file_type().is_symlink() {
-        return tolak("symlink");
+        return reject("symlink");
     }
-    let asli = nyata(p);
-    if !p.parent().is_some_and(|i| di_dalam(&asli, &nyata(i))) {
-        return tolak("the path leads somewhere else");
+    let pristine = real(p);
+    if !p.parent().is_some_and(|i| at_inside(&pristine, &real(i))) {
+        return reject("the path leads somewhere else");
     }
-    if di_dalam(&cfg.home, &asli) {
-        return tolak("the home folder or its parent");
+    if at_inside(&cfg.home, &pristine) {
+        return reject("the home folder or its parent");
     }
-    if let Some(s) = cfg.kecuali.alasan(p) {
+    if let Some(s) = cfg.except.reason(p) {
         return Some(s);
     }
-    let di_dev = di_dalam(&asli, &cfg.dev_root);
-    if di_dalam(&cfg.dev_root, &asli) {
-        return tolak("a shared parent folder, not its contents");
+    let project = cfg.project.current();
+    let at_dev = project.at_inside_root(&pristine);
+    if project.loading_root(&pristine) {
+        return reject("a shared parent folder, not its contents");
     }
-    // dev_root boleh berada di ~/Documents, jadi daftar terlarang hanya berlaku di luarnya
-    // bundel di ~/Applications, satu file pengaturan, dan satu file besar punya syarat sendiri yang lebih sempit
-    let bundel = item.kategori == Kategori::App && apps::bundel_sah(&asli, cfg);
-    let berkas = item.kategori == Kategori::Besar && big_files::lokasi_sah(&asli, cfg);
-    let khusus = bundel || berkas || (item.kategori == Kategori::App && apps::pengaturan_sah(p, cfg));
-    if !di_dev && !khusus && let Some(s) = terlarang(&cfg.home, &asli) {
-        return tolak(s);
+    
+    
+    let bundle = item.category == Category::App && apps::bundle_valid(&pristine, cfg);
+    let file = item.category == Category::Big && big_files::location_valid(&pristine, cfg);
+    let special = bundle || file || (item.category == Category::App && apps::preferences_valid(p, cfg));
+    if !at_dev && !special && let Some(s) = forbidden(&cfg.home, &pristine) {
+        return reject(s);
     }
-    let lokasi_sah = match item.kategori {
-        Kategori::Dev | Kategori::Active | Kategori::Project => di_dev,
-        Kategori::Leftover => crate::leftovers::lokasi_sah(p, cfg),
-        Kategori::App => khusus || (di_dalam(&asli, &cfg.home) && apps::data_sah(p, cfg)),
-        Kategori::Besar => berkas,
-        // pola umum untuk aplikasi cocok dengan semua cache, jadi pemiliknya harus masih terpasang
-        k => !di_dev && di_dalam(&asli, &cfg.home) && cfg.lokasi_untuk(p, k).is_some_and(|l| l.cek != Some(Cek::AplikasiTerpasang) || apps::cache_sah(p, cfg)),
+    let location_valid = match item.category {
+        Category::Dev | Category::Active | Category::Project => at_dev,
+        Category::Leftover => crate::leftovers::location_valid(p, cfg),
+        Category::App => special || (at_inside(&pristine, &cfg.home) && apps::data_valid(p, cfg)),
+        Category::Big => file,
+        
+        k => !at_dev && at_inside(&pristine, &cfg.home) && cfg.location_for(p, k).is_some_and(|l| l.check != Some(Check::AppInstalled) || apps::cache_valid(p, cfg)),
     };
-    if !lokasi_sah {
-        return tolak("outside the allowed locations");
+    if !location_valid {
+        return reject("outside the allowed locations");
     }
-    if let Some(l) = cfg.lokasi_untuk(p, item.kategori) {
-        let hari = umur_hari(p);
-        if hari < l.hari {
-            return Some(t!("changed {0} days ago, may still be needed", hari));
+    if let Some(l) = cfg.location_for(p, item.category) {
+        let days = age_days(p);
+        if days < l.days {
+            return Some(t!("changed {0} days ago, may still be needed", days));
         }
     }
-    // SAFETY: getuid tidak pernah gagal.
+    
     if meta.uid() != unsafe { libc::getuid() } {
-        return tolak("not owned by you (needs root)");
+        return reject("not owned by you (needs root)");
     }
-    for l in &cfg.dilindungi {
-        if di_dalam(l, &asli) {
-            return tolak("contains a protected folder");
+    for l in &project.protected {
+        if at_inside(l, &pristine) {
+            return reject("contains a protected folder");
         }
-        if di_dalam(&asli, l) {
-            let boleh = item.kategori == Kategori::Active
-                && cfg.aktif.iter().any(|a| di_dalam(&asli, a))
-                && cfg.aturan.artefak.iter().any(|a| a.aktif && a.cocok(p))
-                && git::status(p) == Status::Diabaikan;
-            if !boleh {
-                return tolak("protected folder");
+        if at_inside(&pristine, l) {
+            let allowed = item.category == Category::Active
+                && project.allowed_build(&pristine)
+                && cfg.rule.artifact.iter().any(|a| a.active && a.matches(p))
+                && git::status(p) == Status::Ignored;
+            if !allowed {
+                return reject("protected folder");
             }
         }
     }
-    match item.kategori {
-        Kategori::Dev if cfg.aturan.nama_artefak(&nama(p)) && !dari_tambahan(p, cfg) => {
-            if nilai_artefak(p, cfg).is_none() {
-                return tolak("changed since the scan (now tracked by git, or no longer build output)");
+    match item.category {
+        Category::Dev if cfg.rule.name_artifact(&name(p)) && !from_extra(p, cfg) => {
+            if value_artifact(p, cfg).is_none() {
+                return reject("changed since the scan (now tracked by git, or no longer build output)");
             }
         }
-        Kategori::Dev if !dari_tambahan(p, cfg) => return tolak("not a known build folder"),
-        Kategori::Dev if git::status(p) == Status::Terlacak => return tolak("tracked by git"),
+        Category::Dev if !from_extra(p, cfg) => return reject("not a known build folder"),
+        Category::Dev if git::status(p) == Status::Tracked => return reject("tracked by git"),
         _ => {}
     }
-    if (matches!(item.kategori, Kategori::Leftover | Kategori::Project) || (item.kategori == Kategori::App && !khusus))
-        && let Some(w) = worktree_dilindungi(p, cfg)
+    if (matches!(item.category, Category::Leftover | Category::Project) || (item.category == Category::App && !special))
+        && let Some(w) = worktree_protected(p, cfg)
     {
-        return Some(t!("contains a worktree of a protected project: {0}", cfg.singkat(&w)));
+        return Some(t!("contains a worktree of a protected project: {0}", cfg.short(&w)));
     }
-    // yang sudah ditandai berisiko dipilih dengan sadar; selain itu keadaannya berubah sejak dipindai
-    if item.kategori == Kategori::Project
-        && !item.berisiko
-        && let Some(m) = git::masalah(p, cfg).into_iter().next()
+    
+    if item.category == Category::Project
+        && !item.at_risk
+        && let Some(m) = git::problem(p, cfg).into_iter().next()
     {
         return Some(m);
     }
-    pemakai(item, cfg, &proses_berjalan).unwrap_or_else(Some)
+    user(item, cfg, &process_running).unwrap_or_else(Some)
 }
 
-/// Program yang sedang memakai item ini, atau Err jika tidak bisa diperiksa.
-fn pemakai(item: &Item, cfg: &Config, berjalan: &dyn Fn(&[String]) -> Option<String>) -> Result<Option<Teks>, Teks> {
+
+fn user(item: &Item, cfg: &Config, running: &dyn Fn(&[String]) -> Option<String>) -> Result<Option<Text>, Text> {
     let p = &item.path;
-    if !item.proses.is_empty()
-        && let Some(j) = berjalan(&item.proses)
+    if !item.process.is_empty()
+        && let Some(j) = running(&item.process)
     {
         return Ok(Some(t!("in use by {0}", j)));
     }
-    for x in &item.proses {
-        if let Some(j) = running::dari_bundel(x)? {
+    for x in &item.process {
+        if let Some(j) = running::from_bundle(x)? {
             return Ok(Some(t!("in use by {0}", j)));
         }
     }
-    let folder = match item.kategori {
-        Kategori::Dev | Kategori::Active => p.parent().unwrap_or(p).to_path_buf(),
-        // aplikasi yang terbuka tidak selalu sedang membuka cache-nya, jadi seluruh folder datanya dilihat
-        Kategori::Junk => folder_data(p, cfg).unwrap_or(p.clone()),
+    let folder = match item.category {
+        Category::Dev | Category::Active => p.parent().unwrap_or(p).to_path_buf(),
+        
+        Category::Junk => folder_data(p, cfg).unwrap_or(p.clone()),
         _ => p.clone(),
     };
-    let file_dibuka = match item.kategori {
-        Kategori::Cache | Kategori::Leftover | Kategori::Junk | Kategori::Besar => true,
-        Kategori::App => !apps::bundel_sah(&nyata(p), cfg),
+    let file_opened = match item.category {
+        Category::Cache | Category::Leftover | Category::Junk | Category::Big => true,
+        Category::App => !apps::bundle_valid(&real(p), cfg),
         _ => false,
     };
-    Ok(proses_di(&folder, file_dibuka)?.map(|s| t!("a process is working in this folder: {0}", s)))
+    Ok(process_at(&folder, file_opened)?.map(|s| t!("a process is working in this folder: {0}", s)))
 }
 
-/// Isi `dipakai` di setiap item. Yang tidak bisa diperiksa dibiarkan: semuanya dinilai lagi tepat
-/// sebelum dipindah.
-pub fn tandai_terpakai<'a>(items: impl IntoIterator<Item = &'a mut Item>, cfg: &Config) {
-    running::potret_baru();
-    let berjalan = std::cell::LazyCell::new(running::daftar);
+
+
+pub fn mark_used<'a>(items: impl IntoIterator<Item = &'a mut Item>, cfg: &Config) {
+    running::snapshot_new();
+    let running = std::cell::LazyCell::new(running::list);
     for i in items {
-        let bisa = i.level != Level::Catatan;
-        i.dipakai = bisa.then(|| pemakai(i, cfg, &|pola| cocokkan_proses(&berjalan, pola)).ok().flatten()).flatten();
+        let can = i.level != Level::Note;
+        i.used = can.then(|| user(i, cfg, &|pattern| matches_process(&running, pattern)).ok().flatten()).flatten();
     }
 }
 
-/// `~/Library/Application Support/<aplikasi>` yang memuat path ini.
+
 pub fn folder_data(p: &Path, cfg: &Config) -> Option<PathBuf> {
-    let induk = cfg.home.join("Library/Application Support");
-    Some(induk.join(p.strip_prefix(&induk).ok()?.components().next()?))
+    let parent = cfg.home.join("Library/Application Support");
+    Some(parent.join(p.strip_prefix(&parent).ok()?.components().next()?))
 }
 
-fn dari_tambahan(p: &Path, cfg: &Config) -> bool {
-    cfg.dev_tambahan.iter().any(|t| cfg.dev_root.join(&t.path) == p)
+fn from_extra(p: &Path, cfg: &Config) -> bool {
+    cfg.dev_extra.iter().any(|t| t.path == p)
 }
 
-/// Worktree git milik proyek yang dilindungi di dalam folder, sampai 6 tingkat.
-pub fn worktree_dilindungi(folder: &Path, cfg: &Config) -> Option<PathBuf> {
-    let dasar = folder.components().count();
-    let mut temu = None;
-    jelajah(folder, |akar, dirs, files| {
-        if temu.is_some() {
+
+pub fn worktree_protected(folder: &Path, cfg: &Config) -> Option<PathBuf> {
+    let (base, project) = (folder.components().count(), cfg.project.current());
+    let mut found = None;
+    walk(folder, |root, dirs, files| {
+        if found.is_some() {
             return vec![];
         }
         if files.iter().any(|f| f == ".git") {
-            let dilindungi = match fs::read(akar.join(".git")) {
-                Err(_) => true, // tidak bisa dipastikan: anggap dilindungi
+            let protected = match fs::read(root.join(".git")) {
+                Err(_) => true, 
                 Ok(b) => String::from_utf8_lossy(&b).trim().strip_prefix("gitdir:").is_some_and(|t| {
-                    let tujuan = nyata(&akar.join(t.trim()));
-                    cfg.dilindungi.iter().any(|l| di_dalam(&tujuan, l))
+                    let target = real(&root.join(t.trim()));
+                    project.protected.iter().any(|l| at_inside(&target, l))
                 }),
             };
-            if dilindungi {
-                temu = Some(akar.to_path_buf());
+            if protected {
+                found = Some(root.to_path_buf());
                 return vec![];
             }
         }
-        if akar.components().count() - dasar >= 6 {
+        if root.components().count() - base >= 6 {
             return vec![];
         }
         dirs.into_iter().filter(|d| d != ".git" && d != "node_modules").collect()
     });
-    temu
+    found
 }

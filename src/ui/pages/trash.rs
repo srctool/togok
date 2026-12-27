@@ -1,78 +1,83 @@
-//! Trash: isi Trash macOS dan tombol untuk mengosongkannya.
+
 use super::*;
 
-const IZIN_AUTOMATION: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation";
 
-/// "12 items, 3 GB". Ukuran yang tidak diketahui Finder tidak dihitung, dan itu disebut.
-fn ringkas(benda: &[Benda]) -> Teks {
-    let total: u64 = benda.iter().filter_map(|b| b.ukuran).sum();
-    let lengkap = benda.iter().all(|b| b.ukuran.is_some());
-    match (lengkap, total) {
-        (true, _) => t!("{0}, {1}", item(benda.len()), ukuran_ui(total)),
-        (false, 0) => item(benda.len()),
-        (false, _) => t!("{0}, more than {1}", item(benda.len()), ukuran_ui(total)),
+fn brief(entry: &[TrashItem]) -> Text {
+    let total: u64 = entry.iter().filter_map(|b| b.size).sum();
+    let complete = entry.iter().all(|b| b.size.is_some());
+    match (complete, total) {
+        (true, _) => t!("{0}, {1}", item(entry.len()), size_ui(total)),
+        (false, 0) => item(entry.len()),
+        (false, _) => t!("{0}, more than {1}", item(entry.len()), size_ui(total)),
     }
 }
 
-impl Jendela {
-    pub(in crate::ui) fn sampah(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
-        let melihat = self.pusat.melihat_sampah();
-        let k = self.pusat.lihat();
-        let isi = match &k.sampah {
-            None => return self.memuat(p, t!("Looking in the Trash...")),
-            Some(Err(Galat::Dilarang)) => return Self::sampah_tertutup(p),
-            Some(Err(Galat::Lain(s))) => return components::kosong(p, t!("The Trash could not be opened: {0}", s.clone())),
-            Some(Ok(isi)) if isi.is_empty() => return components::kosong(p, t!("The Trash is empty.")),
-            Some(Ok(isi)) => isi,
+impl AppWindow {
+    pub(in crate::ui) fn trash(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let seeing = self.hub.seeing_trash();
+        let k = self.hub.view();
+        let content = match &k.trash {
+            Some(Ok(content)) if !content.is_empty() => content,
+            None => return self.loading(p, t!("Looking in the Trash…")),
+            Some(_) if seeing => return self.loading(p, t!("Checking Finder Trash…")),
+            Some(outcome) => {
+                let message = match outcome {
+                    Err(Error::Forbidden) => Self::trash_collapsed(p, cx),
+                    Err(Error::Other(s)) => components::state(p, "trash", t!("Couldn’t open Finder Trash"), s.clone()),
+                    Ok(_) => components::state(p, "trash", t!("Finder Trash is empty"), t!("Items moved to the Trash in Finder will appear here.")),
+                };
+                return message.child(components::button(p, "retry-trash", t!("Refresh"), true)
+                    .on_click(cx.listener(|s, _, _, _| s.hub.load_trash())));
+            }
         };
         div().flex().flex_col().text_sm()
             .child(
-                div().flex().items_center().gap_3().px_3().pb_1().text_size(px(11.)).text_color(p.redup)
+                div().flex().items_center().gap_3().px_3().pb_1().note().text_color(p.dim)
                     .child(div().flex_1().child(t!("Everything you moved to the Trash in Finder.").to_string()))
-                    .child(if melihat {
-                        self.pemutar(p, "melihat-trash")
+                    .child(if seeing {
+                        self.player(p, "view-trash")
                     } else {
-                        components::tautan(p, "segarkan-trash", t!("Refresh")).on_click(cx.listener(|s, _, _, _| s.pusat.muat_sampah())).into_any_element()
+                        components::link(p, "reload-trash", t!("Refresh")).on_click(cx.listener(|s, _, _, _| s.hub.load_trash())).into_any_element()
                     }),
             )
-            .children(isi.iter().map(|b| {
+            .children(content.iter().map(|b| {
                 div().flex_none().flex().items_center().gap_3().h(px(26.)).px_3()
-                    .child(div().flex_1().min_w_0().truncate().child(b.nama.clone()))
-                    .child(match b.ukuran {
-                        Some(u) => components::ukuran(u),
-                        None => div().flex_none().text_size(px(11.)).text_color(p.redup).child(t!("size unknown").to_string()),
+                    .child(div().flex_1().min_w_0().truncate().child(b.name.clone()))
+                    .child(match b.size {
+                        Some(u) => components::size(u),
+                        None => div().flex_none().note().text_color(p.dim).child(t!("size unknown").to_string()),
                     })
             }))
     }
 
-    /// macOS belum mengizinkan; hanya pengguna yang bisa mengubahnya.
-    fn sampah_tertutup(p: &Palet) -> Div {
-        components::kosong(p, t!("macOS does not let Togok see the Trash yet.")).flex().flex_col().items_center().gap_2()
-            .child(div().max_w(px(380.)).text_size(px(11.)).child(t!("Turn on Finder under {0} in System Settings > Privacy & Security > Automation, then open this page again.", crate::channel::NAME).to_string()))
-            .child(components::tombol(p, "izin-trash", t!("Open Settings"), true).on_click(|_, _, cx| cx.open_url(IZIN_AUTOMATION)))
+    
+    fn trash_collapsed(p: &Palette, cx: &mut Context<Self>) -> Div {
+        components::state(p, "trash", t!("Finder access required"),
+            t!("To list and empty Trash, enable Finder under {0} in Privacy & Security → Automation. The list refreshes when you return.", crate::channel::NAME))
+            .child(components::button(p, "permission-trash", t!("Open Settings"), true).on_click(cx.listener(|s, _, _, cx| s.open_permission(Permission::Finder, cx))))
     }
 
-    pub(in crate::ui) fn bilah_sampah(&self, p: &Palet, cx: &mut Context<Self>) -> Option<Div> {
-        let isi = self.pusat.lihat().sampah.clone()?.ok().filter(|b| !b.is_empty())?;
-        let kerja = self.kerja();
-        let (bilah, bisa) = (components::bilah(p, ringkas(&isi)), kerja.is_none());
-        if kerja == Some(Kerja::KosongkanTrash) {
-            return Some(bilah.child(self.tombol_berjalan(p, "mengosongkan", sebutan(Kerja::KosongkanTrash))));
+    pub(in crate::ui) fn bar_trash(&self, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let content = self.hub.view().trash.clone()?.ok().filter(|b| !b.is_empty())?;
+        let job = self.job();
+        let (bar, can) = (components::bar(p, brief(&content)), job.is_none());
+        if job == Some(Job::EmptyTrash) {
+            return Some(bar.child(self.button_running(p, "mengosongkan", aliases(Job::EmptyTrash))));
         }
-        let tombol = components::tombol_isi(p, "kosongkan", t!("Empty Trash…"), p.merah, bisa);
-        Some(bilah.child(components::berangka(tombol, isi.len(), rgba(components::DI_ATAS_WARNA)).when(bisa, |d| {
-            d.on_click(cx.listener(move |s, _, _, cx| s.buka_dialog(Dialog::KosongkanTrash(isi.clone()), cx)))
+        let button = components::button_content(p, "kosongkan", t!("Empty Trash…"), p.red, can);
+        Some(bar.child(components::numeric(button, content.len(), rgba(components::AT_UP_COLOR)).when(can, |d| {
+            d.on_click(cx.listener(move |s, _, _, cx| s.open_dialog(Dialog::EmptyTrash(content.clone()), cx)))
         })))
     }
 
-    pub(in crate::ui) fn dialog_sampah(&self, isi: &[Benda]) -> IsiDialog {
-        IsiDialog {
-            judul: t!("Empty the Trash? {0}", ringkas(isi)),
-            ket: t!("This removes the files from disk. They cannot be restored."),
-            badan: vec![],
-            tombol: t!("Empty Trash…"),
-            batal: Some(t!("Cancel")),
-            bahaya: true,
+    pub(in crate::ui) fn dialog_trash(&self, content: &[TrashItem]) -> ContentDialog {
+        ContentDialog {
+            title: t!("Empty the Trash? {0}", brief(content)),
+            desc: t!("This removes the files from disk. They cannot be restored."),
+            body: vec![],
+            button: t!("Empty Trash…"),
+            cancel: Some(t!("Cancel")),
+            danger: true,
         }
     }
 }

@@ -1,9 +1,11 @@
 [package]
 name = "togok"
-version = "0.0.2"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99.0" # GitHub Actions installs exactly this version
 description = "Keeps a development Mac light: build output, caches, app leftovers, and big files"
+authors = ["Ibnul Mutaki"]
+license = "GPL-3.0-only"
 
 [features]
 # Local cargo builds, including --release, default to Togok Dev.
@@ -12,6 +14,7 @@ production = []
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 glob = "0.3"
+futures-channel = "0.3"
 # 0.3 butuh Rust yang lebih baru dari 1.99. runtime_shaders: shader dikompilasi saat
 # aplikasi dibuka, jadi Metal Toolchain tidak perlu dipasang.
 gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "runtime_shaders"] }
@@ -22,7 +25,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.9"
 
+[build-dependencies]
+cc = "1"
+
 [dev-dependencies]
+# Hanya untuk uji: jendela tanpa layar dengan klik dan pintasan tiruan.
+gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "runtime_shaders", "test-support"] }
 tempfile = "3"
 
 [profile.dev]
