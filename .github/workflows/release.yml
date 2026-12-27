@@ -42,7 +42,7 @@ jobs:
             targets: aarch64-apple-darwin x86_64-apple-darwin
             package: ./scripts/package-macos.sh
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       TARGETS: ${{ matrix.targets }}
     steps:
@@ -78,6 +78,7 @@ jobs:
           if [ -n "${DEV_ID_CERTIFICATE:-}" ]; then
             keychain=build.keychain-db
             security create-keychain -p "$DEV_ID_CERTIFICATE_PASSWORD" "$keychain"
+            security set-keychain-settings -lut 21600 "$keychain"
             security default-keychain -s "$keychain"
             security unlock-keychain -p "$DEV_ID_CERTIFICATE_PASSWORD" "$keychain"
             cert="$RUNNER_TEMP/identity.p12"
