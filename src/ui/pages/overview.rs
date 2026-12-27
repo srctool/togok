@@ -42,12 +42,12 @@ impl AppWindow {
         let below = div().flex_none().max_w(px(220.)).text_center().text_size(px(12.)).text_color(p.dim);
         let below = match outcome {
             Some(h) if !busy => {
-                let text = if h.count > 0 && h.failed.is_none() && h.via.is_empty() {
+                let text = if h.count > 0 && h.failed.is_none() && h.via.is_empty() && h.failed_items.is_empty() {
                     t!("Ready to restore or delete.").to_string()
                 } else {
                     title_outcome(Job::Clean, &h).unwrap_or_default()
                 };
-                below.child(text).children(skipped(p, &h))
+                below.child(text).children(detail(p, &h))
             }
             _ => match status {
                 OutcomeScan::Pending => below.child(t!("Choose Start scan to check your Mac. Your files stay in place.").to_string()),
@@ -132,7 +132,7 @@ impl AppWindow {
         let k = self.hub.view();
         let busy = k.job.as_ref().map(|(j, s)| (*j, s.clone()));
         let outcome = k.outcome.as_ref().filter(|(j, _)| self.done && *j == Job::Clean).map(|(_, h)| (h.count, h.size));
-        let partial = k.outcome.as_ref().is_some_and(|(_, h)| !h.via.is_empty() || h.failed.is_some());
+        let partial = k.outcome.as_ref().is_some_and(|(_, h)| !h.via.is_empty() || !h.failed_items.is_empty() || h.failed.is_some());
         let done = if partial { p.yellow } else { p.green };
         drop(k);
         let selected = self.selected;

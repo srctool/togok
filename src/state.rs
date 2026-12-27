@@ -45,6 +45,9 @@ pub struct Outcome {
     pub size: u64,
     
     pub via: Vec<(String, Text)>,
+    
+    pub failed_items: Vec<(String, Text)>,
+    
     pub failed: Option<Text>,
     
     pub free: Option<(u64, u64)>,
@@ -59,6 +62,7 @@ impl Outcome {
         self.count += h.count;
         self.size += h.size;
         self.via.extend(h.via);
+        self.failed_items.extend(h.failed_items);
         self.failed = self.failed.take().or(h.failed);
     }
 }
@@ -416,7 +420,7 @@ impl Hub {
                         h.size += recover.iter().map(|x| x.size).sum::<u64>();
                         h.via.extend(via.into_iter().map(|(a, s)| (p.cfg.short(&a), s)));
                     }
-                    Err(e) => h.via.push((p.cfg.short(&c.content.origin), e.to_string().into())),
+                    Err(e) => h.failed_items.push((p.cfg.short(&c.content.origin), e.to_string().into())),
                 }
             }
             h
@@ -435,7 +439,7 @@ impl Hub {
                 p.message(t!("Deleting {0} of {1}: {2}", n + 1, list.len(), p.cfg.short(&c.content.origin)));
                 match quarantine::delete(&c.session, Some(std::slice::from_ref(&c.content.quarantine)), &p.cfg, &mut record) {
                     Ok(()) => (h.count, h.size) = (h.count + 1, h.size + c.content.size),
-                    Err(e) => h.via.push((p.cfg.short(&c.content.origin), e.to_string().into())),
+                    Err(e) => h.failed_items.push((p.cfg.short(&c.content.origin), e.to_string().into())),
                 }
             }
             h
@@ -472,7 +476,7 @@ impl Hub {
                 }
             });
             match outcome {
-                Ok(leftover) => h.via = leftover,
+                Ok(leftover) => h.failed_items = leftover,
                 Err(g) => h.failed = Some(g.into()),
             }
             this.load_trash();

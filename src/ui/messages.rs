@@ -31,9 +31,15 @@ impl AppWindow {
             return (!self.hub.cfg.project.current().known).then(|| box_().text_color(p.dim).child(desc));
         }
         let k = self.hub.view();
+        let history = k.history.len();
         match (&k.job, &k.outcome) {
             (Some((job, s)), _) if *job != Job::Scan || (self.shown_item() && self.screen != Screen::Big) => Some(box_().child(self.progress(p, "kemajuan", format!("{s}…")))),
-            (None, Some((job, h))) if self.place_outcome(*job) => Some(box_().child(title_outcome(*job, h)?).children(skipped(p, h))),
+            (None, Some((job, h))) if self.place_outcome(*job) => Some(box_().flex().items_center().gap_3()
+                .child(div().flex_1().min_w_0().child(title_outcome(*job, h)?).children(detail(p, h)))
+                .when(history > 0 && writes_history(*job), |d| d.child(
+                    components::link(p, "outcome-history", t!("History")).debug_selector(|| "outcome-history".into())
+                        .on_click(cx.listener(|s, _, _, cx| s.open(Screen::History, cx)))
+                ))),
             _ => None,
         }
     }
@@ -51,16 +57,21 @@ impl AppWindow {
     }
 }
 
-pub(super) fn skipped(p: &Palette, h: &Outcome) -> Option<Div> {
-    if h.via.is_empty() {
+fn writes_history(job: Job) -> bool {
+    matches!(job, Job::Clean | Job::Restore | Job::Delete | Job::Detach | Job::EmptyTrash)
+}
+
+/// Daftar item yang dilewati dan gagal, lengkap dengan alasannya.
+pub(super) fn detail(p: &Palette, h: &Outcome) -> Option<Div> {
+    if h.via.is_empty() && h.failed_items.is_empty() {
         return None;
     }
-    let leftover = h.via.len().saturating_sub(4);
     Some(
-        div().flex().flex_col().gap_1().note().text_color(p.dim)
-            .child(div().text_color(p.error).child(t!("{0} skipped:", h.via.len()).to_string()))
-            .children(h.via.iter().take(4).map(|(a, s)| div().child(format!("{a}: {s}"))))
-            .when(leftover > 0, |d| d.child(t!("and {0} more", leftover).to_string())),
+        div().flex().flex_col().gap(px(1.)).note().text_color(p.dim)
+            .when(!h.via.is_empty(), |d| d.child(div().text_color(p.yellow).child(t!("Skipped ({0}):", h.via.len()).to_string())))
+            .children(h.via.iter().map(|(a, s)| div().child(format!("{a}: {s}"))))
+            .when(!h.failed_items.is_empty(), |d| d.child(div().pt(px(2.)).text_color(p.error).child(t!("Failed ({0}):", h.failed_items.len()).to_string())))
+            .children(h.failed_items.iter().map(|(a, s)| div().child(format!("{a}: {s}")))),
     )
 }
 

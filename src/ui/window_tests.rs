@@ -1241,3 +1241,21 @@ fn outcome_keeps_measured_space_apart_from_item_size() {
     let stash = Outcome { count: 1, size: 2048, free: Some((5_000, 5_000)), ..Default::default() };
     assert!(!messages::title_outcome(Job::Clean, &stash).unwrap().contains("Free space"));
 }
+#[test]
+fn outcome_lists_skipped_and_failed_with_history_link() {
+    let mut u = Test::new();
+    u.state(|k| {
+        k.history = vec![crate::history::Operation { id: "1".into(), time: 0, action: Kind::Restore, content: vec![] }];
+        k.outcome = Some((Job::Restore, Outcome {
+            count: 1, size: 10,
+            via: vec![("~/A".into(), "still in use".into())],
+            failed_items: vec![("~/B".into(), "gone".into())],
+            ..Default::default()
+        }));
+    });
+    u.open(Screen::Quarantine);
+    let b = u.cx.debug_bounds("outcome-history").expect("tautan History tampil");
+    u.cx.simulate_click(b.center(), Modifiers::default());
+    u.cx.run_until_parked();
+    assert_eq!(u.read(|s| s.screen), Screen::History);
+}

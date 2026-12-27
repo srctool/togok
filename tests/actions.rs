@@ -374,3 +374,22 @@ fn reason_git_complete_including_repo_nested_saved_at_stash() {
     assert!(relocate(std::slice::from_ref(i), &c).unwrap().skipped.is_empty());
     assert_eq!(list(&c)[0].1[0].reason, reason);
 }
+
+#[test]
+fn restore_error_listed_as_failed_not_skipped() {
+    let r = Home::new();
+    let _a = r.project("satu").join("node_modules");
+    let p = hub(&r);
+    p.scan();
+    wait(&p);
+    assert!(p.clean(vec![id(&p, "satu/node_modules")]));
+    wait(&p);
+    let stash = at_quarantine(&p, "satu/node_modules");
+    let session = p.view().quarantine[0].session.clone();
+    fs::remove_file(session.join("manifest.json")).unwrap();
+    p.restore(vec![stash]);
+    wait(&p);
+    let h = p.view().outcome.as_ref().unwrap().1.clone();
+    assert_eq!((h.count, h.via.len(), h.failed_items.len()), (0, 0, 1), "{h:?}");
+    assert!(!h.failed_items[0].1.to_string().is_empty());
+}
