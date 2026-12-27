@@ -119,6 +119,22 @@ impl Aplikasi {
         v.extend(self.data.iter().filter(|d| ada(&d.0)).map(|d| buat(&d.0, d.1, t!("app data"))));
         v
     }
+
+    /// Cache dan log aplikasi: bisa dibuat lagi. Pengaturan dan Application Support tidak ikut.
+    pub fn items_sementara(&self, cfg: &Config) -> Vec<Item> {
+        let akar = [cfg.home.join("Library/Caches"), cfg.home.join("Library/Logs")];
+        let ada = |p: &Path| fs::symlink_metadata(p).is_ok();
+        self.data
+            .iter()
+            .filter(|(p, _)| akar.iter().any(|c| di_dalam(p, c)) && ada(p))
+            .map(|(p, u)| {
+                let mut i = Item::baru(Kategori::App, p.clone(), Level::Tinjau, t!("app cache"));
+                i.ukuran = *u;
+                i.proses = vec![pola_proses(&self.path)];
+                i
+            })
+            .collect()
+    }
 }
 
 /// Pola untuk semua program di dalam sebuah bundel.

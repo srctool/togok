@@ -95,6 +95,11 @@ pub fn copot(nama: &str, items: &[Item], cfg: &Config) -> io::Result<Hasil> {
     pindah(items, cfg, Aksi::Uninstall, &vec![format!("{nama} (app)"); items.len()])
 }
 
+/// Cache dan log aplikasi: aplikasinya dan pengaturannya tetap.
+pub fn copot_data(nama: &str, items: &[Item], cfg: &Config) -> io::Result<Hasil> {
+    pindah(items, cfg, Aksi::Cleanup, &vec![format!("{nama} (app cache)"); items.len()])
+}
+
 /// Pindahkan data beberapa aplikasi yang sudah tidak ada, semuanya dalam satu sesi.
 pub fn simpan_bekas(isi: Vec<(String, Vec<Item>)>, cfg: &Config) -> io::Result<Hasil> {
     let (label, items): (Vec<String>, Vec<Item>) = isi.into_iter().flat_map(|(nama, d)| d.into_iter().map(move |i| (format!("{nama} (app data)"), i))).unzip();

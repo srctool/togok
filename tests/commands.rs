@@ -146,7 +146,7 @@ fn riwayat_mencetak_semua_jenis_tindakan() {
     use togok::history::{Aksi, Pencatat};
     let r = Rumah::baru();
     let c = r.cfg();
-    for a in [Aksi::Stash, Aksi::Restore, Aksi::Delete, Aksi::Uninstall, Aksi::Empty] {
+    for a in [Aksi::Stash, Aksi::Restore, Aksi::Delete, Aksi::Uninstall, Aksi::Cleanup, Aksi::Empty] {
         Pencatat::mulai(&c, a).unwrap().catat_path(&r.home.join("a"), 1, String::new(), String::new()).unwrap();
     }
     let k = polos(&r, &["--log"]);

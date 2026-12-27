@@ -187,7 +187,7 @@ pub(super) fn anel(busur: Vec<(f32, f32, Rgba, f32)>, jalur: Rgba, tebal_jalur: 
 /// Ukuran item, bukan perubahan ruang kosong.
 pub(super) fn selisih(p: &Palet, aksi: Aksi, ukuran: u64) -> (String, Rgba) {
     let warna = match aksi {
-        Aksi::Stash | Aksi::Uninstall => p.kuning,
+        Aksi::Stash | Aksi::Uninstall | Aksi::Cleanup => p.kuning,
         Aksi::Restore => p.hijau,
         Aksi::Delete | Aksi::Empty => p.galat,
     };

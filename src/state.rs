@@ -678,6 +678,29 @@ impl Pusat {
         hasil
     }
 
+    /// Pindahkan cache dan log satu aplikasi ke Stash; aplikasinya dan pengaturannya tetap.
+    pub fn bersihkan_data(self: &Arc<Self>, app: PathBuf) -> bool {
+        self.mulai(Kerja::Copot, move |p| {
+            let Some(mut a) = apps::daftar(&p.cfg).into_iter().find(|x| x.path == app) else {
+                return Hasil::gagal(t!("the app changed; refresh the list first"));
+            };
+            a.ukur();
+            let items = a.items_sementara(&p.cfg);
+            if items.is_empty() {
+                return Hasil::gagal(t!("no cache left for {0}", &a.nama));
+            }
+            p.pesan(t!("Cleaning {0}", &a.nama));
+            let h = match quarantine::copot_data(&a.nama, &items, &p.cfg) {
+                Ok(h) => h,
+                Err(e) => return Hasil::gagal(e.to_string().into()),
+            };
+            let hasil = p.hasil_pindah(&h);
+            a.data.retain(|d| d.0.exists());
+            p.perbarui(a);
+            hasil
+        })
+    }
+
     /// Tambahkan ke daftar Exclude. Yang sudah terlanjur ditemukan langsung ditandai.
     /// Hasilnya sebab untuk path yang tidak bisa ditambahkan.
     pub fn kecualikan(self: &Arc<Self>, daftar: &[PathBuf]) -> Vec<Teks> {

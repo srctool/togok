@@ -565,7 +565,7 @@ fn log(cfg: &Config) -> Result<(), String> {
         println!("No history yet.");
     }
     for t in semua.iter().rev() {
-        let (tanda, kode) = (t.aksi.tanda(), [KUNING, HIJAU, MERAH, KUNING, MERAH][t.aksi as usize]);
+        let (tanda, kode) = (t.aksi.tanda(), [KUNING, HIJAU, MERAH, KUNING, KUNING, MERAH][t.aksi as usize]);
         println!("{} {}", warna(&t.id, "36"), warna(&t.judul(), TEBAL));
         println!("{}  {}", waktu(t.waktu), warna(&format!("{tanda}{}", manusia(t.ukuran())), kode));
         for b in &t.isi {

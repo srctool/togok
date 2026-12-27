@@ -141,6 +141,30 @@ fn uninstall_utuh_lalu_bisa_dipulihkan() {
     assert_eq!(history::setelahnya(&pusat.lihat().riwayat, 0, &app), Some(Aksi::Restore));
 }
 
+#[test]
+fn bersihkan_data_meninggalkan_aplikasi_dan_pengaturannya() {
+    let r = Rumah::baru();
+    let app = pasang(&r, "Kopi.app", "com.contoh.Kopi", "Kopi");
+    isi(&r, &["Library/Application Support/Kopi", "Library/Caches/com.contoh.Kopi", "Library/Logs/Kopi"]);
+    tulis(r.home.join("Library/Preferences/com.contoh.Kopi.plist"), "x");
+    let pusat = Pusat::baru(r.cfg());
+    pusat.muat_aplikasi(true);
+    tunggu(&pusat);
+    assert!(pusat.lihat().aplikasi.as_ref().unwrap()[0].terukur);
+    assert!(pusat.bersihkan_data(app.clone()));
+    tunggu(&pusat);
+    {
+        let k = pusat.lihat();
+        let h = &k.hasil.as_ref().unwrap().1;
+        assert_eq!((h.jumlah, h.lewat.len(), h.gagal.is_none()), (2, 0, true));
+        assert!(app.join("Contents/Info.plist").exists(), "bundel harus tetap utuh");
+        assert!(!r.home.join("Library/Caches/com.contoh.Kopi").exists() && !r.home.join("Library/Logs/Kopi").exists());
+        assert!(r.home.join("Library/Application Support/Kopi/a").exists() && r.home.join("Library/Preferences/com.contoh.Kopi.plist").exists());
+        assert!(k.karantina.iter().all(|c| c.jenis.to_string() == "Kopi (app cache)"));
+        assert_eq!((k.riwayat[0].aksi, k.riwayat[0].judul()), (Aksi::Cleanup, "Clean Kopi: 2 items".to_string()));
+    }
+}
+
 /// Bukan uji: dijalankan oleh uji di bawah sebagai aplikasi yang sedang terbuka.
 #[test]
 #[ignore]

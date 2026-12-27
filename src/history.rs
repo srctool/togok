@@ -22,6 +22,8 @@ pub enum Aksi {
     Delete,
     /// Aplikasi dan datanya, dipindah bersama.
     Uninstall,
+    /// Cache dan log aplikasi dipindah; aplikasi dan pengaturannya tetap.
+    Cleanup,
     /// Trash dikosongkan.
     Empty,
 }
@@ -50,7 +52,7 @@ impl Aksi {
     /// Seperti di diff: `~` dipindah, `+` kembali, `-` hilang dari disk.
     pub fn tanda(self) -> &'static str {
         match self {
-            Aksi::Stash | Aksi::Uninstall => "~",
+            Aksi::Stash | Aksi::Uninstall | Aksi::Cleanup => "~",
             Aksi::Restore => "+",
             Aksi::Delete | Aksi::Empty => "-",
         }
@@ -58,7 +60,7 @@ impl Aksi {
 
     /// Dipindah ke Stash; ruang disk belum kembali.
     pub fn disimpan(self) -> bool {
-        matches!(self, Aksi::Stash | Aksi::Uninstall)
+        matches!(self, Aksi::Stash | Aksi::Uninstall | Aksi::Cleanup)
     }
 }
 
@@ -86,6 +88,10 @@ impl Tindakan {
             Aksi::Uninstall => {
                 let app = self.isi.first().map_or("", |b| b.kind.trim_end_matches(" (app)"));
                 return format!("Uninstall {app}: {}", crate::state::item(self.isi.len()));
+            }
+            Aksi::Cleanup => {
+                let app = self.isi.first().map_or("", |b| b.kind.trim_end_matches(" (app cache)"));
+                return format!("Clean {app}: {}", crate::state::item(self.isi.len()));
             }
             Aksi::Empty => return format!("Empty Trash: {}", crate::state::item(self.isi.len())),
         };
