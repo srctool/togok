@@ -1,17 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <defs>
-    <linearGradient id="tile" x2=".35" y2="1">
-      <stop stop-color="#51b3ff"/><stop offset=".5" stop-color="#2877ec"/><stop offset="1" stop-color="#1545ba"/>
-    </linearGradient>
-    <linearGradient id="edge" x2="0" y2="1">
-      <stop stop-color="#9adfff"/><stop offset="1" stop-color="#1744a4"/>
-    </linearGradient>
-  </defs>
-  <rect x="100" y="100" width="824" height="824" rx="195" fill="url(#tile)" stroke="url(#edge)" stroke-width="10"/>
-  <g fill="none" stroke-width="100" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M285 308h454" stroke="#fff"/>
-    <path d="M285 498h272" stroke="#e1f5ff"/>
-    <path d="M285 688h102" stroke="#b9e4ff"/>
-    <path d="m545 676 76 76 161-182" stroke="#fff" stroke-width="76"/>
+  <title>Togok</title>
+  <path id="tile" fill="#51fabb" d="M372 96H652C749 96 797 96 847 133C865 146 878 159 891 177C928 227 928 275 928 372V652C928 749 928 797 891 847C878 865 865 878 847 891C797 928 749 928 652 928H372C275 928 227 928 177 891C159 878 146 865 133 847C96 797 96 749 96 652V372C96 275 96 227 133 177C146 159 159 146 177 133C227 96 275 96 372 96Z"/>
+  <g fill="#0b0a16" id="rays">
+    <path d="M176 258Q166 254 172 241L184 217Q190 206 202 214L263 262Q276 274 267 285Q262 292 246 286Z"/>
+    <path d="M251 192Q242 177 256 171L283 158Q297 152 302 167L334 265Q339 284 321 285Q312 286 306 277Z"/>
+  </g>
+  <g id="mascot" fill="#0b0a16">
+    <path d="M285 481C226 520 163 472 163 400C163 326 218 289 265 319C300 341 319 373 363 372C349 285 420 194 493 221C523 134 649 112 681 216C773 152 872 235 822 331C903 346 899 472 789 477C766 687 710 783 562 746C481 727 430 628 412 560C396 500 341 444 285 481Z"/>
+    <ellipse cx="229" cy="404" rx="23" ry="49" fill="#fffefb" transform="rotate(-7 229 404)"/>
+    <path d="M429 391C432 306 526 298 526 382M587 378C598 291 691 308 682 394" stroke="#fffefb" fill="none" stroke-width="31" stroke-linecap="round"/>
+    <path d="M484 432Q552 457 627 427C613 558 510 567 484 432Z" fill="#ff5382"/>
+  </g>
+  <g id="terminal" transform="rotate(-6 507 693)" stroke="#0b0a16" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="193" y="553" width="638" height="266" rx="58" fill="#fffefb"/>
+    <path d="M385 624L463 687L385 750M535 750H641" fill="none" stroke-width="43"/>
+    <g fill="#0b0a16" stroke-width="29">
+      <ellipse cx="315" cy="550" rx="50" ry="46"/>
+      <ellipse cx="711" cy="550" rx="50" ry="46"/>
+    </g>
   </g>
 </svg>
