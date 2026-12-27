@@ -1,46 +1,46 @@
-//! Ukuran dan letak jendela, disimpan di `window.json` dalam profil aktif.
-//! Bukan pengaturan: file yang rusak atau tidak bisa ditulis cukup diabaikan.
+
+
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::rc::Rc;
 
-const AWAL: (f32, f32) = (900., 540.);
-pub(super) const TERKECIL: (f32, f32) = (800., 480.);
-/// Bagian baris judul yang harus terlihat supaya jendelanya masih bisa digeser.
-const PEGANGAN: (f32, f32) = (120., 40.);
-/// Jarak atas dan bawah saat jendela diletakkan ulang, supaya tidak tertutup menu bar.
-const TEPI: f32 = 40.;
-/// Selama digeser, letaknya berubah puluhan kali per detik.
-const JEDA_SIMPAN: Duration = Duration::from_millis(500);
+const CURSOR: (f32, f32) = (900., 540.);
+pub(super) const SMALLEST: (f32, f32) = (800., 480.);
 
-/// Letak dihitung dari kiri atas layarnya.
+const HANDLE: (f32, f32) = (120., 40.);
+
+const EDGE: f32 = 40.;
+
+const DELAY_SAVE: Duration = Duration::from_millis(500);
+
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(super) struct Letak {
+pub(super) struct Placement {
     #[serde(rename = "display")]
-    layar: String,
+    screen: String,
     x: f32,
     y: f32,
     #[serde(rename = "width")]
-    lebar: f32,
+    width: f32,
     #[serde(rename = "height")]
-    tinggi: f32,
+    height: f32,
 }
 
 fn file(cfg: &Config) -> PathBuf {
     cfg.home.join(crate::channel::DATA_DIR).join("window.json")
 }
 
-fn nama_layar(d: &Rc<dyn PlatformDisplay>) -> Option<String> {
+fn name_screen(d: &Rc<dyn PlatformDisplay>) -> Option<String> {
     d.uuid().ok().map(|u| u.to_string())
 }
 
-impl Letak {
-    fn muat(cfg: &Config) -> Option<Self> {
+impl Placement {
+    fn load(cfg: &Config) -> Option<Self> {
         serde_json::from_slice(&fs::read(file(cfg)).ok()?).ok()
     }
 
-    fn simpan(&self, cfg: &Config) -> std::io::Result<()> {
+    fn save(&self, cfg: &Config) -> std::io::Result<()> {
         let file = file(cfg);
         fs::create_dir_all(file.parent().unwrap_or(&cfg.home))?;
         let tmp = file.with_extension("tmp");
@@ -48,106 +48,106 @@ impl Letak {
         fs::rename(tmp, file)
     }
 
-    /// Tempat yang sama selama layarnya masih ada dan judulnya masih terjangkau; selain itu di tengah layar.
-    fn daerah(&self, layar: Size<Pixels>, layar_sama: bool) -> Bounds<Pixels> {
-        let (l, t) = (f32::from(layar.width), f32::from(layar.height));
-        let muat = |isi: f32, terkecil: f32, ruang: f32| isi.min(ruang).max(terkecil);
-        let (lebar, tinggi) = (muat(self.lebar, TERKECIL.0, l), muat(self.tinggi, TERKECIL.1, t));
-        let terjangkau = self.x + lebar >= PEGANGAN.0 && self.x <= l - PEGANGAN.0 && self.y >= 0. && self.y <= t - PEGANGAN.1;
-        if layar_sama && terjangkau {
-            return Bounds::new(point(px(self.x), px(self.y)), size(px(lebar), px(tinggi)));
+    
+    fn area(&self, screen: Size<Pixels>, screen_same: bool) -> Bounds<Pixels> {
+        let (l, t) = (f32::from(screen.width), f32::from(screen.height));
+        let load = |content: f32, smallest: f32, space: f32| content.min(space).max(smallest);
+        let (width, height) = (load(self.width, SMALLEST.0, l), load(self.height, SMALLEST.1, t));
+        let reachable = self.x + width >= HANDLE.0 && self.x <= l - HANDLE.0 && self.y >= 0. && self.y <= t - HANDLE.1;
+        if screen_same && reachable {
+            return Bounds::new(point(px(self.x), px(self.y)), size(px(width), px(height)));
         }
-        let tinggi = muat(tinggi, TERKECIL.1, t - 2. * TEPI);
-        let tengah = |sisa: f32| px((sisa / 2.).floor().max(0.)); // tanpa setengah piksel, yang mengubah ukurannya
-        Bounds::new(point(tengah(l - lebar), tengah(t - tinggi)), size(px(lebar), px(tinggi)))
+        let height = load(height, SMALLEST.1, t - 2. * EDGE);
+        let center = |leftover: f32| px((leftover / 2.).floor().max(0.)); 
+        Bounds::new(point(center(l - width), center(t - height)), size(px(width), px(height)))
     }
 }
 
-/// Letak terakhir yang belum tertulis.
+
 #[derive(Default)]
-pub(super) struct Catatan {
-    baru: Option<Letak>,
-    tunggu: Option<Task<()>>,
+pub(super) struct Note {
+    new: Option<Placement>,
+    wait: Option<Task<()>>,
 }
 
-pub(super) fn opsi_awal(cfg: &Config, cx: &App) -> WindowOptions {
-    let biasa = opsi(cx, AWAL.0, AWAL.1);
-    let Some(letak) = Letak::muat(cfg) else { return biasa };
-    let asal = cx.displays().into_iter().find(|d| nama_layar(d).is_some_and(|n| n == letak.layar));
-    let layar_sama = asal.is_some();
-    let Some(layar) = asal.or_else(|| cx.primary_display()) else { return biasa };
+pub(super) fn options_cursor(cfg: &Config, cx: &App) -> WindowOptions {
+    let normal = options(cx, CURSOR.0, CURSOR.1);
+    let Some(placement) = Placement::load(cfg) else { return normal };
+    let origin = cx.displays().into_iter().find(|d| name_screen(d).is_some_and(|n| n == placement.screen));
+    let screen_same = origin.is_some();
+    let Some(screen) = origin.or_else(|| cx.primary_display()) else { return normal };
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(letak.daerah(layar.bounds().size, layar_sama))),
-        display_id: Some(layar.id()),
-        ..biasa
+        window_bounds: Some(WindowBounds::Windowed(placement.area(screen.bounds().size, screen_same))),
+        display_id: Some(screen.id()),
+        ..normal
     }
 }
 
-impl Jendela {
-    pub(super) fn ingat_letak(window: &mut Window, cx: &mut Context<Self>) {
-        cx.observe_window_bounds(window, |s, w, cx| s.letak_berubah(w, cx)).detach();
-        // ditutup atau keluar sebelum jedanya habis
-        cx.on_release(|s, _| s.tulis_letak()).detach();
+impl AppWindow {
+    pub(super) fn remember_placement(window: &mut Window, cx: &mut Context<Self>) {
+        cx.observe_window_bounds(window, |s, w, cx| s.placement_changed(w, cx)).detach();
+        
+        cx.on_release(|s, _| s.write_placement()).detach();
     }
 
-    fn letak_berubah(&mut self, w: &Window, cx: &mut Context<Self>) {
-        let Some(layar) = w.display(cx).as_ref().and_then(nama_layar) else { return };
-        // selama layar penuh, yang diingat adalah ukuran sebelumnya
+    fn placement_changed(&mut self, w: &Window, cx: &mut Context<Self>) {
+        let Some(screen) = w.display(cx).as_ref().and_then(name_screen) else { return };
+        
         let b = w.window_bounds().get_bounds();
-        self.letak.baru = Some(Letak { layar, x: b.origin.x.into(), y: b.origin.y.into(), lebar: b.size.width.into(), tinggi: b.size.height.into() });
-        self.letak.tunggu = Some(cx.spawn(async move |ini, cx| {
-            cx.background_executor().timer(JEDA_SIMPAN).await;
-            let _ = ini.update(cx, |s, _| s.tulis_letak());
+        self.placement.new = Some(Placement { screen, x: b.origin.x.into(), y: b.origin.y.into(), width: b.size.width.into(), height: b.size.height.into() });
+        self.placement.wait = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DELAY_SAVE).await;
+            let _ = this.update(cx, |s, _| s.write_placement());
         }));
     }
 
-    fn tulis_letak(&mut self) {
-        if let Some(l) = self.letak.baru.take() {
-            let _ = l.simpan(&self.pusat.cfg);
+    fn write_placement(&mut self) {
+        if let Some(l) = self.placement.new.take() {
+            let _ = l.save(&self.hub.cfg);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, Letak, file, fs, px, size};
+    use super::{Config, Placement, file, fs, px, size};
 
-    fn di(x: f32, y: f32, lebar: f32, tinggi: f32, layar: (f32, f32), sama: bool) -> [f32; 4] {
-        let b = Letak { layar: "a".into(), x, y, lebar, tinggi }.daerah(size(px(layar.0), px(layar.1)), sama);
+    fn at(x: f32, y: f32, width: f32, height: f32, screen: (f32, f32), same: bool) -> [f32; 4] {
+        let b = Placement { screen: "a".into(), x, y, width, height }.area(size(px(screen.0), px(screen.1)), same);
         [b.origin.x, b.origin.y, b.size.width, b.size.height].map(f32::from)
     }
 
     #[test]
-    fn letak_dipertahankan_selama_masih_terjangkau() {
-        let layar = (1440., 900.);
-        assert_eq!(di(100., 60., 1000., 700., layar, true), [100., 60., 1000., 700.]);
-        // sebagian di luar layar memang sengaja diletakkan begitu
-        assert_eq!(di(-600., 60., 1000., 700., layar, true), [-600., 60., 1000., 700.]);
-        // memenuhi layar di bawah menu bar
-        assert_eq!(di(0., 33., 1440., 867., layar, true), [0., 33., 1440., 867.]);
+    fn placement_kept_while_still_reachable() {
+        let screen = (1440., 900.);
+        assert_eq!(at(100., 60., 1000., 700., screen, true), [100., 60., 1000., 700.]);
+        
+        assert_eq!(at(-600., 60., 1000., 700., screen, true), [-600., 60., 1000., 700.]);
+        
+        assert_eq!(at(0., 33., 1440., 867., screen, true), [0., 33., 1440., 867.]);
     }
 
     #[test]
-    fn jendela_di_luar_layar_dipindah_ke_tengah() {
-        let layar = (1440., 900.);
+    fn app_window_at_outside_screen_moved_to_center() {
+        let screen = (1440., 900.);
         for (x, y) in [(-950., 60.), (1400., 60.), (100., 880.), (100., -20.), (f32::INFINITY, 0.), (f32::NAN, 0.)] {
-            assert_eq!(di(x, y, 1000., 700., layar, true), [220., 100., 1000., 700.]);
+            assert_eq!(at(x, y, 1000., 700., screen, true), [220., 100., 1000., 700.]);
         }
-        // monitornya dilepas: letak lama tidak berlaku, ukurannya disesuaikan
-        assert_eq!(di(100., 60., 1000., 700., layar, false), [220., 100., 1000., 700.]);
-        assert_eq!(di(100., 60., 2400., 1300., layar, false), [0., 40., 1440., 820.]);
-        assert_eq!(di(100., 60., 10., f32::NAN, layar, false)[2], 800.);
+        
+        assert_eq!(at(100., 60., 1000., 700., screen, false), [220., 100., 1000., 700.]);
+        assert_eq!(at(100., 60., 2400., 1300., screen, false), [0., 40., 1440., 820.]);
+        assert_eq!(at(100., 60., 10., f32::NAN, screen, false)[2], 800.);
     }
 
     #[test]
-    fn file_rusak_diabaikan() {
+    fn file_broken_ignored() {
         let t = tempfile::tempdir().unwrap();
-        let cfg = Config::muat_dari(t.path()).unwrap();
-        assert_eq!(Letak::muat(&cfg), None);
-        let l = Letak { layar: "a".into(), x: 1.5, y: 2., lebar: 900., tinggi: 540. };
-        l.simpan(&cfg).unwrap();
-        assert_eq!(Letak::muat(&cfg), Some(l));
+        let cfg = Config::load_from(t.path()).unwrap();
+        assert_eq!(Placement::load(&cfg), None);
+        let l = Placement { screen: "a".into(), x: 1.5, y: 2., width: 900., height: 540. };
+        l.save(&cfg).unwrap();
+        assert_eq!(Placement::load(&cfg), Some(l));
         fs::write(file(&cfg), "{\"x\": \"kiri\"}").unwrap();
-        assert_eq!(Letak::muat(&cfg), None);
+        assert_eq!(Placement::load(&cfg), None);
     }
 }

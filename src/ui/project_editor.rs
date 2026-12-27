@@ -1,240 +1,240 @@
-//! Pilihan proyek sementara. Hanya Save yang mengubah projects.json.
+
 use super::*;
-use crate::projects::{Daftar, Tanda, activity::{self, Saran}};
+use crate::projects::{List, Mark, activity::{self, Suggestion}};
 use std::path::Path;
 
-struct Baris {
+struct Row {
     path: PathBuf,
-    nama: String,
-    batas: Tanda,
-    lama: Tanda,
-    tanda: Tanda,
-    saran: Option<Saran>,
+    name: String,
+    limit: Mark,
+    old: Mark,
+    mark: Mark,
+    suggestion: Option<Suggestion>,
 }
 
 pub(super) struct Editor {
-    proyek: Arc<Daftar>,
-    baris: Vec<Baris>,
-    gulir: Gulir,
-    galat: Option<Teks>,
-    pencarian: Option<Arc<()>>,
-    terbatas: Option<bool>,
+    project: Arc<List>,
+    row: Vec<Row>,
+    scroll: Scroll,
+    error: Option<Text>,
+    searching: Option<Arc<()>>,
+    limited: Option<bool>,
 }
 
 impl Editor {
-    fn buka(proyek: Arc<Daftar>) -> Result<Self, Teks> {
-        let mut editor = Self { proyek, baris: vec![], gulir: Gulir::default(), galat: None, pencarian: None, terbatas: None };
-        let gagal = |e: std::io::Error| t!("Could not list projects. {0}", e.to_string());
+    fn open(project: Arc<List>) -> Result<Self, Text> {
+        let mut editor = Self { project, row: vec![], scroll: Scroll::default(), error: None, searching: None, limited: None };
+        let failed = |e: std::io::Error| t!("Could not list projects. {0}", e.to_string());
         let mut paths = HashSet::new();
-        let mut terbaca = false;
-        for akar in &editor.proyek.dev_roots {
-            let isi = match std::fs::read_dir(akar) {
-                Ok(isi) => isi,
+        let mut readable = false;
+        for root in &editor.project.dev_roots {
+            let content = match std::fs::read_dir(root) {
+                Ok(content) => content,
                 Err(e) => {
-                    editor.galat = Some(t!("Could not open {0}. {1}", akar.display().to_string(), e.to_string()));
+                    editor.error = Some(t!("Could not open {0}. {1}", root.display().to_string(), e.to_string()));
                     continue;
                 }
             };
-            terbaca = true;
-            for entri in isi {
-                let entri = entri.map_err(gagal)?;
-                if entri.file_type().map_err(gagal)?.is_dir() && !entri.file_name().to_string_lossy().starts_with('.') {
-                    paths.insert(entri.path());
+            readable = true;
+            for entry in content {
+                let entry = entry.map_err(failed)?;
+                if entry.file_type().map_err(failed)?.is_dir() && !entry.file_name().to_string_lossy().starts_with('.') {
+                    paths.insert(entry.path());
                 }
             }
-            if akar.join(".git").exists() { paths.insert(akar.clone()); }
+            if root.join(".git").exists() { paths.insert(root.clone()); }
         }
-        if !terbaca && let Some(e) = editor.galat.take() { return Err(e); }
-        // Tanda lama dan proyek bertingkat tetap bisa dikelola saat editor dibuka lagi.
-        for p in &editor.proyek.dilindungi {
-            if editor.proyek.di_dalam_akar(p) && p.is_dir() { paths.insert(p.clone()); }
+        if !readable && let Some(e) = editor.error.take() { return Err(e); }
+        
+        for p in &editor.project.protected {
+            if editor.project.at_inside_root(p) && p.is_dir() { paths.insert(p.clone()); }
         }
-        for p in paths { editor.tambah(p); }
-        editor.urutkan();
+        for p in paths { editor.add(p); }
+        editor.sort();
         Ok(editor)
     }
 
-    fn tambah(&mut self, path: PathBuf) {
-        let nama = match self.proyek.dev_roots.as_slice() {
-            [akar] if path == *akar => t!("Projects folder").to_string(),
-            [akar] => path.strip_prefix(akar).unwrap_or(&path).display().to_string(),
+    fn add(&mut self, path: PathBuf) {
+        let name = match self.project.dev_roots.as_slice() {
+            [root] if path == *root => t!("Projects folder").to_string(),
+            [root] => path.strip_prefix(root).unwrap_or(&path).display().to_string(),
             _ => path.display().to_string(),
         };
-        let batas = self.proyek.batas(&path);
-        let lama = self.proyek.pilihan.iter().rev().find(|(p, _)| *p == path).map_or(Tanda::Biasa, |(_, t)| *t);
-        self.baris.push(Baris { path, nama, batas, lama, tanda: lama, saran: None });
+        let limit = self.project.limit(&path);
+        let old = self.project.selection.iter().rev().find(|(p, _)| *p == path).map_or(Mark::Normal, |(_, t)| *t);
+        self.row.push(Row { path, name, limit, old, mark: old, suggestion: None });
     }
 
-    fn sertakan(&mut self, path: &Path) {
-        let path = nyata(path);
-        if !self.proyek.di_dalam_akar(&path) || !path.is_dir() {
-            self.galat = Some(t!("Choose a folder inside one of your project locations."));
+    fn include(&mut self, path: &Path) {
+        let path = real(path);
+        if !self.project.at_inside_root(&path) || !path.is_dir() {
+            self.error = Some(t!("Choose a folder inside one of your project locations."));
             return;
         }
-        self.galat = None;
-        // Pindahkan ke atas agar pengguna langsung melihat pilihan Finder.
-        if let Some(n) = self.baris.iter().position(|b| b.path == path) {
-            self.baris[..=n].rotate_right(1);
+        self.error = None;
+        
+        if let Some(n) = self.row.iter().position(|b| b.path == path) {
+            self.row[..=n].rotate_right(1);
         } else {
-            self.tambah(path);
-            self.baris.rotate_right(1);
+            self.add(path);
+            self.row.rotate_right(1);
         }
-        self.gulir.ke_atas();
+        self.scroll.to_up();
     }
 
-    fn urutkan(&mut self) {
-        self.baris.sort_by_cached_key(|b| (b.tanda != Tanda::Aktif, b.saran.is_none(), b.nama.to_lowercase(), b.nama.clone()));
+    fn sort(&mut self) {
+        self.row.sort_by_cached_key(|b| (b.mark != Mark::InUse, b.suggestion.is_none(), b.name.to_lowercase(), b.name.clone()));
     }
 
-    fn hasil_saran(&mut self, hasil: activity::Hasil) {
-        self.pencarian = None;
-        self.terbatas = Some(hasil.terbatas);
-        let mut saran: HashMap<_, _> = hasil.daftar.into_iter().collect();
-        for b in &mut self.baris { b.saran = saran.remove(&b.path); }
-        for (path, a) in saran {
-            self.tambah(path);
-            self.baris.last_mut().unwrap().saran = Some(a);
+    fn outcome_suggestion(&mut self, outcome: activity::Outcome) {
+        self.searching = None;
+        self.limited = Some(outcome.limited);
+        let mut suggestion: HashMap<_, _> = outcome.list.into_iter().collect();
+        for b in &mut self.row { b.suggestion = suggestion.remove(&b.path); }
+        for (path, a) in suggestion {
+            self.add(path);
+            self.row.last_mut().unwrap().suggestion = Some(a);
         }
-        self.urutkan();
-        self.gulir.ke_atas();
+        self.sort();
+        self.scroll.to_up();
     }
 
-    fn ubahan(&self) -> Vec<(PathBuf, Tanda)> {
-        self.baris.iter().filter(|b| b.lama != b.tanda).map(|b| (b.path.clone(), b.tanda)).collect()
+    fn changes(&self) -> Vec<(PathBuf, Mark)> {
+        self.row.iter().filter(|b| b.old != b.mark).map(|b| (b.path.clone(), b.mark)).collect()
     }
 
-    pub(super) fn gambar(&self, p: &Palet, dasar: Div, cfg: &Config, cx: &mut Context<Jendela>) -> Div {
-        let mencari = self.pencarian.is_some();
-        let kembali = cx.listener(|s, _, w, cx| s.tutup_proyek(w, cx));
-        let mut daftar = div().id("daftar-proyek").flex().flex_col().pr_4();
-        if self.baris.is_empty() {
-            daftar = daftar.child(div().py_4().text_color(p.redup).child(t!("No project folders found. Choose a subfolder or add another location.").to_string()));
+    pub(super) fn image(&self, p: &Palette, base: Div, cfg: &Config, cx: &mut Context<AppWindow>) -> Div {
+        let finding = self.searching.is_some();
+        let back = cx.listener(|s, _, w, cx| s.close_project(w, cx));
+        let mut list = div().id("project-list").flex().flex_col().pr_4();
+        if self.row.is_empty() {
+            list = list.child(div().py_4().text_color(p.dim).child(t!("No project folders found. Choose a subfolder or add another location.").to_string()));
         }
-        for (n, baris) in self.baris.iter().enumerate() {
-            let aktif = if baris.tanda == Tanda::Aktif { t!("Pinned active") } else { t!("Pin Active") };
-            let opsi = [("biasa", Tanda::Biasa, t!("Default")), ("aktif", Tanda::Aktif, aktif), ("lindung", Tanda::Dilindungi, t!("Protected"))];
-            let aturan = match baris.batas {
-                Tanda::Biasa => None,
-                Tanda::Aktif => Some(t!("Active in config.toml")),
-                Tanda::Dilindungi => Some(t!("Protected in config.toml")),
+        for (n, row) in self.row.iter().enumerate() {
+            let active = if row.mark == Mark::InUse { t!("Pinned active") } else { t!("Pin Active") };
+            let options = [("normal", Mark::Normal, t!("Default")), ("active", Mark::InUse, active), ("protected", Mark::Protected, t!("Protected"))];
+            let rule = match row.limit {
+                Mark::Normal => None,
+                Mark::InUse => Some(t!("Active in config.toml")),
+                Mark::Protected => Some(t!("Protected in config.toml")),
             };
-            let saran = baris.saran.filter(|_| baris.tanda == Tanda::Biasa && baris.batas == Tanda::Biasa);
-            let nama = if self.proyek.dev_roots.len() > 1 { cfg.singkat(&baris.path) } else { baris.nama.clone() };
-            let lokasi = div().id(("nama-proyek", n)).flex_1().min_w_0().truncate().child(nama)
-                .children(saran.map(|a| {
-                    let alasan = match (a.git > 0, a.sumber > 0) {
-                        (true, true) => t!("Git {0} · Source {1}", tanggal(a.git), tanggal(a.sumber)),
-                        (true, _) => t!("Git commit {0}", tanggal(a.git)),
-                        _ => t!("Source changed {0}", tanggal(a.sumber)),
+            let suggestion = row.suggestion.filter(|_| row.mark == Mark::Normal && row.limit == Mark::Normal);
+            let name = if self.project.dev_roots.len() > 1 { cfg.short(&row.path) } else { row.name.clone() };
+            let location = div().id(("project-name", n)).flex_1().min_w_0().truncate().child(name)
+                .children(suggestion.map(|a| {
+                    let reason = match (a.git > 0, a.source > 0) {
+                        (true, true) => t!("Git {0} · Source {1}", date(a.git), date(a.source)),
+                        (true, _) => t!("Git commit {0}", date(a.git)),
+                        _ => t!("Source changed {0}", date(a.source)),
                     };
-                    div().id(("saran", n)).debug_selector(move || format!("saran-{n}")).keterangan()
-                        .text_color(p.aksen).child(t!("Suggested · {0}", alasan).to_string())
+                    div().id(("suggestion", n)).debug_selector(move || format!("suggestion-{n}")).note()
+                        .text_color(p.accent).child(t!("Suggested · {0}", reason).to_string())
                 }))
-                .children(aturan.map(|teks| div().keterangan().text_color(p.redup).child(teks.to_string())));
-            daftar = daftar.child(div().flex_none().flex().items_center().gap_2().py_2().border_b_1().border_color(p.garis)
-                .child(components::petunjuk(lokasi, baris.path.display().to_string().into()))
-                .children(opsi.into_iter().map(|(id, tanda, nama)| {
-                    let dipilih = tanda == baris.tanda;
-                    let boleh = tanda == Tanda::Biasa || baris.batas == Tanda::Biasa ||
-                        (baris.batas == Tanda::Aktif && tanda == Tanda::Dilindungi);
-                    let warna = match tanda {
-                        Tanda::Biasa => p.teks,
-                        Tanda::Aktif => p.aksen,
-                        Tanda::Dilindungi => p.hijau,
+                .children(rule.map(|text| div().note().text_color(p.dim).child(text.to_string())));
+            list = list.child(div().flex_none().flex().items_center().gap_2().py_2().border_b_1().border_color(p.line)
+                .child(components::hint(location, row.path.display().to_string().into()))
+                .children(options.into_iter().map(|(id, mark, name)| {
+                    let chosen = mark == row.mark;
+                    let allowed = mark == Mark::Normal || row.limit == Mark::Normal ||
+                        (row.limit == Mark::InUse && mark == Mark::Protected);
+                    let color = match mark {
+                        Mark::Normal => p.text,
+                        Mark::InUse => p.accent,
+                        Mark::Protected => p.green,
                     };
-                    let sorot = p.sorot;
-                    div().id((id, n)).flex_none().rounded_md().px_2().py(px(3.)).keterangan()
-                        .debug_selector(move || format!("proyek-{id}-{n}").into())
-                        .text_color(p.redup).border_1().border_color(transparent_black())
-                        .when(dipilih, |b| b.bg(latar_status(warna)).border_color(if tanda == Tanda::Biasa { p.garis } else { warna })
-                            .font_weight(FontWeight::SEMIBOLD).text_color(warna))
-                        .when(!boleh && !dipilih, |b| b.opacity(0.45))
-                        .child(nama.to_string())
-                        .when(boleh, |b| b.tab_index(0).cursor_pointer().hover(move |s| s.bg(sorot))
-                            .fokus(p, move |s| s.bg(sorot)).on_click(cx.listener(move |s, _, _, cx| {
-                            if let Some(editor) = &mut s.editor_proyek {
-                                editor.baris[n].tanda = tanda;
-                                editor.galat = None;
+                    let highlight = p.highlight;
+                    div().id((id, n)).flex_none().rounded_md().px_2().py(px(3.)).note()
+                        .debug_selector(move || format!("project-{id}-{n}").into())
+                        .text_color(p.dim).border_1().border_color(transparent_black())
+                        .when(chosen, |b| b.bg(background_status(color)).border_color(if mark == Mark::Normal { p.line } else { color })
+                            .font_weight(FontWeight::SEMIBOLD).text_color(color))
+                        .when(!allowed && !chosen, |b| b.opacity(0.45))
+                        .child(name.to_string())
+                        .when(allowed, |b| b.tab_index(0).cursor_pointer().hover(move |s| s.bg(highlight))
+                            .focus_ring(p, move |s| s.bg(highlight)).on_click(cx.listener(move |s, _, _, cx| {
+                            if let Some(editor) = &mut s.editor_project {
+                                editor.row[n].mark = mark;
+                                editor.error = None;
                                 cx.notify();
                             }
                         })))
                 })));
         }
-        let simpan = !self.baris.is_empty() && (!self.proyek.diketahui || self.baris.iter().any(|b| b.lama != b.tanda));
-        let akar = match self.proyek.dev_roots.as_slice() {
-            [akar] => cfg.singkat(akar),
-            daftar => t!("{0} project locations", daftar.len()).to_string(),
+        let save = !self.row.is_empty() && (!self.project.known || self.row.iter().any(|b| b.old != b.mark));
+        let root = match self.project.dev_roots.as_slice() {
+            [root] => cfg.short(root),
+            list => t!("{0} project locations", list.len()).to_string(),
         };
-        let perubahan = self.baris.iter().filter(|b| b.lama != b.tanda).count();
-        let ringkas = match perubahan {
-            0 if !self.proyek.diketahui && simpan => t!("Save to confirm you have no active projects."),
-            0 if self.baris.len() == 1 => t!("1 folder"),
-            0 => t!("{0} folders", self.baris.len()),
+        let change = self.row.iter().filter(|b| b.old != b.mark).count();
+        let brief = match change {
+            0 if !self.project.known && save => t!("Save to confirm you have no active projects."),
+            0 if self.row.len() == 1 => t!("1 folder"),
+            0 => t!("{0} folders", self.row.len()),
             1 => t!("1 unsaved change"),
             n => t!("{0} unsaved changes", n),
         };
-        dasar.justify_center().on_action(cx.listener(|s, _: &Kembali, w, cx| s.tutup_proyek(w, cx)))
+        base.justify_center().on_action(cx.listener(|s, _: &Step, w, cx| s.close_project(w, cx)))
             .child(div().w(px(680.)).h_full().pt_8().pb_5().flex().flex_col().gap_3().text_sm()
                 .child(div().flex().items_center().gap_3()
-                    .child(div().flex_1().min_w_0().child(div().judul_halaman().child(t!("Projects").to_string()))
-                        .child(div().truncate().text_color(p.redup).child(akar)))
-                    .child(components::tombol(p, "cari-aktif", if mencari { t!("Checking…") } else { t!("Find Active") }, !mencari)
-                        .debug_selector(|| "cari-aktif".into())
-                        .when(!mencari, |d| d.on_click(cx.listener(|s, _, _, cx| s.cari_aktif(cx)))))
-                    .child(components::tombol(p, "tambah-proyek", t!("Add Folder…"), true)
-                        .on_click(cx.listener(|s, _, _, cx| s.tambah_proyek(cx)))))
-                .child(div().text_color(p.redup)
+                    .child(div().flex_1().min_w_0().child(div().title_page().child(t!("Projects").to_string()))
+                        .child(div().truncate().text_color(p.dim).child(root)))
+                    .child(components::button(p, "search-active", if finding { t!("Checking…") } else { t!("Find Active") }, !finding)
+                        .debug_selector(|| "search-active".into())
+                        .when(!finding, |d| d.on_click(cx.listener(|s, _, _, cx| s.find_active(cx)))))
+                    .child(components::button(p, "add-project", t!("Add Folder…"), true)
+                        .on_click(cx.listener(|s, _, _, cx| s.add_project(cx)))))
+                .child(div().text_color(p.dim)
                     .child(div().child(t!("Pin Active keeps a project active until you choose Default. Protected keeps everything.").to_string()))
                     .child(div().child(t!("Default follows parent folders and config.toml. Review active builds manually before cleanup.").to_string())))
-                .child(div().keterangan().text_color(p.redup).child(
-                    if mencari { t!("Checking Git commits and source files…") }
-                    else if self.terbatas == Some(true) { t!("Some folders couldn’t be read. Suggestions may be incomplete.") }
-                    else if self.terbatas.is_some() && !self.baris.iter().any(|b| b.saran.is_some()) {
-                        t!("No new suggestions in the last {0} days. You can still pin a project.", activity::HARI)
-                    } else { t!("Find Active suggests projects with commits or source edits in the last {0} days. You decide what to pin.", activity::HARI) }.to_string()))
-                .child(self.gulir.bungkus(p, daftar).flex_1())
-                .when_some(self.galat.as_ref(), |d, e| d.child(div().keterangan().text_color(p.galat).child(e.to_string())))
+                .child(div().note().text_color(p.dim).child(
+                    if finding { t!("Checking Git commits and source files…") }
+                    else if self.limited == Some(true) { t!("Some folders couldn’t be read. Suggestions may be incomplete.") }
+                    else if self.limited.is_some() && !self.row.iter().any(|b| b.suggestion.is_some()) {
+                        t!("No new suggestions in the last {0} days. You can still pin a project.", activity::DAYS)
+                    } else { t!("Find Active suggests projects with commits or source edits in the last {0} days. You decide what to pin.", activity::DAYS) }.to_string()))
+                .child(self.scroll.wrap(p, list).flex_1())
+                .when_some(self.error.as_ref(), |d, e| d.child(div().note().text_color(p.error).child(e.to_string())))
                 .child(div().flex().items_center().justify_end().gap_3()
-                    .child(div().flex_1().keterangan().text_color(p.redup).child(ringkas.to_string()))
-                    .child(components::tombol(p, "batal-proyek", t!("Cancel"), true).on_click(kembali))
-                    .child(components::tombol_isi(p, "simpan-proyek", t!("Save"), p.biru, simpan)
-                        .debug_selector(|| "simpan-proyek".into())
-                        .when(simpan, |d| d.on_click(cx.listener(|s, _, w, cx| s.simpan_proyek(w, cx)))))))
+                    .child(div().flex_1().note().text_color(p.dim).child(brief.to_string()))
+                    .child(components::button(p, "cancel-project", t!("Cancel"), true).on_click(back))
+                    .child(components::button_content(p, "save-project", t!("Save"), p.blue, save)
+                        .debug_selector(|| "save-project".into())
+                        .when(save, |d| d.on_click(cx.listener(|s, _, w, cx| s.save_project(w, cx)))))))
     }
 }
 
-impl Jendela {
-    pub(super) fn buka_proyek(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.galat_folder = None;
-        match Editor::buka(self.pusat.cfg.proyek.kini()) {
+impl AppWindow {
+    pub(super) fn open_project(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.error_folder = None;
+        match Editor::open(self.hub.cfg.project.current()) {
             Ok(editor) => {
-                self.editor_proyek = Some(editor);
-                self.fokus.focus(w);
+                self.editor_project = Some(editor);
+                self.focus_ring.focus(w);
             }
-            Err(e) => self.galat_folder = Some(e),
+            Err(e) => self.error_folder = Some(e),
         }
         cx.notify();
     }
 
-    fn cari_aktif(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = &mut self.editor_proyek else { return };
-        if editor.pencarian.is_some() { return; }
-        let daftar = editor.baris.iter().map(|b| b.path.clone()).collect();
-        let lewati = editor.baris.iter().filter(|b| b.tanda != Tanda::Biasa).map(|b| b.path.clone()).collect();
+    fn find_active(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.editor_project else { return };
+        if editor.searching.is_some() { return; }
+        let list = editor.row.iter().map(|b| b.path.clone()).collect();
+        let skip = editor.row.iter().filter(|b| b.mark != Mark::Normal).map(|b| b.path.clone()).collect();
         let token = Arc::new(());
-        let tugas = Arc::downgrade(&token);
-        let sesi = tugas.clone();
-        editor.pencarian = Some(token);
-        let pusat = self.pusat.clone();
-        let pekerjaan = cx.background_executor().spawn(async move {
-            activity::cari(&pusat.cfg, daftar, lewati, || tugas.strong_count() == 0)
+        let task = Arc::downgrade(&token);
+        let session = task.clone();
+        editor.searching = Some(token);
+        let hub = self.hub.clone();
+        let work = cx.background_executor().spawn(async move {
+            activity::find(&hub.cfg, list, skip, || task.strong_count() == 0)
         });
-        cx.spawn(async move |ini, cx| {
-            let hasil = pekerjaan.await;
-            let _ = ini.update(cx, |s, cx| {
-                if sesi.upgrade().is_none() { return; }
-                if let Some(editor) = &mut s.editor_proyek {
-                    editor.hasil_saran(hasil);
+        cx.spawn(async move |this, cx| {
+            let outcome = work.await;
+            let _ = this.update(cx, |s, cx| {
+                if session.upgrade().is_none() { return; }
+                if let Some(editor) = &mut s.editor_project {
+                    editor.outcome_suggestion(outcome);
                     cx.notify();
                 }
             });
@@ -242,40 +242,40 @@ impl Jendela {
         cx.notify();
     }
 
-    fn tambah_proyek(&mut self, cx: &mut Context<Self>) {
-        let pilihan = cx.prompt_for_paths(PathPromptOptions {
+    fn add_project(&mut self, cx: &mut Context<Self>) {
+        let selection = cx.prompt_for_paths(PathPromptOptions {
             files: false, directories: true, multiple: false, prompt: Some(t!("Add Folder").into()),
         });
-        cx.spawn(async move |ini, cx| {
-            let Ok(hasil) = pilihan.await else { return };
-            let _ = ini.update(cx, |s, cx| {
-                let Some(editor) = &mut s.editor_proyek else { return };
-                match hasil {
-                    Ok(Some(paths)) => if let Some(p) = paths.first() { editor.sertakan(p); },
+        cx.spawn(async move |this, cx| {
+            let Ok(outcome) = selection.await else { return };
+            let _ = this.update(cx, |s, cx| {
+                let Some(editor) = &mut s.editor_project else { return };
+                match outcome {
+                    Ok(Some(paths)) => if let Some(p) = paths.first() { editor.include(p); },
                     Ok(None) => return,
-                    Err(e) => editor.galat = Some(t!("Could not choose a folder. {0}", e.to_string())),
+                    Err(e) => editor.error = Some(t!("Could not choose a folder. {0}", e.to_string())),
                 }
                 cx.notify();
             });
         }).detach();
     }
 
-    fn tutup_proyek(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.editor_proyek = None;
-        self.fokus_proyek.focus(w);
+    fn close_project(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.editor_project = None;
+        self.focus_ring_project.focus(w);
         cx.notify();
     }
 
-    fn simpan_proyek(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = &mut self.editor_proyek else { return };
-        match self.pusat.tandai_proyek(&editor.ubahan()) {
-            Ok(ulang) => {
-                self.tutup_proyek(w, cx);
-                self.sinkron(cx);
-                if ulang { self.pindai_lagi(cx); }
+    fn save_project(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.editor_project else { return };
+        match self.hub.mark_project(&editor.changes()) {
+            Ok(again) => {
+                self.close_project(w, cx);
+                self.sync(cx);
+                if again { self.scan_again(cx); }
             }
             Err(e) => {
-                editor.galat = Some(e);
+                editor.error = Some(e);
                 cx.notify();
             }
         }
@@ -284,11 +284,11 @@ impl Jendela {
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, Editor, Tanda};
+    use super::{Config, Editor, Mark};
     use std::fs;
 
     #[test]
-    fn folder_bertingkat_ditampilkan_kembali_dan_tidak_boleh_keluar_dari_akar() {
+    fn folder_nested_shown_back_and_not_allowed_exit_from_root() {
         let t = tempfile::tempdir().unwrap();
         let home = t.path().canonicalize().unwrap();
         let dev = home.join("Projects");
@@ -296,19 +296,19 @@ mod tests {
         fs::create_dir_all(&api).unwrap();
         fs::create_dir(dev.join(".git-cache")).unwrap();
         std::os::unix::fs::symlink(&home, dev.join("outside")).unwrap();
-        let cfg = Config::muat_dari(&home).unwrap();
-        let mut e = Editor::buka(cfg.proyek.kini()).unwrap();
-        assert_eq!(e.baris.len(), 1);
-        e.sertakan(&dev.join("outside"));
-        assert!(e.galat.is_some() && e.baris.len() == 1);
-        e.sertakan(&api);
-        e.baris[0].tanda = Tanda::Aktif;
-        e.sertakan(&api);
-        assert_eq!(e.baris.len(), 2);
-        assert_eq!(e.ubahan(), [(api.clone(), Tanda::Aktif)]);
-        cfg.proyek.tandai(&e.ubahan()).unwrap();
-        let e = Editor::buka(Config::muat_dari(&home).unwrap().proyek.kini()).unwrap();
-        assert!(e.baris.iter().any(|b| b.nama == "team/api" && b.tanda == Tanda::Aktif));
-        assert!(e.ubahan().is_empty());
+        let cfg = Config::load_from(&home).unwrap();
+        let mut e = Editor::open(cfg.project.current()).unwrap();
+        assert_eq!(e.row.len(), 1);
+        e.include(&dev.join("outside"));
+        assert!(e.error.is_some() && e.row.len() == 1);
+        e.include(&api);
+        e.row[0].mark = Mark::InUse;
+        e.include(&api);
+        assert_eq!(e.row.len(), 2);
+        assert_eq!(e.changes(), [(api.clone(), Mark::InUse)]);
+        cfg.project.mark(&e.changes()).unwrap();
+        let e = Editor::open(Config::load_from(&home).unwrap().project.current()).unwrap();
+        assert!(e.row.iter().any(|b| b.name == "team/api" && b.mark == Mark::InUse));
+        assert!(e.changes().is_empty());
     }
 }

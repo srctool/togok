@@ -1,4 +1,4 @@
-//! Filter per halaman. Tampilan dan tindakan massal memakai predikat yang sama.
+
 use super::*;
 use std::cmp::Reverse;
 use std::path::Path;
@@ -6,38 +6,38 @@ use std::path::Path;
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Status {
     #[default]
-    Semua,
-    Tinjau,
-    Terbatas,
+    All,
+    Review,
+    Limited,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
-enum Kolom {
+enum Column {
     #[default]
-    Ukuran,
-    Nama,
-    Tanggal,
+    Size,
+    Name,
+    Date,
 }
 
 #[derive(Default)]
 pub(super) struct Filter {
     pub(super) input: super::search::Input,
     status: Status,
-    kolom: Kolom,
-    naik: bool,
+    column: Column,
+    up: bool,
 }
 
 impl Filter {
-    fn cocok(&self, tinjau: bool, terbatas: bool) -> bool {
+    fn matches(&self, review: bool, limited: bool) -> bool {
         match self.status {
-            Status::Semua => true,
-            Status::Tinjau => tinjau,
-            Status::Terbatas => terbatas,
+            Status::All => true,
+            Status::Review => review,
+            Status::Limited => limited,
         }
     }
 
-    pub(super) fn aktif(&self) -> bool {
-        self.status != Status::Semua || !self.input.query.is_empty()
+    pub(super) fn active(&self) -> bool {
+        self.status != Status::All || !self.input.query.is_empty()
     }
 
     fn path(&self, path: &Path) -> bool {
@@ -45,197 +45,197 @@ impl Filter {
     }
 
     pub(super) fn file(&self, i: &Item) -> bool {
-        self.cocok(i.level == Level::Tinjau && i.bisa(), !i.bisa())
+        self.matches(i.level == Level::Review && i.can(), !i.can())
             && (self.input.query.is_empty() || self.path(&i.path))
     }
 
-    pub(super) fn app(&self, a: &Aplikasi) -> bool {
+    pub(super) fn app(&self, a: &AppEntry) -> bool {
         let q = &self.input.query;
-        self.cocok(a.peringatan().next().is_some(), a.butuh_root())
-            && (q.is_empty() || a.nama.to_lowercase().contains(q) || self.path(&a.path)
+        self.matches(a.warning().next().is_some(), a.needs_root())
+            && (q.is_empty() || a.name.to_lowercase().contains(q) || self.path(&a.path)
                 || a.data.iter().any(|(p, _)| self.path(p))
                 || a.review.iter().any(|(p, _, _)| self.path(p))
-                || a.ditahan.iter().any(|(p, _)| self.path(p))
-                || a.isi_root().any(|i| self.path(Path::new(&i.path))))
+                || a.withheld.iter().any(|(p, _)| self.path(p))
+                || a.content_root().any(|i| self.path(Path::new(&i.path))))
     }
 
-    fn urut<T>(&self, baris: &mut [T], data: impl Fn(&T) -> (&Path, &str, &str, Option<u64>)) {
-        // Hitung nama kecil dan ukuran total sekali per baris, bukan per perbandingan.
-        let kunci = |x: &T| {
-            let (path, nama, tanggal, ukuran) = data(x);
-            let nilai = match self.kolom {
-                Kolom::Ukuran => ukuran.map(Nilai::Angka),
-                Kolom::Nama => Some(Nilai::Teks(nama.to_lowercase())),
-                Kolom::Tanggal => (!tanggal.is_empty()).then(|| Nilai::Teks(tanggal.to_owned())),
+    fn sort<T>(&self, row: &mut [T], data: impl Fn(&T) -> (&Path, &str, &str, Option<u64>)) {
+        
+        let key = |x: &T| {
+            let (path, name, date, size) = data(x);
+            let value = match self.column {
+                Column::Size => size.map(Value::Number),
+                Column::Name => Some(Value::Text(name.to_lowercase())),
+                Column::Date => (!date.is_empty()).then(|| Value::Text(date.to_owned())),
             };
-            (nilai, path.to_owned())
+            (value, path.to_owned())
         };
-        // Nilai yang belum diketahui selalu di bawah. Path memecah nilai seri.
-        if self.naik {
-            baris.sort_by_cached_key(|x| {
-                let (nilai, path) = kunci(x);
-                (nilai.is_none(), nilai, path)
+        
+        if self.up {
+            row.sort_by_cached_key(|x| {
+                let (value, path) = key(x);
+                (value.is_none(), value, path)
             });
         } else {
-            baris.sort_by_cached_key(|x| {
-                let (nilai, path) = kunci(x);
-                (Reverse(nilai), path)
+            row.sort_by_cached_key(|x| {
+                let (value, path) = key(x);
+                (Reverse(value), path)
             });
         }
     }
 
-    pub(super) fn urut_file(&self, baris: &mut [(&Id, &Item)]) {
-        self.urut(baris, |(_, i)| (&i.path, i.path.file_name().and_then(|s| s.to_str()).unwrap_or_default(), &i.terakhir,
-            (!i.terkunci && !i.diabaikan).then_some(i.ukuran)));
+    pub(super) fn sort_file(&self, row: &mut [(&Id, &Item)]) {
+        self.sort(row, |(_, i)| (&i.path, i.path.file_name().and_then(|s| s.to_str()).unwrap_or_default(), &i.last,
+            (!i.locked && !i.ignored).then_some(i.size)));
     }
 
-    pub(super) fn urut_app(&self, baris: &mut [&Aplikasi]) {
-        self.urut(baris, |a| (&a.path, &a.nama, &a.dibuka, a.terukur.then(|| a.total())));
+    pub(super) fn sort_app(&self, row: &mut [&AppEntry]) {
+        self.sort(row, |a| (&a.path, &a.name, &a.opened, a.measured.then(|| a.total())));
     }
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
-enum Nilai { Angka(u64), Teks(String) }
+enum Value { Number(u64), Text(String) }
 
-impl Jendela {
-    pub(super) fn punya_filter(&self) -> bool {
-        matches!(self.layar, Layar::Besar | Layar::Aplikasi)
+impl AppWindow {
+    pub(super) fn has_filter(&self) -> bool {
+        matches!(self.screen, Screen::Big | Screen::AppEntry)
     }
 
     pub(super) fn filter(&self) -> &Filter {
-        if self.layar == Layar::Besar { &self.filter_file } else { &self.filter_app }
+        if self.screen == Screen::Big { &self.filter_file } else { &self.filter_app }
     }
 
     pub(super) fn filter_mut(&mut self) -> &mut Filter {
-        if self.layar == Layar::Besar { &mut self.filter_file } else { &mut self.filter_app }
+        if self.screen == Screen::Big { &mut self.filter_file } else { &mut self.filter_app }
     }
 
-    pub(super) fn hasil_berubah(&mut self, cx: &mut Context<Self>) {
-        self.gulir.ke_atas();
+    pub(super) fn outcome_changed(&mut self, cx: &mut Context<Self>) {
+        self.scroll.to_up();
         cx.notify();
     }
 
-    pub(super) fn kosong_filter(&self, p: &Palet) -> Div {
-        components::keadaan(p, if self.layar == Layar::Besar { "bigfiles" } else { "apps" },
+    pub(super) fn empty_filter(&self, p: &Palette) -> Div {
+        components::state(p, if self.screen == Screen::Big { "bigfiles" } else { "apps" },
             t!("No matches"), t!("Try another name or path, or reset the filters."))
     }
 
-    pub(super) fn cakupan(&self) -> Teks {
-        let k = self.pusat.lihat();
-        let tersembunyi = if self.layar == Layar::Besar {
-            self.dipilih.intersection(&self.di_besar).filter(|id| {
-                k.items.get(id).is_some_and(|i| i.bisa() && !self.filter_file.file(i))
+    pub(super) fn coverage(&self) -> Text {
+        let k = self.hub.view();
+        let hidden = if self.screen == Screen::Big {
+            self.chosen.intersection(&self.at_big).filter(|id| {
+                k.items.get(id).is_some_and(|i| i.can() && !self.filter_file.file(i))
             }).count()
         } else {
-            k.aplikasi.iter().flatten().filter(|a| {
-                a.bekas && a.bisa_dibereskan() && self.pilih_bekas.contains(&a.path) && !self.filter_app.app(a)
+            k.app.iter().flatten().filter(|a| {
+                a.leftover && a.can_settled() && self.select_leftover.contains(&a.path) && !self.filter_app.app(a)
             }).count()
         };
-        match tersembunyi {
+        match hidden {
             0 => t!("Only matching results are affected. Hidden selections are kept."),
             1 => t!("1 selected item is hidden and won’t be processed."),
             n => t!("{0} selected items are hidden and won’t be processed.", n),
         }
     }
 
-    pub(super) fn alat_filter(&self, p: &Palet, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.punya_filter() {
+    pub(super) fn tool_filter(&self, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.has_filter() {
             return None;
         }
-        let file = self.layar == Layar::Besar;
+        let file = self.screen == Screen::Big;
         let f = self.filter();
-        let opsi = |id: &'static str, aktif: bool, teks: Teks| {
-            let sorot = p.sorot;
+        let options = |id: &'static str, active: bool, text: Text| {
+            let highlight = p.highlight;
             div().id(id).tab_index(0).cursor_pointer().rounded_md().px_2().py_1().whitespace_nowrap()
-                .text_color(if aktif { p.aksen } else { p.redup })
-                .when(aktif, |d| d.bg(sorot).font_weight(FontWeight::SEMIBOLD))
-                .hover(move |s| s.bg(sorot)).fokus(p, move |s| s.bg(sorot)).child(teks.to_string())
+                .text_color(if active { p.accent } else { p.dim })
+                .when(active, |d| d.bg(highlight).font_weight(FontWeight::SEMIBOLD))
+                .hover(move |s| s.bg(highlight)).focus_ring(p, move |s| s.bg(highlight)).child(text.to_string())
         };
-        let status = [("all", Status::Semua, t!("All")), ("review", Status::Tinjau, t!("Review")),
-            ("limited", Status::Terbatas, if file { t!("Unavailable") } else { t!("Needs root") })];
-        let tanggal = if file || self.lihat_bekas { t!("Modified") } else { t!("Opened") };
-        let urutan = [("size", Kolom::Ukuran, t!("Size")), ("name", Kolom::Nama, t!("Name")), ("date", Kolom::Tanggal, tanggal)];
+        let status = [("all", Status::All, t!("All")), ("review", Status::Review, t!("Review")),
+            ("limited", Status::Limited, if file { t!("Unavailable") } else { t!("Needs root") })];
+        let date = if file || self.view_leftover { t!("Modified") } else { t!("Opened") };
+        let order = [("size", Column::Size, t!("Size")), ("name", Column::Name, t!("Name")), ("date", Column::Date, date)];
         Some(div().flex_none().flex().flex_col().gap_1().px_6().pb_2().text_size(px(12.))
             .child(div().flex().items_center().gap_2()
-                .child(self.kolom_cari(p, cx))
-                .when(f.aktif(), |d| d.child(components::tautan(p, "reset-filter", t!("Reset filters"))
+                .child(self.column_find(p, cx))
+                .when(f.active(), |d| d.child(components::link(p, "reset-filter", t!("Reset filters"))
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.filter_mut().input = Default::default();
-                        s.filter_mut().status = Status::Semua;
-                        s.hasil_berubah(cx);
+                        s.filter_mut().status = Status::All;
+                        s.outcome_changed(cx);
                     })))))
             .child(div().flex().items_center().gap_1()
-                .children(status.into_iter().map(|(id, nilai, teks)| {
-                    opsi(id, f.status == nilai, teks).on_click(cx.listener(move |s, _, _, cx| {
-                        s.filter_mut().status = nilai;
-                        s.hasil_berubah(cx);
+                .children(status.into_iter().map(|(id, value, text)| {
+                    options(id, f.status == value, text).on_click(cx.listener(move |s, _, _, cx| {
+                        s.filter_mut().status = value;
+                        s.outcome_changed(cx);
                     }))
                 }))
                 .child(div().flex_1())
-                .children(urutan.into_iter().map(|(id, kolom, teks)| {
-                    let aktif = f.kolom == kolom;
-                    let label = if aktif { t!("{0} {1}", teks, if f.naik { "↑" } else { "↓" }) } else { teks };
-                    opsi(id, aktif, label).on_click(cx.listener(move |s, _, _, cx| {
+                .children(order.into_iter().map(|(id, column, text)| {
+                    let active = f.column == column;
+                    let label = if active { t!("{0} {1}", text, if f.up { "↑" } else { "↓" }) } else { text };
+                    options(id, active, label).on_click(cx.listener(move |s, _, _, cx| {
                         let f = s.filter_mut();
-                        f.naik = if f.kolom == kolom { !f.naik } else { kolom == Kolom::Nama };
-                        f.kolom = kolom;
-                        s.hasil_berubah(cx);
+                        f.up = if f.column == column { !f.up } else { column == Column::Name };
+                        f.column = column;
+                        s.outcome_changed(cx);
                     }))
                 })))
-            .when(f.aktif() && (file || self.lihat_bekas), |d| d.child(div().keterangan().text_color(p.redup).child(self.cakupan().to_string()))))
+            .when(f.active() && (file || self.view_leftover), |d| d.child(div().note().text_color(p.dim).child(self.coverage().to_string()))))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Aplikasi, Filter, Item, Kategori, Kolom, Level, Status, t};
+    use super::{AppEntry, Filter, Item, Category, Column, Level, Status, t};
 
     #[test]
-    fn pencarian_app_mencakup_data_dan_status() {
+    fn searching_app_covering_data_and_status() {
         let mut f = Filter::default();
-        let a = Aplikasi { nama: "Tést".into(), path: "/Applications/T.app".into(), data: vec![("/home/Library/Cache".into(), 3)], ..Default::default() };
+        let a = AppEntry { name: "Tést".into(), path: "/Applications/T.app".into(), data: vec![("/home/Library/Cache".into(), 3)], ..Default::default() };
         for q in ["tést", "applications/t", "library/cache"] {
             f.input.query = q.into();
             assert!(f.app(&a));
         }
-        f.status = Status::Terbatas;
+        f.status = Status::Limited;
         assert!(!f.app(&a));
-        f.status = Status::Tinjau;
-        assert!(f.app(&Aplikasi { catatan: Some(t!("Review")), ..a }));
+        f.status = Status::Review;
+        assert!(f.app(&AppEntry { note: Some(t!("Review")), ..a }));
     }
 
     #[test]
-    fn urut_total_nama_tanggal_dan_nilai_kosong() {
-        let a = Aplikasi { nama: "Zulu".into(), ukuran: 3, terukur: true, dibuka: "2024-04-09".into(), ..Default::default() };
-        let b = Aplikasi { nama: "alpha".into(), data: vec![("/tmp/b".into(), 6)], terukur: true, dibuka: "2025-02-01".into(), ..Default::default() };
-        let c = Aplikasi { nama: "Beta".into(), ..Default::default() };
-        let mut daftar = [&c, &a, &b];
+    fn sort_total_name_date_and_value_empty() {
+        let a = AppEntry { name: "Zulu".into(), size: 3, measured: true, opened: "2024-04-09".into(), ..Default::default() };
+        let b = AppEntry { name: "alpha".into(), data: vec![("/tmp/b".into(), 6)], measured: true, opened: "2025-02-01".into(), ..Default::default() };
+        let c = AppEntry { name: "Beta".into(), ..Default::default() };
+        let mut list = [&c, &a, &b];
         let mut f = Filter::default();
-        f.urut_app(&mut daftar);
-        assert_eq!(daftar.map(|a| a.total()), [6, 3, 0]);
-        f.kolom = Kolom::Nama;
-        f.naik = true;
-        f.urut_app(&mut daftar);
-        assert_eq!(daftar.map(|a| a.nama.as_str()), ["alpha", "Beta", "Zulu"]);
-        f.kolom = Kolom::Tanggal;
-        for (naik, awal) in [(true, "Zulu"), (false, "alpha")] {
-            f.naik = naik;
-            f.urut_app(&mut daftar);
-            assert_eq!(daftar[0].nama, awal);
-            assert!(daftar[2].dibuka.is_empty());
+        f.sort_app(&mut list);
+        assert_eq!(list.map(|a| a.total()), [6, 3, 0]);
+        f.column = Column::Name;
+        f.up = true;
+        f.sort_app(&mut list);
+        assert_eq!(list.map(|a| a.name.as_str()), ["alpha", "Beta", "Zulu"]);
+        f.column = Column::Date;
+        for (up, cursor) in [(true, "Zulu"), (false, "alpha")] {
+            f.up = up;
+            f.sort_app(&mut list);
+            assert_eq!(list[0].name, cursor);
+            assert!(list[2].opened.is_empty());
         }
     }
 
     #[test]
-    fn file_diurutkan_menurut_nama_dan_dibatasi_status() {
-        let a = Item::baru(Kategori::Besar, "/z/A.zip".into(), Level::Tinjau, t!("Review"));
-        let b = Item::baru(Kategori::Besar, "/a/b.zip".into(), Level::Catatan, t!("Info"));
-        let mut daftar = [(&1, &b), (&2, &a)];
-        let mut f = Filter { kolom: Kolom::Nama, naik: true, status: Status::Tinjau, ..Default::default() };
-        f.urut_file(&mut daftar);
-        assert_eq!(*daftar[0].0, 2);
+    fn file_sorted_by_name_and_limited_status() {
+        let a = Item::new(Category::Big, "/z/A.zip".into(), Level::Review, t!("Review"));
+        let b = Item::new(Category::Big, "/a/b.zip".into(), Level::Note, t!("Info"));
+        let mut list = [(&1, &b), (&2, &a)];
+        let mut f = Filter { column: Column::Name, up: true, status: Status::Review, ..Default::default() };
+        f.sort_file(&mut list);
+        assert_eq!(*list[0].0, 2);
         assert!(f.file(&a) && !f.file(&b));
-        f.status = Status::Terbatas;
+        f.status = Status::Limited;
         assert!(!f.file(&a) && f.file(&b));
         f.input.query = "/z/".into();
         assert!(!f.file(&b));

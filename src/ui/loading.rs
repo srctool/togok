@@ -1,89 +1,89 @@
-//! Tanda bahwa isi halaman masih dimuat. Semuanya diam jika Reduce Motion menyala di macOS.
+
 use super::*;
 use std::f32::consts::TAU;
 
-/// Lebar batang nama di baris bayangan, supaya terlihat seperti daftar sungguhan.
-const LEBAR_NAMA: [f32; 7] = [190., 140., 230., 165., 120., 205., 150.];
 
-/// Naik turun halus antara 0.35 dan 0.95, mulai dari yang paling redup.
-fn denyut(t: f32) -> f32 {
+const WIDTH_NAME: [f32; 7] = [190., 140., 230., 165., 120., 205., 150.];
+
+
+fn pulse(t: f32) -> f32 {
     0.35 + 0.3 * (1. - (t * TAU).cos())
 }
 
-impl Jendela {
-    // Pemanggil memegang kunci Keadaan. Jangan ambil kunci lagi saat menyusun tombol.
-    pub(super) fn tombol_pindai(p: &Palet, k: &Keadaan, cx: &mut Context<Self>) -> Stateful<Div> {
-        let aktif = Self::bisa_pindai(k);
-        let teks = if k.sudah_pindai || k.memindai() { t!("Scan again") } else { t!("Start scan") };
-        components::tombol(p, "pindai", teks, aktif).when(aktif, |d| d.on_click(cx.listener(|s, _, _, cx| s.pindai_lagi(cx))))
+impl AppWindow {
+    
+    pub(super) fn button_scan(p: &Palette, k: &State, cx: &mut Context<Self>) -> Stateful<Div> {
+        let active = Self::can_scan(k);
+        let text = if k.already_scan || k.scan() { t!("Scan again") } else { t!("Start scan") };
+        components::button(p, "pindai", text, active).when(active, |d| d.on_click(cx.listener(|s, _, _, cx| s.scan_again(cx))))
     }
 
-    pub(super) fn bisa_pindai(k: &Keadaan) -> bool {
-        k.kerja.is_none() && !k.mengganti_aplikasi()
+    pub(super) fn can_scan(k: &State) -> bool {
+        k.job.is_none() && !k.replacing_app()
     }
 
-    pub(super) fn pindai_lagi(&mut self, cx: &mut Context<Self>) {
-        self.selesai = false;
-        self.periksa_proyek(cx);
-        self.mulai(|x| x.pindai(), cx);
+    pub(super) fn scan_again(&mut self, cx: &mut Context<Self>) {
+        self.done = false;
+        self.check_project(cx);
+        self.start(|x| x.scan(), cx);
     }
 
-    pub(super) fn tanpa_hasil(&self, p: &Palet, k: &Keadaan, cx: &mut Context<Self>) -> Div {
-        if k.memindai() { return self.daftar_bayangan(p); }
-        let (judul, ket) = if k.sudah_pindai {
+    pub(super) fn without_outcome(&self, p: &Palette, k: &State, cx: &mut Context<Self>) -> Div {
+        if k.scan() { return self.list_shadow(p); }
+        let (title, desc) = if k.already_scan {
             (t!("No matching items"), t!("Nothing matched this category in the folders scanned. Scan again after making changes."))
-        } else if let Some((Kerja::Pindai, hasil)) = &k.hasil {
-            (t!("Scan interrupted"), hasil.gagal.clone().unwrap_or_else(|| t!("Try scanning again.")))
+        } else if let Some((Job::Scan, outcome)) = &k.outcome {
+            (t!("Scan interrupted"), outcome.failed.clone().unwrap_or_else(|| t!("Try scanning again.")))
         } else {
             (t!("Ready to scan"), t!("Scan your Mac to find items to review. Scanning leaves your files in place."))
         };
-        components::keadaan(p, "overview", judul, ket).child(Self::tombol_pindai(p, k, cx))
+        components::state(p, "overview", title, desc).child(Self::button_scan(p, k, cx))
     }
 
-    /// Ulangi animasi selama elemennya terlihat. `f` menerima waktu dari 0 sampai 1.
-    pub(super) fn berulang(&self, id: impl Into<ElementId>, lama: Duration, d: Div, f: impl Fn(Div, f32) -> Div + 'static) -> AnyElement {
-        if motion::boleh_gerak() { d.with_animation(id, Animation::new(lama).repeat(), f).into_any_element() } else { f(d, 0.25).into_any_element() }
+    
+    pub(super) fn repeated(&self, id: impl Into<ElementId>, old: Duration, d: Div, f: impl Fn(Div, f32) -> Div + 'static) -> AnyElement {
+        if motion::allowed_animation() { d.with_animation(id, Animation::new(old).repeat(), f).into_any_element() } else { f(d, 0.25).into_any_element() }
     }
 
-    fn batang_bayangan(&self, p: &Palet, id: impl Into<ElementId>, lebar: f32, tunda: f32) -> AnyElement {
-        let batang = div().flex_none().w(px(lebar)).h(px(7.)).rounded_full().bg(Rgba { a: 0.3, ..p.redup });
-        self.berulang(id, Duration::from_millis(1300), batang, move |d, t| d.opacity(denyut(t - tunda)))
+    fn track_shadow(&self, p: &Palette, id: impl Into<ElementId>, width: f32, postpone: f32) -> AnyElement {
+        let track = div().flex_none().w(px(width)).h(px(7.)).rounded_full().bg(Rgba { a: 0.3, ..p.dim });
+        self.repeated(id, Duration::from_millis(1300), track, move |d, t| d.opacity(pulse(t - postpone)))
     }
 
-    /// Cincin kecil yang berputar.
-    pub(super) fn pemutar(&self, p: &Palet, id: impl Into<ElementId>) -> AnyElement {
-        let (biru, jalur) = (p.biru, p.jalur);
-        self.berulang(id, Duration::from_millis(900), div().flex_none().size(px(12.)), move |d, t| d.child(components::anel(vec![(t, t + 0.3, biru, 1.5)], jalur, 1.5)))
+    
+    pub(super) fn player(&self, p: &Palette, id: impl Into<ElementId>) -> AnyElement {
+        let (blue, path_set) = (p.blue, p.path_set);
+        self.repeated(id, Duration::from_millis(900), div().flex_none().size(px(12.)), move |d, t| d.child(components::ring(vec![(t, t + 0.3, blue, 1.5)], path_set, 1.5)))
     }
 
-    /// Cincin kecil dan apa yang sedang dikerjakan.
-    pub(super) fn sedang(&self, p: &Palet, id: impl Into<ElementId>, teks: impl Into<SharedString>) -> Div {
-        div().flex().items_center().gap_2().text_color(p.redup).child(self.pemutar(p, id)).child(div().min_w_0().child(teks.into()))
+    
+    pub(super) fn progress(&self, p: &Palette, id: impl Into<ElementId>, text: impl Into<SharedString>) -> Div {
+        div().flex().items_center().gap_2().text_color(p.dim).child(self.player(p, id)).child(div().min_w_0().child(text.into()))
     }
 
-    /// Pengganti ukuran yang belum selesai dihitung, selebar `components::ukuran`.
-    pub(super) fn ukuran_menyusul(&self, p: &Palet, id: impl Into<ElementId>) -> Div {
-        div().flex_none().w(px(62.)).flex().justify_end().child(self.batang_bayangan(p, id, 36., 0.))
+    
+    pub(super) fn size_followup(&self, p: &Palette, id: impl Into<ElementId>) -> Div {
+        div().flex_none().w(px(62.)).flex().justify_end().child(self.track_shadow(p, id, 36., 0.))
     }
 
-    /// Baris bayangan di tempat daftar yang belum ada isinya.
-    pub(super) fn daftar_bayangan(&self, p: &Palet) -> Div {
-        div().flex().flex_col().children(LEBAR_NAMA.iter().enumerate().map(|(n, lebar)| {
-            let tunda = n as f32 * 0.08;
+    
+    pub(super) fn list_shadow(&self, p: &Palette) -> Div {
+        div().flex().flex_col().children(WIDTH_NAME.iter().enumerate().map(|(n, width)| {
+            let postpone = n as f32 * 0.08;
             div().flex_none().flex().items_center().gap_3().h(px(30.)).px_3()
-                .child(self.batang_bayangan(p, ("bayangan-nama", n), *lebar, tunda))
+                .child(self.track_shadow(p, ("preview-name", n), *width, postpone))
                 .child(div().flex_1())
-                .child(self.batang_bayangan(p, ("bayangan-ukuran", n), 40., tunda))
+                .child(self.track_shadow(p, ("preview-size", n), 40., postpone))
         }))
     }
 
-    /// Pengganti tombol selama pekerjaannya berjalan.
-    pub(super) fn tombol_berjalan(&self, p: &Palet, id: impl Into<ElementId>, proses: Teks) -> Div {
-        self.sedang(p, id, proses).flex_none().px_3().py(px(3.)).rounded_md().border_1().border_color(p.garis).bg(p.sorot).text_sm().text_color(p.teks).whitespace_nowrap()
+    
+    pub(super) fn button_running(&self, p: &Palette, id: impl Into<ElementId>, process: Text) -> Div {
+        self.progress(p, id, process).flex_none().px_3().py(px(3.)).rounded_md().border_1().border_color(p.line).bg(p.highlight).text_sm().text_color(p.text).whitespace_nowrap()
     }
 
-    /// Satu halaman yang seluruh isinya masih dimuat.
-    pub(super) fn memuat(&self, p: &Palet, teks: Teks) -> Div {
-        div().flex().flex_col().gap_2().child(self.sedang(p, "memuat", teks).px_3().keterangan()).child(self.daftar_bayangan(p))
+    
+    pub(super) fn loading(&self, p: &Palette, text: Text) -> Div {
+        div().flex().flex_col().gap_2().child(self.progress(p, "memuat", text).px_3().note()).child(self.list_shadow(p))
     }
 }

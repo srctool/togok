@@ -1,232 +1,232 @@
-//! Developer: satu baris per teknologi atau per proyek.
+
 use super::*;
 
 #[derive(Hash, PartialEq, Eq)]
-enum Kelompok<'a> {
-    Teknologi(&'a str),
-    Proyek(Option<&'a std::path::Path>),
+enum Group<'a> {
+    Technology(&'a str),
+    Project(Option<&'a std::path::Path>),
 }
 
-impl<'a> Kelompok<'a> {
-    fn dari(i: &'a Item, proyek: bool) -> Self {
-        if proyek { Self::Proyek(i.proyek.as_deref()) } else { Self::Teknologi(&i.jenis) }
+impl<'a> Group<'a> {
+    fn from(i: &'a Item, project: bool) -> Self {
+        if project { Self::Project(i.project.as_deref()) } else { Self::Technology(&i.kind) }
     }
 }
 
-fn kolom() -> Div {
+fn column() -> Div {
     div().flex_none().w(px(88.)).text_right().whitespace_nowrap()
 }
 
-fn angka(ukuran: u64, tersedia: bool) -> Div {
-    let teks = if tersedia { ukuran_ui(ukuran) } else { "—".into() };
-    kolom().font_family("Menlo").text_size(px(12.)).child(teks)
+fn number(size: u64, available: bool) -> Div {
+    let text = if available { size_ui(size) } else { "—".into() };
+    column().font_family("Menlo").text_size(px(12.)).child(text)
 }
 
-fn pilihan(isi: &[(&Id, &Item)], dipilih: &HashSet<Id>) -> (usize, u64) {
-    isi.iter().filter(|(id, _)| dipilih.contains(id))
-        .fold((0, 0), |(n, total), (_, i)| (n + 1, total + i.ukuran))
+fn selection(content: &[(&Id, &Item)], chosen: &HashSet<Id>) -> (usize, u64) {
+    content.iter().filter(|(id, _)| chosen.contains(id))
+        .fold((0, 0), |(n, total), (_, i)| (n + 1, total + i.size))
 }
 
-/// Ukuran yang terukur juga mencakup dependensi terlindung dan folder yang sedang dipakai.
-/// Angka Available dan Selected tetap dihitung hanya dari sasaran yang boleh dipilih.
+
+
 #[derive(Default)]
-struct RingkasProyek {
+struct BriefProject {
     build: u64,
-    dependensi: u64,
-    aktivitas: i64,
-    terlindung: usize,
+    dependency: u64,
+    activity: i64,
+    protected: usize,
 }
 
-impl RingkasProyek {
-    fn dari(isi: &[(&Id, &Item)]) -> Self {
+impl BriefProject {
+    fn from(content: &[(&Id, &Item)]) -> Self {
         let mut r = Self::default();
-        let terukur = isi.iter().map(|(_, i)| *i).filter(|i| !i.diabaikan && !i.terkunci);
-        for i in sasaran_utama(terukur) {
-            if i.dependensi { r.dependensi += i.ukuran; } else { r.build += i.ukuran; }
-            r.aktivitas = r.aktivitas.max(i.aktivitas);
-            r.terlindung += usize::from(i.level == Level::Catatan);
+        let measured = content.iter().map(|(_, i)| *i).filter(|i| !i.ignored && !i.locked);
+        for i in destination_main(measured) {
+            if i.dependency { r.dependency += i.size; } else { r.build += i.size; }
+            r.activity = r.activity.max(i.activity);
+            r.protected += usize::from(i.level == Level::Note);
         }
         r
     }
 
-    fn tanggal(&self) -> Teks {
-        if self.aktivitas > 0 { t!("Last change {0}", tanggal(self.aktivitas)) }
+    fn date(&self) -> Text {
+        if self.activity > 0 { t!("Last change {0}", date(self.activity)) }
         else { t!("Last change unknown") }
     }
 
-    fn total(&self) -> u64 { self.build + self.dependensi }
+    fn total(&self) -> u64 { self.build + self.dependency }
 }
 
-impl Jendela {
-    pub(super) fn rekap_proyek(&self, p: &Palet, isi: &[(&Id, &Item)]) -> Stateful<Div> {
-        let r = RingkasProyek::dari(isi);
-        let angka = |nama: Teks, nilai| div().flex_1().min_w_0()
-            .child(div().keterangan().text_color(p.redup).child(nama.to_string()))
-            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(ukuran_ui(nilai)));
-        div().id("rekap-proyek").debug_selector(|| "rekap-proyek".into()).mx_3().mb_3().p_3().rounded_lg().bg(p.sorot)
+impl AppWindow {
+    pub(super) fn recap_project(&self, p: &Palette, content: &[(&Id, &Item)]) -> Stateful<Div> {
+        let r = BriefProject::from(content);
+        let number = |name: Text, value| div().flex_1().min_w_0()
+            .child(div().note().text_color(p.dim).child(name.to_string()))
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(size_ui(value)));
+        div().id("project-recap").debug_selector(|| "project-recap".into()).mx_3().mb_3().p_3().rounded_lg().bg(p.highlight)
             .child(div().flex().items_center().gap_3()
-                .child(angka(t!("Scanned folders"), r.total()))
-                .child(angka(t!("Build output"), r.build))
-                .child(angka(t!("Dependencies"), r.dependensi)))
-            .child(div().mt_2().keterangan().text_color(p.redup)
-                .child(r.tanggal().to_string())
-                .when(isi.iter().any(|(_, i)| !i.bisa() && !i.diabaikan && !i.terkunci), |d| {
+                .child(number(t!("Scanned folders"), r.total()))
+                .child(number(t!("Build output"), r.build))
+                .child(number(t!("Dependencies"), r.dependency)))
+            .child(div().mt_2().note().text_color(p.dim)
+                .child(r.date().to_string())
+                .when(content.iter().any(|(_, i)| !i.can() && !i.ignored && !i.locked), |d| {
                     d.child(t!(" · Includes folders unavailable for cleanup.").to_string())
                 }))
     }
 
-    pub(in crate::ui) fn mode_developer(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
-        let (sorot, teks) = (p.sorot, p.teks);
-        let tab = |id: &'static str, judul: Teks, proyek: bool| {
-            let aktif = self.per_proyek == proyek;
+    pub(in crate::ui) fn mode_developer(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let (highlight, text) = (p.highlight, p.text);
+        let tab = |id: &'static str, title: Text, project: bool| {
+            let active = self.per_project == project;
             div().id(id).debug_selector(move || id.into()).px_3().py_1().rounded_md().text_size(px(12.))
-                .text_color(p.redup).cursor_pointer().tab_index(0)
-                .when(aktif, |d| d.bg(p.kartu).shadow_sm().text_color(teks).font_weight(FontWeight::MEDIUM))
-                .hover(move |s| s.text_color(teks)).fokus(p, move |s| s.text_color(teks).bg(sorot))
+                .text_color(p.dim).cursor_pointer().tab_index(0)
+                .when(active, |d| d.bg(p.card).shadow_sm().text_color(text).font_weight(FontWeight::MEDIUM))
+                .hover(move |s| s.text_color(text)).focus_ring(p, move |s| s.text_color(text).bg(highlight))
                 .on_click(cx.listener(move |s, _, _, cx| {
-                    if s.per_proyek != proyek {
-                        s.per_proyek = proyek;
-                        s.patokan.jenis = None;
-                        s.hasil_berubah(cx);
+                    if s.per_project != project {
+                        s.per_project = project;
+                        s.anchor.kind = None;
+                        s.outcome_changed(cx);
                     }
                 }))
-                .child(judul.to_string())
+                .child(title.to_string())
         };
-        div().flex_none().flex().p(px(2.)).rounded_lg().bg(sorot)
+        div().flex_none().flex().p(px(2.)).rounded_lg().bg(highlight)
             .child(tab("by-project", t!("By Project"), true))
             .child(tab("by-technology", t!("By Technology"), false))
     }
 
-    pub(in crate::ui) fn nama_kelompok(&self, j: usize) -> String {
-        if !self.per_proyek { return self.jenis[j].clone(); }
-        let proyek = self.pusat.cfg.proyek.kini();
-        match &self.proyek_dev[j] {
+    pub(in crate::ui) fn name_group(&self, j: usize) -> String {
+        if !self.per_project { return self.kind[j].clone(); }
+        let project = self.hub.cfg.project.current();
+        match &self.project_dev[j] {
             None => t!("Shared caches & SDKs").to_string(),
-            Some(p) if proyek.dev_roots.len() > 1 => self.pusat.cfg.singkat(p),
-            Some(p) if p == &proyek.dev_roots[0] => nama(p),
-            Some(p) => p.strip_prefix(&proyek.dev_roots[0]).unwrap_or(p).display().to_string(),
+            Some(p) if project.dev_roots.len() > 1 => self.hub.cfg.short(p),
+            Some(p) if p == &project.dev_roots[0] => name(p),
+            Some(p) => p.strip_prefix(&project.dev_roots[0]).unwrap_or(p).display().to_string(),
         }
     }
 
-    fn kelompok_dev(&self, j: usize) -> Kelompok<'_> {
-        if self.per_proyek { Kelompok::Proyek(self.proyek_dev[j].as_deref()) }
-        else { Kelompok::Teknologi(&self.jenis[j]) }
+    fn group_dev(&self, j: usize) -> Group<'_> {
+        if self.per_project { Group::Project(self.project_dev[j].as_deref()) }
+        else { Group::Technology(&self.kind[j]) }
     }
 
-    pub(in crate::ui) fn dalam_kelompok(&self, j: usize, i: &Item) -> bool {
-        grup(i) == Some(DEVELOPER) && Kelompok::dari(i, self.per_proyek) == self.kelompok_dev(j)
+    pub(in crate::ui) fn inside_group(&self, j: usize, i: &Item) -> bool {
+        cluster(i) == Some(DEVELOPER) && Group::from(i, self.per_project) == self.group_dev(j)
     }
 
-    fn pilih_jenis(&mut self, urutan: &[usize], j: usize, tombol: Modifiers, cx: &mut Context<Self>) {
-        if !tombol.shift {
-            self.patokan.jenis = Some(j);
-            self.centang(|s, i| s.dalam_kelompok(j, i), Layar::Jenis(j), cx);
+    fn select_kind(&mut self, order: &[usize], j: usize, button: Modifiers, cx: &mut Context<Self>) {
+        if !button.shift {
+            self.anchor.kind = Some(j);
+            self.checkmark(|s, i| s.inside_group(j, i), Screen::Kind(j), cx);
             return;
         }
-        let baris = selection::rentang(urutan, self.patokan.jenis.as_ref(), &j);
-        let tujuan = baris.unwrap_or(std::slice::from_ref(&j));
-        if baris.is_none() { self.patokan.jenis = Some(j); }
-        let k = self.pusat.lihat();
-        let kelompok: HashSet<_> = tujuan.iter().map(|&j| self.kelompok_dev(j)).collect();
-        let mut aman = Vec::new();
-        let mut lepas = Vec::new();
+        let row = selection::span(order, self.anchor.kind.as_ref(), &j);
+        let target = row.unwrap_or(std::slice::from_ref(&j));
+        if row.is_none() { self.anchor.kind = Some(j); }
+        let k = self.hub.view();
+        let group: HashSet<_> = target.iter().map(|&j| self.group_dev(j)).collect();
+        let mut safe = Vec::new();
+        let mut release = Vec::new();
         for (id, i) in &k.items {
-            if grup(i) != Some(DEVELOPER) || !i.bisa() || i.level != Level::Aman { continue; }
-            if kelompok.contains(&Kelompok::dari(i, self.per_proyek)) {
-                aman.push(*id);
-            } else if !tombol.platform && baris.is_some() {
-                lepas.push(*id);
+            if cluster(i) != Some(DEVELOPER) || !i.can() || i.level != Level::Safe { continue; }
+            if group.contains(&Group::from(i, self.per_project)) {
+                safe.push(*id);
+            } else if !button.platform && row.is_some() {
+                release.push(*id);
             }
         }
         drop(k);
-        for id in lepas { self.dipilih.remove(&id); }
-        self.dipilih.extend(aman);
-        self.pilihan_berubah(cx);
+        for id in release { self.chosen.remove(&id); }
+        self.chosen.extend(safe);
+        self.selection_changed(cx);
     }
 
-    pub(in crate::ui) fn developer(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
-        let k = self.pusat.lihat();
-        let n = if self.per_proyek { self.proyek_dev.len() } else { self.jenis.len() };
-        let indeks: HashMap<_, _> = (0..n).map(|j| (self.kelompok_dev(j), j)).collect();
-        let mut kelompok = std::collections::BTreeMap::<usize, Vec<_>>::new();
+    pub(in crate::ui) fn developer(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let k = self.hub.view();
+        let n = if self.per_project { self.project_dev.len() } else { self.kind.len() };
+        let index: HashMap<_, _> = (0..n).map(|j| (self.group_dev(j), j)).collect();
+        let mut group = std::collections::BTreeMap::<usize, Vec<_>>::new();
         for (id, i) in &k.items {
-            if grup(i) != Some(DEVELOPER) { continue; }
-            if i.level == Level::Catatan && !(self.per_proyek && i.kategori == Kategori::Active && !i.diabaikan) { continue; }
-            if let Some(&j) = indeks.get(&Kelompok::dari(i, self.per_proyek)) {
-                kelompok.entry(j).or_default().push((id, i));
+            if cluster(i) != Some(DEVELOPER) { continue; }
+            if i.level == Level::Note && !(self.per_project && i.category == Category::Active && !i.ignored) { continue; }
+            if let Some(&j) = index.get(&Group::from(i, self.per_project)) {
+                group.entry(j).or_default().push((id, i));
             }
         }
-        let mut baris = Vec::new();
-        for (j, mut isi) in kelompok {
-            let ringkas = (self.per_proyek && j != 0).then(|| RingkasProyek::dari(&isi));
-            let dipakai = isi.iter().filter(|(_, i)| i.dipakai.is_some()).count();
-            isi.retain(|(_, i)| i.bisa());
-            baris.push((j, isi.iter().map(|x| x.1.ukuran).sum::<u64>(), isi, dipakai, ringkas));
+        let mut row = Vec::new();
+        for (j, mut content) in group {
+            let brief = (self.per_project && j != 0).then(|| BriefProject::from(&content));
+            let used = content.iter().filter(|(_, i)| i.used.is_some()).count();
+            content.retain(|(_, i)| i.can());
+            row.push((j, content.iter().map(|x| x.1.size).sum::<u64>(), content, used, brief));
         }
-        if baris.is_empty() {
-            // yang sedang diperiksa disebut di kotak pesan
-            return self.tanpa_hasil(p, &k, cx);
+        if row.is_empty() {
+            
+            return self.without_outcome(p, &k, cx);
         }
-        baris.sort_by_key(|b| (self.per_proyek && b.0 == 0, std::cmp::Reverse(b.1)));
-        let (sorot, tekan) = (p.sorot, p.garis);
-        let total = ukuran_ui(baris.iter().map(|b| b.1).sum());
-        let baris_dasar = || div().flex_none().flex().items_center().gap_3().px_3();
+        row.sort_by_key(|b| (self.per_project && b.0 == 0, std::cmp::Reverse(b.1)));
+        let (highlight, press) = (p.highlight, p.line);
+        let total = size_ui(row.iter().map(|b| b.1).sum());
+        let row_base = || div().flex_none().flex().items_center().gap_3().px_3();
         let mut d = div().flex().flex_col().gap_1()
-            .child(div().px_3().pb_1().keterangan().text_color(p.redup)
+            .child(div().px_3().pb_1().note().text_color(p.dim)
                 .child(t!("{0} available. Build folders of active projects are never selected for you.", total).to_string()))
-            .child(baris_dasar().py_1().border_b_1().border_color(p.garis)
-                .keterangan().font_weight(FontWeight::MEDIUM).text_color(p.redup)
-                .child(div().flex_1().child(if self.per_proyek { t!("Project") } else { t!("Technology") }.to_string()))
-                .child(kolom().child(t!("Selected").to_string()))
-                .child(kolom().child(t!("Available").to_string()))
-                .child(div().flex_none().w(px(12.)))); // ruang untuk panah
-        let urutan: Arc<[usize]> = baris.iter().map(|b| b.0).collect();
-        for (j, u, isi, dipakai, ringkas) in baris {
-            let nama = self.nama_kelompok(j);
-            let daftar = urutan.clone();
-            let kotak = urutan.clone();
-            let (n, pilih) = pilihan(&isi, &self.dipilih);
-            let centang = n > 0 || isi.iter().any(|(_, i)| i.level == Level::Aman);
-            let tanda = if n == 0 { "" } else if n == isi.len() { "✓" } else { "–" };
-            let jumlah = |f: fn(&Item) -> bool| isi.iter().filter(|(_, i)| f(i)).count();
-            let (dev, aktif) = (jumlah(|i| i.kategori == Kategori::Dev), jumlah(|i| i.kategori == Kategori::Active));
-            let deps = jumlah(|i| i.kategori == Kategori::Dev && i.dependensi);
-            let bagian = [
+            .child(row_base().py_1().border_b_1().border_color(p.line)
+                .note().font_weight(FontWeight::MEDIUM).text_color(p.dim)
+                .child(div().flex_1().child(if self.per_project { t!("Project") } else { t!("Technology") }.to_string()))
+                .child(column().child(t!("Selected").to_string()))
+                .child(column().child(t!("Available").to_string()))
+                .child(div().flex_none().w(px(12.)))); 
+        let order: Arc<[usize]> = row.iter().map(|b| b.0).collect();
+        for (j, u, content, used, brief) in row {
+            let name = self.name_group(j);
+            let list = order.clone();
+            let box_ = order.clone();
+            let (n, select) = selection(&content, &self.chosen);
+            let checkmark = n > 0 || content.iter().any(|(_, i)| i.level == Level::Safe);
+            let mark = if n == 0 { "" } else if n == content.len() { "✓" } else { "–" };
+            let count = |f: fn(&Item) -> bool| content.iter().filter(|(_, i)| f(i)).count();
+            let (dev, active) = (count(|i| i.category == Category::Dev), count(|i| i.category == Category::Active));
+            let deps = count(|i| i.category == Category::Dev && i.dependency);
+            let part = [
                 (dev - deps, t!("1 build folder"), t!("{0} build folders", dev - deps)),
                 (deps, t!("1 dependency folder"), t!("{0} dependency folders", deps)),
-                (aktif, t!("1 in an active project"), t!("{0} in active projects", aktif)),
-                (isi.len() - dev - aktif, t!("1 cache or SDK"), t!("{0} caches and SDKs", isi.len() - dev - aktif)),
-                (dipakai, t!("1 in use"), t!("{0} in use", dipakai)),
+                (active, t!("1 in an active project"), t!("{0} in active projects", active)),
+                (content.len() - dev - active, t!("1 cache or SDK"), t!("{0} caches and SDKs", content.len() - dev - active)),
+                (used, t!("1 in use"), t!("{0} in use", used)),
             ];
-            let ket = Teks::gabung(bagian.into_iter().filter(|b| b.0 > 0).map(|(n, satu, banyak)| if n == 1 { satu } else { banyak }).collect(), ", ");
+            let desc = Text::merge(part.into_iter().filter(|b| b.0 > 0).map(|(n, one, many)| if n == 1 { one } else { many }).collect(), ", ");
             d = d.child(
-                baris_dasar().when(self.per_proyek && j == 0, |d| d.mt_2().border_t_1().border_color(p.garis)).id(("jenis", j)).debug_selector(|| format!("jenis:{nama}")).py(px(6.)).rounded_lg()
-                    .cursor_pointer().tab_index(0).hover(move |s| s.bg(sorot)).active(move |s| s.bg(tekan)).fokus(p, move |s| s.bg(sorot))
+                row_base().when(self.per_project && j == 0, |d| d.mt_2().border_t_1().border_color(p.line)).id(("group", j)).debug_selector(|| format!("group:{name}")).py(px(6.)).rounded_lg()
+                    .cursor_pointer().tab_index(0).hover(move |s| s.bg(highlight)).active(move |s| s.bg(press)).focus_ring(p, move |s| s.bg(highlight))
                     .on_click(cx.listener(move |s, ev: &ClickEvent, _, cx| {
-                        let tombol = ev.modifiers();
-                        if centang && (tombol.shift || tombol.platform) {
-                            s.pilih_jenis(&daftar, j, tombol, cx);
+                        let button = ev.modifiers();
+                        if checkmark && (button.shift || button.platform) {
+                            s.select_kind(&list, j, button, cx);
                         } else {
-                            s.buka(Layar::Jenis(j), cx);
+                            s.open(Screen::Kind(j), cx);
                         }
                     }))
-                    .child(div().id(("centang-jenis", j)).p_1().when(!centang, |d| d.child(div().size(px(15.)))).when(centang, |d| d.tab_index(0).fokus(p, move |s| s.bg(sorot)).child(components::kotak(p, tanda)).on_click(cx.listener(move |s, ev: &ClickEvent, _, cx| {
+                    .child(div().id(("checkbox-kind", j)).p_1().when(!checkmark, |d| d.child(div().size(px(15.)))).when(checkmark, |d| d.tab_index(0).focus_ring(p, move |s| s.bg(highlight)).child(components::box_(p, mark)).on_click(cx.listener(move |s, ev: &ClickEvent, _, cx| {
                         cx.stop_propagation();
-                        s.pilih_jenis(&kotak, j, ev.modifiers(), cx);
+                        s.select_kind(&box_, j, ev.modifiers(), cx);
                     }))))
                     .child(
                         div().flex_1().min_w_0()
-                            .child(components::petunjuk(div().id(("nama-kelompok", j)).truncate().font_weight(FontWeight::MEDIUM).child(nama.clone()), nama.into()))
-                            .child(div().keterangan().text_color(p.redup).map(|d| match ringkas {
-                                None => d.truncate().child(ket.to_string()),
-                                Some(r) => d.child(t!("{0} scanned · {1}", ukuran_ui(r.total()), r.tanggal()).to_string())
-                                    .when(r.terlindung > 0, |d| d.child(t!(" · {0} protected", r.terlindung).to_string()))
-                                    .when(dipakai > 0, |d| d.child(t!(" · {0} in use", dipakai).to_string())),
+                            .child(components::hint(div().id(("group-name", j)).truncate().font_weight(FontWeight::MEDIUM).child(name.clone()), name.into()))
+                            .child(div().note().text_color(p.dim).map(|d| match brief {
+                                None => d.truncate().child(desc.to_string()),
+                                Some(r) => d.child(t!("{0} scanned · {1}", size_ui(r.total()), r.date()).to_string())
+                                    .when(r.protected > 0, |d| d.child(t!(" · {0} protected", r.protected).to_string()))
+                                    .when(used > 0, |d| d.child(t!(" · {0} in use", used).to_string())),
                             })),
                     )
-                    .child(angka(pilih, !isi.is_empty()).text_color(if n > 0 { p.teks } else { p.redup }))
-                    .child(angka(u, !isi.is_empty()).text_color(p.redup))
-                    .child(components::panah(p, false)),
+                    .child(number(select, !content.is_empty()).text_color(if n > 0 { p.text } else { p.dim }))
+                    .child(number(u, !content.is_empty()).text_color(p.dim))
+                    .child(components::arrow(p, false)),
             );
         }
         d
@@ -235,38 +235,38 @@ impl Jendela {
 
 #[cfg(test)]
 mod tests {
-    use super::{HashSet, Item, Kategori, Level, RingkasProyek, pilihan};
+    use super::{HashSet, Item, Category, Level, BriefProject, selection};
 
     #[test]
-    fn rekap_menghitung_induk_sekali_dan_memisahkan_dependensi() {
-        let mut build = Item::baru(Kategori::Dev, "/app/build".into(), Level::Aman, "");
-        build.ukuran = 100;
-        let mut anak = build.clone();
-        anak.path = build.path.join("out");
-        anak.ukuran = 40;
-        let mut dep = Item::baru(Kategori::Active, "/app/node_modules".into(), Level::Catatan, "");
-        dep.dependensi = true;
-        dep.ukuran = 64;
-        dep.aktivitas = 100;
-        let mut abai = build.clone();
-        abai.path = "/app/ignored".into();
-        abai.diabaikan = true;
-        abai.aktivitas = 200;
-        let r = RingkasProyek::dari(&[(&1, &build), (&2, &anak), (&3, &dep), (&4, &abai)]);
-        assert_eq!((r.build, r.dependensi, r.total()), (100, 64, 164));
-        assert_eq!((r.terlindung, r.aktivitas), (1, 100));
+    fn recap_counting_parent_once_and_separating_dependency() {
+        let mut build = Item::new(Category::Dev, "/app/build".into(), Level::Safe, "");
+        build.size = 100;
+        let mut child = build.clone();
+        child.path = build.path.join("out");
+        child.size = 40;
+        let mut dep = Item::new(Category::Active, "/app/node_modules".into(), Level::Note, "");
+        dep.dependency = true;
+        dep.size = 64;
+        dep.activity = 100;
+        let mut ignore = build.clone();
+        ignore.path = "/app/ignored".into();
+        ignore.ignored = true;
+        ignore.activity = 200;
+        let r = BriefProject::from(&[(&1, &build), (&2, &child), (&3, &dep), (&4, &ignore)]);
+        assert_eq!((r.build, r.dependency, r.total()), (100, 64, 164));
+        assert_eq!((r.protected, r.activity), (1, 100));
     }
 
     #[test]
-    fn ukuran_pilihan_hanya_mengikuti_baris_aktif() {
-        let mut a = Item::baru(Kategori::Dev, "/demo/build".into(), Level::Aman, "");
-        a.ukuran = 42;
+    fn size_selection_only_following_row_active() {
+        let mut a = Item::new(Category::Dev, "/demo/build".into(), Level::Safe, "");
+        a.size = 42;
         let mut b = a.clone();
-        b.ukuran = 17;
-        let isi = [(&1, &a), (&2, &b)];
-        assert_eq!(pilihan(&isi, &HashSet::from([3])), (0, 0));
-        assert_eq!(pilihan(&isi, &HashSet::from([2, 3])), (1, 17));
-        assert_eq!(pilihan(&isi, &HashSet::from([1, 2])), (2, 59));
-        assert_eq!(pilihan(&[], &HashSet::from([1])), (0, 0));
+        b.size = 17;
+        let content = [(&1, &a), (&2, &b)];
+        assert_eq!(selection(&content, &HashSet::from([3])), (0, 0));
+        assert_eq!(selection(&content, &HashSet::from([2, 3])), (1, 17));
+        assert_eq!(selection(&content, &HashSet::from([1, 2])), (2, 59));
+        assert_eq!(selection(&[], &HashSet::from([1])), (0, 0));
     }
 }

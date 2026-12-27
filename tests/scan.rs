@@ -1,103 +1,103 @@
 mod common;
 use common::*;
-use togok::git::masalah;
-use togok::leftovers::AplikasiTerpasang;
-use togok::rules::{Config, Kategori, Kategori::*, Level};
-use togok::running::{cocokkan_proses, potret_baru};
-use togok::safety::{alasan_tolak, tandai_terpakai, terlarang};
-use togok::scan::{Item, pindai_semua, pindai_sisa};
+use togok::git::problem;
+use togok::leftovers::AppInstalled;
+use togok::rules::{Config, Category, Category::*, Level};
+use togok::running::{matches_process, snapshot_new};
+use togok::safety::{reason_reject, mark_used, forbidden};
+use togok::scan::{Item, scan_all, scan_leftover};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-fn pindai(c: &Config, k: Kategori) -> BTreeMap<String, Item> {
-    pindai_semua(c, &[k], 0, &|_| {}).into_iter().map(|i| (c.singkat(&i.path), i)).collect()
+fn scan(c: &Config, k: Category) -> BTreeMap<String, Item> {
+    scan_all(c, &[k], 0, &|_| {}).into_iter().map(|i| (c.short(&i.path), i)).collect()
 }
 
-fn kunci(h: &BTreeMap<String, Item>, awalan: &str) -> Vec<String> {
-    h.keys().map(|k| k.trim_start_matches(awalan).to_string()).collect()
+fn key(h: &BTreeMap<String, Item>, prefix: &str) -> Vec<String> {
+    h.keys().map(|k| k.trim_start_matches(prefix).to_string()).collect()
 }
 
 #[test]
-fn level_artefak() {
-    let r = Rumah::baru();
-    r.proyek("bersih");
-    r.proyek_dengan("lacak", "");
-    fs::remove_file(r.proyek("tanpalock").join("package-lock.json")).unwrap();
-    r.proyek("github/kerja/api");
-    tulis(r.dev.join("catatan/build/penting.txt"), "x"); // 'build' tanpa penanda proyek
-    tulis(r.dev.join("py/venv/pyvenv.cfg"), "x");
-    let h = pindai(&r.cfg(), Dev);
-    assert_eq!(kunci(&h, "~/Development/"), ["bersih/node_modules", "py/venv", "tanpalock/node_modules"]);
+fn level_artifact() {
+    let r = Home::new();
+    r.project("bersih");
+    r.project_with("lacak", "");
+    fs::remove_file(r.project("tanpalock").join("package-lock.json")).unwrap();
+    r.project("github/kerja/api");
+    write(r.dev.join("catatan/build/penting.txt"), "x"); 
+    write(r.dev.join("py/venv/pyvenv.cfg"), "x");
+    let h = scan(&r.cfg(), Dev);
+    assert_eq!(key(&h, "~/Development/"), ["bersih/node_modules", "py/venv", "tanpalock/node_modules"]);
     let level = |n: &str| h[&format!("~/Development/{n}")].level;
-    assert_eq!(level("bersih/node_modules"), Level::Aman);
-    assert_eq!(level("tanpalock/node_modules"), Level::Tinjau);
-    assert_eq!(level("py/venv"), Level::Tinjau);
+    assert_eq!(level("bersih/node_modules"), Level::Safe);
+    assert_eq!(level("tanpalock/node_modules"), Level::Review);
+    assert_eq!(level("py/venv"), Level::Review);
 }
 
 #[test]
-fn dampak_artefak_ikuti_aturan_dan_keraguan() {
-    let r = Rumah::baru();
-    r.proyek("bersih"); // node_modules: dependensi, unduh lagi
-    r.proyek_dengan("karat", "target\n");
-    tulis(r.dev.join("karat/Cargo.toml"), "{}");
-    tulis(r.dev.join("karat/target/x"), "x"); // hasil build, dibuat ulang
-    tulis(r.home.join(".m2/repository/a/b.jar"), "x"); // aturan: unduh + data-loss
-    tulis(r.dev.join("keraguan/Cargo.toml"), "{}");
-    tulis(r.dev.join("keraguan/target/a"), "x"); // tanpa git: isinya tak pasti
-    let h = pindai(&r.cfg(), Dev);
-    let m2 = pindai(&r.cfg(), Cache);
-    let d = |n: &str| h[&format!("~/Development/{n}")].dampak;
-    assert_eq!(d("bersih/node_modules"), togok::impact::Dampak { bangun: false, unduh: true, data: false });
-    assert_eq!(d("karat/target"), togok::impact::Dampak { bangun: true, unduh: false, data: false });
-    // target tanpa git bisa memuat apa saja, jadi risikonya data lokal
-    assert_eq!(d("keraguan/target"), togok::impact::Dampak { bangun: true, unduh: false, data: true });
-    assert_eq!(m2["~/.m2/repository"].dampak, togok::impact::Dampak { bangun: false, unduh: true, data: true });
+fn impact_artifact_follow_rule_and_doubt() {
+    let r = Home::new();
+    r.project("bersih"); 
+    r.project_with("karat", "target\n");
+    write(r.dev.join("karat/Cargo.toml"), "{}");
+    write(r.dev.join("karat/target/x"), "x"); 
+    write(r.home.join(".m2/repository/a/b.jar"), "x"); 
+    write(r.dev.join("keraguan/Cargo.toml"), "{}");
+    write(r.dev.join("keraguan/target/a"), "x"); 
+    let h = scan(&r.cfg(), Dev);
+    let m2 = scan(&r.cfg(), Cache);
+    let d = |n: &str| h[&format!("~/Development/{n}")].impact;
+    assert_eq!(d("bersih/node_modules"), togok::impact::Impact { rebuild: false, fetch: true, data: false });
+    assert_eq!(d("karat/target"), togok::impact::Impact { rebuild: true, fetch: false, data: false });
+    
+    assert_eq!(d("keraguan/target"), togok::impact::Impact { rebuild: true, fetch: false, data: true });
+    assert_eq!(m2["~/.m2/repository"].impact, togok::impact::Impact { rebuild: false, fetch: true, data: true });
 }
 
 #[test]
-fn tanpa_config_tidak_ada_artefak_yang_terpilih_otomatis() {
-    let r = Rumah::baru();
-    r.proyek("bersih");
+fn without_config_not_exists_artifact_which_selected_automatic() {
+    let r = Home::new();
+    r.project("bersih");
     fs::remove_file(r.home.join(togok::channel::DATA_DIR).join("config.toml")).unwrap();
     let c = r.cfg();
-    assert!(!c.proyek.kini().diketahui);
-    assert_eq!(c.proyek.kini().dev_roots, [r.dev.clone()]);
-    let h = pindai(&c, Dev);
-    assert_eq!(h["~/Development/bersih/node_modules"].level, Level::Tinjau);
-    // --init membuat config yang sah dan tidak menimpa
-    c.buat_awal().unwrap();
+    assert!(!c.project.current().known);
+    assert_eq!(c.project.current().dev_roots, [r.dev.clone()]);
+    let h = scan(&c, Dev);
+    assert_eq!(h["~/Development/bersih/node_modules"].level, Level::Review);
+    
+    c.create_cursor().unwrap();
     let c = r.cfg();
-    assert!(c.proyek.kini().diketahui && c.proyek.kini().aktif.is_empty());
-    assert_eq!(c.proyek.kini().dev_roots, [r.dev.clone()]);
-    assert!(c.buat_awal().is_err());
+    assert!(c.project.current().known && c.project.current().active.is_empty());
+    assert_eq!(c.project.current().dev_roots, [r.dev.clone()]);
+    assert!(c.create_cursor().is_err());
 }
 
 #[test]
-fn aturan_tambahan_dan_yang_dimatikan() {
-    let r = Rumah::baru();
-    tulis(r.home.join(".cache/alat/x"), vec![0; 4096]);
-    tulis(r.home.join("Library/Caches/pip/x"), vec![0; 4096]);
-    let p = r.proyek_dengan("lama", "node_modules\nhasil\n");
-    tulis(p.join("hasil/x"), "x");
-    tulis(p.join("bangun.toml"), "x");
-    tulis(r.home.join(togok::channel::DATA_DIR).join("rules/kantor.toml"),
+fn rule_extra_and_which_turned_off() {
+    let r = Home::new();
+    write(r.home.join(".cache/alat/x"), vec![0; 4096]);
+    write(r.home.join("Library/Caches/pip/x"), vec![0; 4096]);
+    let p = r.project_with("lama", "node_modules\nhasil\n");
+    write(p.join("hasil/x"), "x");
+    write(p.join("bangun.toml"), "x");
+    write(r.home.join(togok::channel::DATA_DIR).join("rules/kantor.toml"),
         "[[location]]\npath = \"~/.cache/al*\"\nlevel = \"review\"\nreason = \"x\"\n[[artifact]]\nname = \"hasil\"\nmarkers = [\"bangun.toml\"]\n");
-    tulis(r.home.join(togok::channel::DATA_DIR).join("config.toml"), format!("{CONFIG}\ndisable = [\"node_modules\", \"~/Library/Caches/pip\"]"));
+    write(r.home.join(togok::channel::DATA_DIR).join("config.toml"), format!("{CONFIG}\ndisable = [\"node_modules\", \"~/Library/Caches/pip\"]"));
     let c = r.cfg();
-    let (cache, dev) = (pindai(&c, Cache), pindai(&c, Dev));
-    assert_eq!(kunci(&cache, ""), ["~/.cache/alat"]);
-    assert_eq!(kunci(&dev, ""), ["~/Development/lama/hasil"]);
+    let (cache, dev) = (scan(&c, Cache), scan(&c, Dev));
+    assert_eq!(key(&cache, ""), ["~/.cache/alat"]);
+    assert_eq!(key(&dev, ""), ["~/Development/lama/hasil"]);
     for i in cache.values().chain(dev.values()) {
-        assert_eq!(alasan_tolak(i, &c), None);
+        assert_eq!(reason_reject(i, &c), None);
     }
 }
 
-/// Config yang ditulis sebelum nama kolomnya berbahasa Inggris harus berarti sama persis.
+
 #[test]
-fn nama_kolom_lama_tetap_terbaca() {
-    const LAMA: &str = r#"
+fn name_column_old_stays_readable() {
+    const OLD: &str = r#"
 dev_root = "~/Development"
 aktif = ["a"]
 dilindungi = ["b"]
@@ -150,7 +150,7 @@ perintah = ["~/c"]
 nama_aplikasi = ["N"]
 bukan_sisa = ["B"]
 "#;
-    const BARU: &str = r#"
+    const NEW: &str = r#"
 dev_root = "~/Development"
 active = ["a"]
 protected = ["b"]
@@ -203,463 +203,463 @@ commands = ["~/c"]
 app_names = ["N"]
 not_apps = ["B"]
 "#;
-    let r = Rumah::baru();
-    let baca = |config: &str| {
-        tulis(r.home.join(togok::channel::DATA_DIR).join("config.toml"), config);
+    let r = Home::new();
+    let read = |config: &str| {
+        write(r.home.join(togok::channel::DATA_DIR).join("config.toml"), config);
         let c = r.cfg();
-        format!("{:?}", (&c.aturan, &c.proyek.kini(), &c.lewati, &c.dev_tambahan, (c.umur_sisa_app_hari, c.umur_masih_dipakai_hari, c.umur_proyek_hari, c.sisa_catatan_mb)))
+        format!("{:?}", (&c.rule, &c.project.current(), &c.skip, &c.dev_extra, (c.age_leftover_app_days, c.age_still_used_days, c.age_project_days, c.leftover_note_mb)))
     };
-    let baru = baca(BARU);
-    assert_eq!(baca(LAMA), baru);
-    assert!(baru.contains("(1, 2, 3, 4)") && !baru.contains("\".turbo\""), "{baru}");
-    // file rules juga: jenis untuk seluruh file, dan [berkas]
-    let baca = |isi: &str| {
-        tulis(r.home.join(togok::channel::DATA_DIR).join("rules/x.toml"), isi);
-        format!("{:?}", r.cfg().aturan)
+    let new = read(NEW);
+    assert_eq!(read(OLD), new);
+    assert!(new.contains("(1, 2, 3, 4)") && !new.contains("\".turbo\""), "{new}");
+    
+    let read = |content: &str| {
+        write(r.home.join(togok::channel::DATA_DIR).join("rules/x.toml"), content);
+        format!("{:?}", r.cfg().rule)
     };
-    assert_eq!(baca("jenis = \"G\"\n[[catatan]]\npath = \"~/z\"\nalasan = \"r\"\n[berkas]\npaket = [\"a\"]\nutuh = [\"b\"]\n[[berkas.jenis]]\nnama = \"N\"\nakhiran = [\"c\"]"),
-        baca("group = \"G\"\n[[note]]\npath = \"~/z\"\nreason = \"r\"\n[files]\npackages = [\"a\"]\nwhole = [\"b\"]\n[[files.type]]\nname = \"N\"\nextensions = [\"c\"]"));
+    assert_eq!(read("jenis = \"G\"\n[[catatan]]\npath = \"~/z\"\nalasan = \"r\"\n[berkas]\npaket = [\"a\"]\nutuh = [\"b\"]\n[[berkas.jenis]]\nnama = \"N\"\nakhiran = [\"c\"]"),
+        read("group = \"G\"\n[[note]]\npath = \"~/z\"\nreason = \"r\"\n[files]\npackages = [\"a\"]\nwhole = [\"b\"]\n[[files.type]]\nname = \"N\"\nextensions = [\"c\"]"));
 }
 
 #[test]
-fn masalah_proyek() {
-    let r = Rumah::baru();
+fn problem_project() {
+    let r = Home::new();
     let c = r.cfg();
-    let p = r.proyek_dengan("lama", "node_modules\n.env\n");
-    let ada = |s: &str| assert!(masalah(&p, &c).iter().any(|m| m.to_string().contains(s)), "{s}: {:?}", masalah(&p, &c));
-    ada("no remote");
+    let p = r.project_with("lama", "node_modules\n.env\n");
+    let exists = |s: &str| assert!(problem(&p, &c).iter().any(|m| m.to_string().contains(s)), "{s}: {:?}", problem(&p, &c));
+    exists("no remote");
     let remote = r.home.join("remote.git");
     assert!(Command::new("git").args(["init", "-q", "--bare"]).arg(&remote).status().unwrap().success());
     git(&p, &["remote", "add", "origin", remote.to_str().unwrap()]);
-    ada("unpushed commits: 1");
+    exists("unpushed commits: 1");
     git(&p, &["push", "origin", "HEAD:refs/heads/main"]);
-    assert_eq!(masalah(&p, &c), vec![]);
-    // commit di luar branch juga hanya ada di sini, termasuk yang dibuat di worktree; tag saja tidak dihitung
+    assert_eq!(problem(&p, &c), vec![]);
+    
     let wt = r.home.join("wt");
     git(&p, &["worktree", "add", "-q", "--detach", wt.to_str().unwrap()]);
-    assert_eq!(masalah(&p, &c), vec![]);
+    assert_eq!(problem(&p, &c), vec![]);
     git(&wt, &["commit", "-q", "--allow-empty", "-m", "lepas"]);
-    ada("unpushed commits: 1");
+    exists("unpushed commits: 1");
     git(&wt, &["tag", "arsip"]);
     git(&p, &["worktree", "remove", "--force", wt.to_str().unwrap()]);
-    assert_eq!(masalah(&p, &c), vec![]);
-    tulis(p.join(".env"), "x");
-    ada(".env");
+    assert_eq!(problem(&p, &c), vec![]);
+    write(p.join(".env"), "x");
+    exists(".env");
     fs::remove_file(p.join(".env")).unwrap();
-    tulis(p.join(".git/info/exclude"), "rahasia\n");
-    tulis(p.join("rahasia/kunci.txt"), "x"); // tersembunyi di folder yang di-ignore seluruhnya
-    ada("rahasia/");
-    tulis(p.join("baru.txt"), "x");
-    ada("uncommitted changes: 1");
-    assert!(!masalah(Path::new("/tidak/ada"), &c).is_empty());
+    write(p.join(".git/info/exclude"), "rahasia\n");
+    write(p.join("rahasia/kunci.txt"), "x"); 
+    exists("rahasia/");
+    write(p.join("baru.txt"), "x");
+    exists("uncommitted changes: 1");
+    assert!(!problem(Path::new("/tidak/ada"), &c).is_empty());
 }
 
 #[test]
-fn proyek_lama_yang_memuat_proyek_terlindung_hanya_disebut_dengan_alasannya() {
-    let r = Rumah::baru();
-    let p = r.proyek("mono");
+fn project_old_which_loading_project_protected_only_called_with_reason() {
+    let r = Home::new();
+    let p = r.project("mono");
     let web = p.join("apps/web");
-    tulis(web.join("package.json"), "{}");
-    let biasa = r.proyek("biasa");
+    write(web.join("package.json"), "{}");
+    let normal = r.project("biasa");
     let mut c = r.cfg();
-    (c.min_mb, c.umur_proyek_hari) = (0, -1);
-    let cari = |c: &togok::rules::Config, p: &Path| pindai_semua(c, &[Kategori::Project], 0, &|_| ()).into_iter().find(|i| i.path == p).unwrap();
-    assert!(cari(&c, &p).bisa());
-    for tanda in [togok::projects::Tanda::Aktif, togok::projects::Tanda::Dilindungi] {
-        c.proyek.tandai(&[(web.clone(), tanda)]).unwrap();
-        let i = cari(&c, &p);
-        assert!(!i.bisa() && !i.berisiko && i.ukuran > 0 && !i.terakhir.is_empty());
-        assert!(i.alasan.to_string().contains("contains an active or protected project") && i.alasan.to_string().ends_with("mono/apps/web"), "{}", i.alasan);
-        assert!(cari(&c, &biasa).bisa());
+    (c.min_mb, c.age_project_days) = (0, -1);
+    let find = |c: &togok::rules::Config, p: &Path| scan_all(c, &[Category::Project], 0, &|_| ()).into_iter().find(|i| i.path == p).unwrap();
+    assert!(find(&c, &p).can());
+    for mark in [togok::projects::Mark::InUse, togok::projects::Mark::Protected] {
+        c.project.mark(&[(web.clone(), mark)]).unwrap();
+        let i = find(&c, &p);
+        assert!(!i.can() && !i.at_risk && i.size > 0 && !i.last.is_empty());
+        assert!(i.reason.to_string().contains("contains an active or protected project") && i.reason.to_string().ends_with("mono/apps/web"), "{}", i.reason);
+        assert!(find(&c, &normal).can());
     }
-    c.proyek.tandai(&[(web, togok::projects::Tanda::Biasa)]).unwrap();
-    assert!(cari(&c, &p).bisa());
+    c.project.mark(&[(web, togok::projects::Mark::Normal)]).unwrap();
+    assert!(find(&c, &p).can());
 }
 
-fn aplikasi(folder: &Path, nama: &str, id: &str) {
+fn app(folder: &Path, name: &str, id: &str) {
     let mut d = plist::Dictionary::new();
     d.insert("CFBundleIdentifier".into(), id.into());
-    let f = tulis(folder.join(format!("{nama}.app/Contents/Info.plist")), "");
+    let f = write(folder.join(format!("{name}.app/Contents/Info.plist")), "");
     plist::Value::Dictionary(d).to_file_xml(f).unwrap();
 }
 
 #[test]
-fn sisa_aplikasi() {
-    let r = Rumah::baru();
+fn leftover_app() {
+    let r = Home::new();
     let apps = r.home.join("Applications");
-    aplikasi(&apps, "Cursor", "com.todesktop.abc");
-    aplikasi(&apps, "Zoom", "us.zoom.xos");
-    let mut t = AplikasiTerpasang::baru(&[apps]);
+    app(&apps, "Cursor", "com.todesktop.abc");
+    app(&apps, "Zoom", "us.zoom.xos");
+    let mut t = AppInstalled::new(&[apps]);
     for n in ["Cursor", "us.zoom.updater", "com.apple.dt.Xcode", "zoom.us"] {
-        assert!(t.kenal(n), "{n}");
+        assert!(t.known(n), "{n}");
     }
-    t.tambah_id("com.apple.audio.audiomidisetup");
+    t.add_id("com.apple.audio.audiomidisetup");
     for n in ["Spotify", "com.docker.vmnetd", "PaloAltoNetworks", "TVRemoteAudio", "MSTeamsAudioDevice"] {
-        assert!(!t.kenal(n), "{n}");
+        assert!(!t.known(n), "{n}");
     }
-    for (n, hari) in [("Spotify", 400), ("AppBaru", 0), ("Cursor", 400)] {
-        umur(&tulis(r.home.join("Library/Application Support").join(n).join("data"), vec![1; 6 * MB]), hari);
+    for (n, days) in [("Spotify", 400), ("AppBaru", 0), ("Cursor", 400)] {
+        age(&write(r.home.join("Library/Application Support").join(n).join("data"), vec![1; 6 * MB]), days);
     }
-    let h = pindai_sisa(&r.cfg(), &t);
+    let h = scan_leftover(&r.cfg(), &t);
     assert_eq!(h.iter().map(|i| i.path.file_name().unwrap().to_str().unwrap()).collect::<Vec<_>>(), ["Spotify"]);
-    assert_eq!(h[0].level, Level::Tinjau);
+    assert_eq!(h[0].level, Level::Review);
 }
 
 #[test]
-fn sisa_di_folder_titik() {
-    let r = Rumah::baru();
-    for (n, hari) in [(".hilang", 400), (".barusan", 59), (".aktif", 0), (".alatku", 400), (".ssh", 400), (".claude.bak", 400),
+fn leftover_at_folder_point() {
+    let r = Home::new();
+    for (n, days) in [(".hilang", 400), (".barusan", 59), (".aktif", 0), (".alatku", 400), (".ssh", 400), (".claude.bak", 400),
         (".local/share/hilang-server", 400), (".local/share/opentui", 400), (".npm/_cacache", 400)] {
-        umur(&tulis(r.home.join(n).join("data"), vec![1; 6 * MB]), hari);
+        age(&write(r.home.join(n).join("data"), vec![1; 6 * MB]), days);
     }
     use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(tulis(r.home.join("bin/alatku"), "x"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(write(r.home.join("bin/alatku"), "x"), fs::Permissions::from_mode(0o755)).unwrap();
     let mut c = r.cfg();
-    c.sisa_catatan_mb = 5;
-    let h: BTreeMap<_, _> = pindai_sisa(&c, &AplikasiTerpasang::default()).into_iter().map(|i| (c.singkat(&i.path), i)).collect();
-    assert_eq!(kunci(&h, "~/"), [".aktif", ".barusan", ".claude.bak", ".hilang", ".local/share/hilang-server"]);
-    assert_eq!((h["~/.hilang"].level, h["~/.aktif"].level), (Level::Tinjau, Level::Catatan));
-    assert!(h["~/.barusan"].alasan.to_string().contains("59 days ago"));
+    c.leftover_note_mb = 5;
+    let h: BTreeMap<_, _> = scan_leftover(&c, &AppInstalled::default()).into_iter().map(|i| (c.short(&i.path), i)).collect();
+    assert_eq!(key(&h, "~/"), [".aktif", ".barusan", ".claude.bak", ".hilang", ".local/share/hilang-server"]);
+    assert_eq!((h["~/.hilang"].level, h["~/.aktif"].level), (Level::Review, Level::Note));
+    assert!(h["~/.barusan"].reason.to_string().contains("59 days ago"));
     for (n, i) in h.iter().filter(|(n, _)| *n != "~/.aktif") {
-        assert_eq!(alasan_tolak(i, &c), None, "{n}");
+        assert_eq!(reason_reject(i, &c), None, "{n}");
     }
 }
 
 #[test]
-fn system_image_yang_dipakai_avd_tidak_muncul() {
-    let r = Rumah::baru();
+fn system_image_which_used_avd_not_appears() {
+    let r = Home::new();
     let sdk = r.home.join("Library/Android/sdk/system-images");
     for v in ["android-28/google", "android-28/google_play", "android-35/google"] {
-        tulis(sdk.join(v).join("arm64-v8a/system.img"), "x");
+        write(sdk.join(v).join("arm64-v8a/system.img"), "x");
     }
-    tulis(r.home.join(".android/avd/A.avd/config.ini"), "image.sysdir.1=system-images/android-28/google/arm64-v8a/\n");
+    write(r.home.join(".android/avd/A.avd/config.ini"), "image.sysdir.1=system-images/android-28/google/arm64-v8a/\n");
     let c = r.cfg();
-    let h = pindai(&c, Android);
-    assert_eq!(kunci(&h, "~/Library/Android/sdk/system-images/"), ["android-28/google_play", "android-35/google"]);
+    let h = scan(&c, Android);
+    assert_eq!(key(&h, "~/Library/Android/sdk/system-images/"), ["android-28/google_play", "android-35/google"]);
     for mut i in h.into_values() {
-        i.proses.clear(); // emulator yang sedang terbuka di Mac ini tidak boleh memengaruhi tes
-        assert_eq!(alasan_tolak(&i, &c), None);
+        i.process.clear(); 
+        assert_eq!(reason_reject(&i, &c), None);
     }
 }
 
 #[test]
-fn ndk_yang_dibutuhkan_tidak_muncul() {
-    let r = Rumah::baru();
+fn ndk_which_needed_not_appears() {
+    let r = Home::new();
     for v in ["1.0.1", "2.0.2", "3.0.3"] {
-        tulis(r.home.join("Library/Android/sdk/ndk").join(v).join("source.properties"), "x");
+        write(r.home.join("Library/Android/sdk/ndk").join(v).join("source.properties"), "x");
     }
-    tulis(r.dev.join("gitlab.tim/mobile/android/app/build.gradle.kts"), "ndkVersion = \"2.0.2\"\n");
-    tulis(r.home.join("fvm/versions/9/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt"), "val ndkVersion: String = \"3.0.3\"\n");
-    assert_eq!(kunci(&pindai(&r.cfg(), Android), "~/Library/Android/sdk/ndk/"), ["1.0.1"]);
+    write(r.dev.join("gitlab.tim/mobile/android/app/build.gradle.kts"), "ndkVersion = \"2.0.2\"\n");
+    write(r.home.join("fvm/versions/9/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt"), "val ndkVersion: String = \"3.0.3\"\n");
+    assert_eq!(key(&scan(&r.cfg(), Android), "~/Library/Android/sdk/ndk/"), ["1.0.1"]);
 }
 
 #[test]
-fn daemon_ide_bukan_build() {
-    let r = Rumah::baru();
+fn daemon_idea_not_build() {
+    let r = Home::new();
     let c = r.cfg();
-    let pola = &c.aturan.artefak.iter().find(|a| a.nama == "build").unwrap().proses;
-    for (perintah, tertahan) in [("daemon", false), ("run --machine", true), ("build apk", true)] {
-        let ps = format!("11 /x/dart /x/flutter_tools.snapshot {perintah}\n");
-        assert_eq!(cocokkan_proses(&ps, pola).is_some(), tertahan, "{perintah}");
+    let pattern = &c.rule.artifact.iter().find(|a| a.name == "build").unwrap().process;
+    for (command, held) in [("daemon", false), ("run --machine", true), ("build apk", true)] {
+        let ps = format!("11 /x/dart /x/flutter_tools.snapshot {command}\n");
+        assert_eq!(matches_process(&ps, pattern).is_some(), held, "{command}");
     }
 }
 
 #[test]
-fn ukuran_menghitung_hard_link_sekali_dan_tidak_mengikuti_symlink() {
-    let r = Rumah::baru();
-    let a = tulis(r.home.join("x/a"), vec![1; MB]);
+fn size_counting_hard_link_once_and_not_following_symlink() {
+    let r = Home::new();
+    let a = write(r.home.join("x/a"), vec![1; MB]);
     fs::hard_link(&a, r.home.join("x/b")).unwrap();
-    std::os::unix::fs::symlink(tulis(r.home.join("luar/c"), vec![1; MB]).parent().unwrap(), r.home.join("x/tautan")).unwrap();
-    let u = togok::util::ukur(&r.home.join("x")).0;
+    std::os::unix::fs::symlink(write(r.home.join("luar/c"), vec![1; MB]).parent().unwrap(), r.home.join("x/tautan")).unwrap();
+    let u = togok::util::measure(&r.home.join("x")).0;
     assert!((MB as u64..MB as u64 + 65536).contains(&u), "{u}");
 }
 
 #[test]
-fn jenis_proyek_dari_aturan() {
-    let r = Rumah::baru();
-    r.proyek("web");
-    let f = r.proyek("hp");
+fn kind_project_from_rule() {
+    let r = Home::new();
+    r.project("web");
+    let f = r.project("hp");
     for d in ["build", ".dart_tool"] {
-        tulis(f.join(d).join("x"), "x");
+        write(f.join(d).join("x"), "x");
     }
-    tulis(f.join(".gitignore"), "node_modules\nbuild\n.dart_tool\n");
-    tulis(f.join("pubspec.yaml"), "");
-    for (n, penanda) in [("karat", "Cargo.toml"), ("kopi", "pom.xml")] {
-        tulis(r.dev.join(n).join(penanda), "");
-        tulis(r.dev.join(n).join("target/x"), "x");
+    write(f.join(".gitignore"), "node_modules\nbuild\n.dart_tool\n");
+    write(f.join("pubspec.yaml"), "");
+    for (n, marker) in [("karat", "Cargo.toml"), ("kopi", "pom.xml")] {
+        write(r.dev.join(n).join(marker), "");
+        write(r.dev.join(n).join("target/x"), "x");
     }
-    tulis(r.dev.join("gim/Library/x"), "x");
-    tulis(r.dev.join("gim/ProjectSettings"), "");
-    tulis(r.home.join(".gradle/caches/x"), "x");
-    tulis(r.home.join(".cache/huggingface/x"), "x");
-    // jenis baru cukup ditulis di aturan; tanpa `jenis`, hasil build masuk "Other"
-    tulis(r.home.join(togok::channel::DATA_DIR).join("rules/gim.toml"), "group = \"Unity\"\n[[artifact]]\nname = \"Library\"\nmarkers = [\"ProjectSettings\"]");
+    write(r.dev.join("gim/Library/x"), "x");
+    write(r.dev.join("gim/ProjectSettings"), "");
+    write(r.home.join(".gradle/caches/x"), "x");
+    write(r.home.join(".cache/huggingface/x"), "x");
+    
+    write(r.home.join(togok::channel::DATA_DIR).join("rules/gim.toml"), "group = \"Unity\"\n[[artifact]]\nname = \"Library\"\nmarkers = [\"ProjectSettings\"]");
     let c = r.cfg();
-    let semua: BTreeMap<_, _> = pindai_semua(&c, &[Dev, Android, Cache], 0, &|_| {}).into_iter().map(|i| (c.singkat(&i.path), i.jenis)).collect();
-    let harap = [("~/.cache/huggingface", ""), ("~/.gradle/caches", "Android"), ("~/Development/gim/Library", "Unity"),
+    let all: BTreeMap<_, _> = scan_all(&c, &[Dev, Android, Cache], 0, &|_| {}).into_iter().map(|i| (c.short(&i.path), i.kind)).collect();
+    let hope = [("~/.cache/huggingface", ""), ("~/.gradle/caches", "Android"), ("~/Development/gim/Library", "Unity"),
         ("~/Development/hp/.dart_tool", "Flutter"), ("~/Development/hp/build", "Flutter"), ("~/Development/hp/node_modules", "JavaScript"),
         ("~/Development/karat/target", "Rust"), ("~/Development/kopi/target", "Java"), ("~/Development/web/node_modules", "JavaScript")];
-    assert_eq!(semua.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>(), harap);
-    assert!(["Flutter", "Unity", "Other"].iter().all(|j| c.jenis().iter().any(|x| x == j)));
+    assert_eq!(all.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>(), hope);
+    assert!(["Flutter", "Unity", "Other"].iter().all(|j| c.kind().iter().any(|x| x == j)));
 }
 
 #[test]
-fn log_dan_cache_web() {
-    let r = Rumah::baru();
+fn log_and_cache_web() {
+    let r = Home::new();
     let data = r.home.join("Library/Application Support");
     for p in ["Kopi/Cache", "Kopi/Code Cache", "Kopi/Partitions/a/Cache", "Kopi/Partitions/a/Code Cache", "Kopi/logs", "Kopi/Users/logs",
         "Kopi/Local Storage", "Teh/Cache", "Cursor/logs", "Cursor/User", "AddressBook/logs"] {
-        tulis(data.join(p).join("x"), "x");
+        write(data.join(p).join("x"), "x");
     }
     let c = r.cfg();
-    let h = pindai(&c, Junk);
+    let h = scan(&c, Junk);
     let level: Vec<_> = h.iter().map(|(p, i)| (p.trim_start_matches("~/Library/Application Support/"), i.level)).collect();
-    // "Teh/Cache" tidak punya bukti cache web, dan AddressBook ada di daftar terlarang
-    assert_eq!(level, [("Cursor/logs", Level::Aman), ("Kopi/Cache", Level::Aman), ("Kopi/Code Cache", Level::Aman),
-        ("Kopi/Partitions/a/Cache", Level::Aman), ("Kopi/Partitions/a/Code Cache", Level::Aman), ("Kopi/Users/logs", Level::Tinjau), ("Kopi/logs", Level::Tinjau)]);
-    // Cursor asli di komputer ini bisa saja sedang terbuka
+    
+    assert_eq!(level, [("Cursor/logs", Level::Safe), ("Kopi/Cache", Level::Safe), ("Kopi/Code Cache", Level::Safe),
+        ("Kopi/Partitions/a/Cache", Level::Safe), ("Kopi/Partitions/a/Code Cache", Level::Safe), ("Kopi/Users/logs", Level::Review), ("Kopi/logs", Level::Review)]);
+    
     for (p, i) in h.iter().filter(|x| x.0.contains("/Kopi/")) {
-        assert_eq!(alasan_tolak(i, &c), None, "{p}");
+        assert_eq!(reason_reject(i, &c), None, "{p}");
     }
-    assert_eq!(togok::quarantine::jenis(&data.join("Kopi/Cache"), &c).to_string(), "Kopi logs and cache");
+    assert_eq!(togok::quarantine::kind(&data.join("Kopi/Cache"), &c).to_string(), "Kopi logs and cache");
 }
 
 #[test]
-fn cache_aplikasi_yang_terbuka_ditolak() {
-    let r = Rumah::baru();
+fn cache_app_which_open_rejected() {
+    let r = Home::new();
     let data = r.home.join("Library/Application Support/Kopi");
-    tulis(data.join("Code Cache/x"), "x");
-    let kunci = tulis(data.join("SingletonLock"), "x");
+    write(data.join("Code Cache/x"), "x");
+    let key = write(data.join("SingletonLock"), "x");
     let c = r.cfg();
-    let _buka = Anak::baru(Command::new("/usr/bin/tail").arg("-f").arg(&kunci)); // file lain di folder data yang sama
-    let h = pindai(&c, Junk);
-    potret_baru(); // uji lain mungkin sudah memotret sebelum file ini dibuka
-    let sebab = alasan_tolak(&h["~/Library/Application Support/Kopi/Code Cache"], &c).unwrap().to_string();
-    assert!(sebab.contains("tail (PID"), "{sebab}");
+    let _open = Proc::new(Command::new("/usr/bin/tail").arg("-f").arg(&key)); 
+    let h = scan(&c, Junk);
+    snapshot_new(); 
+    let reason = reason_reject(&h["~/Library/Application Support/Kopi/Code Cache"], &c).unwrap().to_string();
+    assert!(reason.contains("tail (PID"), "{reason}");
 }
 
-fn pasang(r: &Rumah, nama: &str, id: &str) {
+fn install(r: &Home, name: &str, id: &str) {
     let info = format!(r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>{id}</string></dict></plist>"#);
-    tulis(r.home.join(format!("Applications/{nama}.app/Contents/Info.plist")), info);
+    write(r.home.join(format!("Applications/{name}.app/Contents/Info.plist")), info);
 }
 
-fn sebab(h: &BTreeMap<String, Item>, p: &str) -> String {
-    h[p].alasan.to_string()
+fn reason(h: &BTreeMap<String, Item>, p: &str) -> String {
+    h[p].reason.to_string()
 }
 
 #[test]
-fn cache_browser_dan_aplikasi_terpasang() {
-    let r = Rumah::baru();
-    pasang(&r, "Kopi", "com.warung.Kopi");
-    pasang(&r, "Teh", "com.warung.Teh");
+fn cache_browser_and_app_installed() {
+    let r = Home::new();
+    install(&r, "Kopi", "com.warung.Kopi");
+    install(&r, "Teh", "com.warung.Teh");
     for p in ["Google/Chrome/Default/Cache", "Firefox/Profiles/a/cache2", "BraveSoftware/Brave-Browser/Default/Cache", "Microsoft Edge/Default/Cache",
         "Arc/User Data", "com.warung.Kopi", "Warung/Teh", "com.apple.Kopi", "com.hilang.app", "Homebrew"] {
-        tulis(r.home.join("Library/Caches").join(p).join("x"), "x");
+        write(r.home.join("Library/Caches").join(p).join("x"), "x");
     }
     let c = r.cfg();
-    let h = pindai(&c, Cache);
+    let h = scan(&c, Cache);
     let level: Vec<_> = h.iter().map(|(p, i)| (p.trim_start_matches("~/Library/Caches/"), i.level)).collect();
-    // milik macOS dan milik aplikasi yang sudah tidak ada tidak ikut; yang terakhir ada di App leftovers
-    assert_eq!(level, [("Arc", Level::Aman), ("BraveSoftware/Brave-Browser", Level::Aman), ("Firefox", Level::Aman), ("Google/Chrome", Level::Aman),
-        ("Homebrew", Level::Aman), ("Microsoft Edge", Level::Aman), ("Warung/Teh", Level::Tinjau), ("com.warung.Kopi", Level::Tinjau)]);
-    assert!(sebab(&h, "~/Library/Caches/com.warung.Kopi").starts_with("Kopi: app cache"));
+    
+    assert_eq!(level, [("Arc", Level::Safe), ("BraveSoftware/Brave-Browser", Level::Safe), ("Firefox", Level::Safe), ("Google/Chrome", Level::Safe),
+        ("Homebrew", Level::Safe), ("Microsoft Edge", Level::Safe), ("Warung/Teh", Level::Review), ("com.warung.Kopi", Level::Review)]);
+    assert!(reason(&h, "~/Library/Caches/com.warung.Kopi").starts_with("Kopi: app cache"));
     let mut i = h["~/Library/Caches/com.warung.Kopi"].clone();
-    assert_eq!(alasan_tolak(&i, &c), None);
-    // pola umumnya cocok dengan semua cache, tetapi hanya yang pemiliknya terpasang boleh dipindah
+    assert_eq!(reason_reject(&i, &c), None);
+    
     for p in ["com.apple.Kopi", "com.hilang.app", "Warung"] {
         i.path = r.home.join("Library/Caches").join(p);
-        assert_eq!(alasan_tolak(&i, &c).unwrap().to_string(), "outside the allowed locations", "{p}");
+        assert_eq!(reason_reject(&i, &c).unwrap().to_string(), "outside the allowed locations", "{p}");
     }
     i.path = r.home.join("Library/Caches/com.warung.Kopi");
     fs::remove_dir_all(r.home.join("Applications/Kopi.app")).unwrap();
-    assert!(alasan_tolak(&i, &c).is_some(), "aplikasinya baru saja dihapus");
-    // pola umum untuk aplikasi terpasang tidak menyembunyikan sisa aplikasi yang sudah hilang
-    let calon = togok::leftovers::calon(&togok::leftovers::AplikasiTerpasang::baru(&c.folder_aplikasi), &c);
-    assert!(calon.iter().any(|x| x.0.ends_with("com.hilang.app")) && !calon.iter().any(|x| x.0.ends_with("Google")));
+    assert!(reason_reject(&i, &c).is_some(), "aplikasinya baru saja dihapus");
+    
+    let candidate = togok::leftovers::candidate(&togok::leftovers::AppInstalled::new(&c.folder_app), &c);
+    assert!(candidate.iter().any(|x| x.0.ends_with("com.hilang.app")) && !candidate.iter().any(|x| x.0.ends_with("Google")));
 }
 
 #[test]
-fn halaman_offline_harus_ditinjau() {
-    let r = Rumah::baru();
+fn page_offline_must_reviewed() {
+    let r = Home::new();
     let data = r.home.join("Library/Application Support");
     for p in ["Kopi/Service Worker/CacheStorage", "Kopi/Service Worker/Database", "Kopi/Partitions/a/Service Worker/CacheStorage", "Kopi/WebStorage/7/CacheStorage",
         "Kopi/WebStorage/7/IndexedDB", "Google/Chrome/Profile 1/Service Worker/CacheStorage", "Google/Chrome/Profile 1/IndexedDB"] {
-        tulis(data.join(p).join("x"), "x");
+        write(data.join(p).join("x"), "x");
     }
     let c = r.cfg();
-    let semua: Vec<_> = [Junk, Cache].into_iter().flat_map(|k| pindai(&c, k)).collect();
-    let nama: Vec<_> = semua.iter().map(|(p, _)| p.trim_start_matches("~/Library/Application Support/")).collect();
-    assert_eq!(nama, ["Kopi/Partitions/a/Service Worker/CacheStorage", "Kopi/Service Worker/CacheStorage", "Kopi/WebStorage/7/CacheStorage", "Google/Chrome/Profile 1/Service Worker/CacheStorage"]);
-    assert!(semua.iter().all(|(_, i)| i.level == Level::Tinjau));
+    let all: Vec<_> = [Junk, Cache].into_iter().flat_map(|k| scan(&c, k)).collect();
+    let name: Vec<_> = all.iter().map(|(p, _)| p.trim_start_matches("~/Library/Application Support/")).collect();
+    assert_eq!(name, ["Kopi/Partitions/a/Service Worker/CacheStorage", "Kopi/Service Worker/CacheStorage", "Kopi/WebStorage/7/CacheStorage", "Google/Chrome/Profile 1/Service Worker/CacheStorage"]);
+    assert!(all.iter().all(|(_, i)| i.level == Level::Review));
 }
 
 #[test]
-fn cache_capcut_tanpa_proyeknya() {
-    let r = Rumah::baru();
+fn cache_capcut_without_project() {
+    let r = Home::new();
     let u = r.home.join("Movies/CapCut/User Data");
     for p in ["Cache/x", "Projects/com.lveditor.draft/a/draft_info.json", "Config/x"] {
-        tulis(u.join(p), "x");
+        write(u.join(p), "x");
     }
     let c = r.cfg();
-    let h = pindai(&c, Cache);
+    let h = scan(&c, Cache);
     assert_eq!(h.keys().collect::<Vec<_>>(), ["~/Movies/CapCut/User Data/Cache"]);
     let mut i = h.into_values().next().unwrap();
-    assert_eq!((i.level, alasan_tolak(&i, &c)), (Level::Tinjau, None));
+    assert_eq!((i.level, reason_reject(&i, &c)), (Level::Review, None));
     for p in ["Projects", "Projects/com.lveditor.draft", "Projects/com.lveditor.draft/a", "Config", "", "..", "Cache/../Projects"] {
         i.path = u.join(p);
-        assert!(alasan_tolak(&i, &c).is_some(), "{p}");
-        assert!(terlarang(&r.home, &i.path).is_some() || p.contains(".."), "{p}");
+        assert!(reason_reject(&i, &c).is_some(), "{p}");
+        assert!(forbidden(&r.home, &i.path).is_some() || p.contains(".."), "{p}");
     }
-    // aturan buatan sendiri pun tidak bisa membukanya
-    tulis(r.home.join(togok::channel::DATA_DIR).join("rules/x.toml"), "[[location]]\npath = \"~/Movies/CapCut/User Data/Projects\"\nlevel = \"safe\"\nreason = \"x\"");
-    assert!(Config::muat_dari(&r.home).is_err());
-    // satu file di dalam draf juga tidak lewat Big files
+    
+    write(r.home.join(togok::channel::DATA_DIR).join("rules/x.toml"), "[[location]]\npath = \"~/Movies/CapCut/User Data/Projects\"\nlevel = \"safe\"\nreason = \"x\"");
+    assert!(Config::load_from(&r.home).is_err());
+    
     i.path = u.join("Projects/com.lveditor.draft/a/draft_info.json");
-    i.kategori = Besar;
-    assert!(alasan_tolak(&i, &c).is_some());
+    i.category = Big;
+    assert!(reason_reject(&i, &c).is_some());
 }
 
 #[test]
-fn aplikasi_yang_terbuka_ditandai_sejak_dipindai() {
-    let r = Rumah::baru();
-    pasang(&r, "Kopi", "com.warung.kopi");
+fn app_which_open_marked_since_scanned() {
+    let r = Home::new();
+    install(&r, "Kopi", "com.warung.kopi");
     let program = r.home.join("Applications/Kopi.app/Contents/MacOS/Kopi");
-    tulis(&program, "");
+    write(&program, "");
     fs::copy("/bin/sleep", &program).unwrap();
     for p in ["Library/Caches/com.warung.kopi/x", "Library/Application Support/Kopi/Code Cache/x", "Library/Caches/Homebrew/x"] {
-        tulis(r.home.join(p), "x");
+        write(r.home.join(p), "x");
     }
     let c = r.cfg();
-    assert!(pindai_semua(&c, &[Junk, Cache], 0, &|_| {}).iter().all(Item::bisa));
-    let buka = Anak::baru(Command::new(&program).arg("30"));
-    let mut items = pindai_semua(&c, &[Junk, Cache], 0, &|_| {});
+    assert!(scan_all(&c, &[Junk, Cache], 0, &|_| {}).iter().all(Item::can));
+    let open = Proc::new(Command::new(&program).arg("30"));
+    let mut items = scan_all(&c, &[Junk, Cache], 0, &|_| {});
     for i in &items {
-        assert_eq!(i.bisa(), i.path.ends_with("Homebrew"), "{}", i.path.display());
-        assert!(i.bisa() || i.dipakai.as_ref().unwrap().to_string().contains("in use by Kopi (PID"), "{:?}", i.dipakai);
+        assert_eq!(i.can(), i.path.ends_with("Homebrew"), "{}", i.path.display());
+        assert!(i.can() || i.used.as_ref().unwrap().to_string().contains("in use by Kopi (PID"), "{:?}", i.used);
     }
-    // yang sedang dipakai tidak bisa dipilih di terminal, juga lewat nomornya
-    assert_eq!(togok::terminal::pilih("safe,1-3", &items).unwrap().len(), 1);
-    // aplikasi yang mengganti namanya sendiri saat diperbarui: ps masih menyebut lokasi lamanya
-    let baru = r.home.join("Applications/Seduh.app");
-    fs::rename(r.home.join("Applications/Kopi.app"), &baru).unwrap();
+    
+    assert_eq!(togok::terminal::select("safe,1-3", &items).unwrap().len(), 1);
+    
+    let new = r.home.join("Applications/Seduh.app");
+    fs::rename(r.home.join("Applications/Kopi.app"), &new).unwrap();
     for i in items.iter_mut().filter(|i| !i.path.ends_with("Homebrew")) {
-        i.proses = vec![togok::apps::pola_proses(&baru)];
+        i.process = vec![togok::apps::pattern_process(&new)];
     }
-    tandai_terpakai(&mut items, &c);
-    let pakai: Vec<_> = items.iter().filter_map(|i| i.dipakai.as_ref()).map(|s| s.to_string()).collect();
-    assert!(pakai.len() == 2 && pakai.iter().all(|s| s.starts_with("in use by Seduh (PID")), "{pakai:?}");
-    drop(buka);
-    tandai_terpakai(&mut items, &c);
-    assert!(items.iter().all(Item::bisa));
+    mark_used(&mut items, &c);
+    let use_: Vec<_> = items.iter().filter_map(|i| i.used.as_ref()).map(|s| s.to_string()).collect();
+    assert!(use_.len() == 2 && use_.iter().all(|s| s.starts_with("in use by Seduh (PID")), "{use_:?}");
+    drop(open);
+    mark_used(&mut items, &c);
+    assert!(items.iter().all(Item::can));
 }
 
 #[test]
-fn folder_yang_ditutup_disebut() {
+fn folder_which_closed_called() {
     use std::os::unix::fs::PermissionsExt;
-    let r = Rumah::baru();
+    let r = Home::new();
     let l = r.home.join("Library");
-    tulis(l.join("Application Support/Google/Chrome/Default/Service Worker/CacheStorage/x"), "x");
-    tulis(l.join("Containers/com.apple.Safari/Data/Library/Caches/a/x"), "x");
-    tulis(l.join("Application Support/Rahasia/a/logs/x"), "x");
-    tulis(l.join("Caches/com.apple.Safari/x"), "x");
-    let tutup = ["Application Support/Google/Chrome", "Containers/com.apple.Safari/Data/Library/Caches", "Application Support/Rahasia", "Caches/com.apple.Safari"].map(|p| l.join(p));
-    let izin = |m: u32| tutup.iter().for_each(|p| fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap());
-    izin(0o000);
+    write(l.join("Application Support/Google/Chrome/Default/Service Worker/CacheStorage/x"), "x");
+    write(l.join("Containers/com.apple.Safari/Data/Library/Caches/a/x"), "x");
+    write(l.join("Application Support/Rahasia/a/logs/x"), "x");
+    write(l.join("Caches/com.apple.Safari/x"), "x");
+    let close = ["Application Support/Google/Chrome", "Containers/com.apple.Safari/Data/Library/Caches", "Application Support/Rahasia", "Caches/com.apple.Safari"].map(|p| l.join(p));
+    let permission = |m: u32| close.iter().for_each(|p| fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap());
+    permission(0o000);
     let c = r.cfg();
-    let items = pindai_semua(&c, &[Junk, Cache], 20, &|_| {});
-    izin(0o755);
-    let mut nama: Vec<_> = items.iter().filter(|i| i.terkunci && !i.bisa()).map(|i| c.singkat(&i.path)).collect();
-    nama.sort();
-    // pola umum tidak menyebut folder yang tidak dikenal
-    assert_eq!(nama, ["~/Library/Application Support/Google/Chrome", "~/Library/Caches/com.apple.Safari", "~/Library/Containers/com.apple.Safari/Data/Library/Caches"]);
+    let items = scan_all(&c, &[Junk, Cache], 20, &|_| {});
+    permission(0o755);
+    let mut name: Vec<_> = items.iter().filter(|i| i.locked && !i.can()).map(|i| c.short(&i.path)).collect();
+    name.sort();
+    
+    assert_eq!(name, ["~/Library/Application Support/Google/Chrome", "~/Library/Caches/com.apple.Safari", "~/Library/Containers/com.apple.Safari/Data/Library/Caches"]);
     assert_eq!(items.len(), 3);
 }
 
 #[test]
-fn flutter_yang_dipakai_tidak_muncul() {
-    let r = Rumah::baru();
+fn flutter_which_used_not_appears() {
+    let r = Home::new();
     for v in ["1.0", "2.0", "3.0", "4.0", "5.0"] {
-        tulis(r.home.join("fvm/versions").join(v).join("bin/flutter"), "x");
+        write(r.home.join("fvm/versions").join(v).join("bin/flutter"), "x");
     }
-    tulis(r.dev.join("gitlab.tim/mobile/.fvmrc"), r#"{"flutter": "2.0"}"#);
-    tulis(r.dev.join("gitlab.tim/lain/app/.fvm/fvm_config.json"), r#"{"flutterSdkVersion": "3.0"}"#);
-    let luar = r.home.join("luar");
-    tulis(luar.join(".fvmrc"), r#"{"flutter": "4.0"}"#);
-    tulis(r.home.join("fvm/projects.json"), format!(r#"{{"projects": ["{}"]}}"#, luar.display()));
+    write(r.dev.join("gitlab.tim/mobile/.fvmrc"), r#"{"flutter": "2.0"}"#);
+    write(r.dev.join("gitlab.tim/lain/app/.fvm/fvm_config.json"), r#"{"flutterSdkVersion": "3.0"}"#);
+    let outside = r.home.join("luar");
+    write(outside.join(".fvmrc"), r#"{"flutter": "4.0"}"#);
+    write(r.home.join("fvm/projects.json"), format!(r#"{{"projects": ["{}"]}}"#, outside.display()));
     std::os::unix::fs::symlink(r.home.join("fvm/versions/5.0"), r.home.join("fvm/default")).unwrap();
-    assert_eq!(kunci(&pindai(&r.cfg(), Cache), "~/fvm/versions/"), ["1.0"]);
+    assert_eq!(key(&scan(&r.cfg(), Cache), "~/fvm/versions/"), ["1.0"]);
 }
 
 #[test]
-fn lokasi_dengan_batas_umur_hanya_yang_lama() {
-    let r = Rumah::baru();
-    let di = |n: &str| r.home.join(".local/share/opencode/snapshot").join(n);
-    umur(&tulis(di("lama/objects/a"), "x"), 40);
-    umur(&tulis(di("campur/objects/a"), "x"), 40);
-    tulis(di("campur/objects/b"), "x");
+fn location_with_limit_age_only_which_old() {
+    let r = Home::new();
+    let at = |n: &str| r.home.join(".local/share/opencode/snapshot").join(n);
+    age(&write(at("lama/objects/a"), "x"), 40);
+    age(&write(at("campur/objects/a"), "x"), 40);
+    write(at("campur/objects/b"), "x");
     let c = r.cfg();
-    let h = pindai(&c, Cache);
-    assert_eq!(kunci(&h, "~/.local/share/opencode/snapshot/"), ["lama"]);
+    let h = scan(&c, Cache);
+    assert_eq!(key(&h, "~/.local/share/opencode/snapshot/"), ["lama"]);
     let i = &h["~/.local/share/opencode/snapshot/lama"];
-    assert_eq!((i.level, alasan_tolak(i, &c)), (Level::Tinjau, None));
-    // dipakai lagi setelah dipindai
-    tulis(di("lama/objects/b"), "x");
-    assert_eq!(alasan_tolak(i, &c).unwrap().to_string(), "changed 0 days ago, may still be needed");
+    assert_eq!((i.level, reason_reject(i, &c)), (Level::Review, None));
+    
+    write(at("lama/objects/b"), "x");
+    assert_eq!(reason_reject(i, &c).unwrap().to_string(), "changed 0 days ago, may still be needed");
 }
 
 #[test]
-fn kelompok_proyek_mengikuti_repo_terdekat_dan_memisahkan_cache() {
-    let r = Rumah::baru();
-    let api = r.proyek("team/api");
-    let web = r.proyek("other/api");
-    let mono = r.proyek("mono");
-    tulis(r.dev.join("team/cli/Cargo.toml"), "");
-    tulis(r.dev.join("team/cli/target/x"), "a");
-    tulis(mono.join("mobile/Cargo.toml"), "");
-    tulis(mono.join("mobile/target/x"), "a");
-    tulis(r.dev.join("py/venv/pyvenv.cfg"), "x");
-    tulis(r.home.join(".gradle/caches/x"), "x");
+fn group_project_following_repo_nearest_and_separating_cache() {
+    let r = Home::new();
+    let api = r.project("team/api");
+    let web = r.project("other/api");
+    let mono = r.project("mono");
+    write(r.dev.join("team/cli/Cargo.toml"), "");
+    write(r.dev.join("team/cli/target/x"), "a");
+    write(mono.join("mobile/Cargo.toml"), "");
+    write(mono.join("mobile/target/x"), "a");
+    write(r.dev.join("py/venv/pyvenv.cfg"), "x");
+    write(r.home.join(".gradle/caches/x"), "x");
     let c = r.cfg();
-    let h = pindai(&c, Dev);
-    for (lokasi, proyek) in [("team/api/node_modules", api), ("other/api/node_modules", web),
+    let h = scan(&c, Dev);
+    for (location, project) in [("team/api/node_modules", api), ("other/api/node_modules", web),
         ("mono/mobile/target", mono), ("team/cli/target", r.dev.join("team/cli")), ("py/venv", r.dev.join("py"))] {
-        assert_eq!(h[&format!("~/Development/{lokasi}")].proyek.as_ref(), Some(&proyek));
+        assert_eq!(h[&format!("~/Development/{location}")].project.as_ref(), Some(&project));
     }
-    assert_eq!(pindai(&c, Android)["~/.gradle/caches"].proyek, None);
+    assert_eq!(scan(&c, Android)["~/.gradle/caches"].project, None);
 }
 
 #[test]
-fn aktivitas_proyek_mengikuti_file_terbaru_tanpa_mencampur_repo() {
+fn activity_project_following_file_latest_without_mixing_repo() {
     use std::time::{Duration, UNIX_EPOCH};
-    let r = Rumah::baru();
-    let app = r.proyek("team/app");
-    let lain = r.proyek("team/lain");
-    tulis(app.join("pubspec.yaml"), "");
-    tulis(app.join("build/app.apk"), "build");
-    let waktu = |p: &Path, detik: u64| {
-        fs::File::options().write(true).open(p).unwrap().set_modified(UNIX_EPOCH + Duration::from_secs(detik)).unwrap();
+    let r = Home::new();
+    let app = r.project("team/app");
+    let other = r.project("team/lain");
+    write(app.join("pubspec.yaml"), "");
+    write(app.join("build/app.apk"), "build");
+    let time = |p: &Path, secs: u64| {
+        fs::File::options().write(true).open(p).unwrap().set_modified(UNIX_EPOCH + Duration::from_secs(secs)).unwrap();
     };
-    let terbaru = 2_200_000_000;
-    waktu(&tulis(app.join("src/ui/main.ts"), "sumber"), terbaru);
-    waktu(&tulis(app.join(".DS_Store"), "x"), terbaru + 500);
-    waktu(&tulis(lain.join("src/main.ts"), "x"), terbaru + 100);
-    let h = pindai(&r.cfg(), Dev);
+    let latest = 2_200_000_000;
+    time(&write(app.join("src/ui/main.ts"), "sumber"), latest);
+    time(&write(app.join(".DS_Store"), "x"), latest + 500);
+    time(&write(other.join("src/main.ts"), "x"), latest + 100);
+    let h = scan(&r.cfg(), Dev);
     let deps = &h["~/Development/team/app/node_modules"];
     let build = &h["~/Development/team/app/build"];
-    assert!(deps.dependensi && !build.dependensi);
-    assert_eq!(deps.aktivitas, terbaru as i64);
-    assert_eq!(build.aktivitas, deps.aktivitas);
-    assert_eq!(h["~/Development/team/lain/node_modules"].aktivitas, terbaru as i64 + 100);
-    waktu(&app.join("build/app.apk"), terbaru + 200);
-    assert_eq!(pindai(&r.cfg(), Dev)["~/Development/team/app/node_modules"].aktivitas, terbaru as i64 + 200);
+    assert!(deps.dependency && !build.dependency);
+    assert_eq!(deps.activity, latest as i64);
+    assert_eq!(build.activity, deps.activity);
+    assert_eq!(h["~/Development/team/lain/node_modules"].activity, latest as i64 + 100);
+    time(&app.join("build/app.apk"), latest + 200);
+    assert_eq!(scan(&r.cfg(), Dev)["~/Development/team/app/node_modules"].activity, latest as i64 + 200);
 }
 
 #[test]
-fn dependensi_aktif_terukur_tetapi_tidak_bisa_dipilih() {
-    let r = Rumah::baru();
-    let root = r.proyek("github/kerja/api");
-    let h = pindai(&r.cfg(), Active);
+fn dependency_active_measured_but_not_can_chosen() {
+    let r = Home::new();
+    let root = r.project("github/kerja/api");
+    let h = scan(&r.cfg(), Active);
     let i = &h["~/Development/github/kerja/api/node_modules"];
-    assert_eq!(i.proyek.as_ref(), Some(&root));
-    assert!(i.dependensi && !i.bisa() && i.aktivitas > 0);
+    assert_eq!(i.project.as_ref(), Some(&root));
+    assert!(i.dependency && !i.can() && i.activity > 0);
 }

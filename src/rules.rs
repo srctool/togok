@@ -1,16 +1,16 @@
-//! Aturan pindai umum (folder rules) dan config per komputer (profil Togok: config.toml).
-//!
-//! Nama kolom di file TOML berbahasa Inggris; nama lama berbahasa Indonesia tetap terbaca (`alias`).
-//!
-//! Aturan hanya menentukan apa yang DITAWARKAN. Daftar yang tidak boleh disentuh ada di
-//! `safety.rs`, supaya salah edit aturan tidak bisa membuka folder penting.
-use crate::exclude::Kecuali;
-use crate::impact::Dampak;
-use crate::language::Teks;
-use crate::projects::{Dasar, Proyek, periksa_dev_root};
+
+
+
+
+
+
+use crate::exclude::Except;
+use crate::impact::Impact;
+use crate::language::Text;
+use crate::projects::{Base, Project, check_dev_root};
 use crate::safety;
-use crate::settings::Setelan;
-use crate::update::{self, Sumber};
+use crate::settings::Settings;
+use crate::update::{self, Source};
 use crate::t;
 use crate::util::*;
 use serde::Deserialize;
@@ -22,56 +22,56 @@ use std::path::{Path, PathBuf};
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     #[serde(rename = "safe", alias = "aman")]
-    Aman,
+    Safe,
     #[serde(rename = "review", alias = "tinjau")]
-    Tinjau,
+    Review,
     #[serde(rename = "info", alias = "catatan")]
-    Catatan,
+    Note,
 }
 
 impl Level {
-    pub fn teks(self) -> &'static str {
+    pub fn text(self) -> &'static str {
         ["safe", "review", "info"][self as usize]
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "lowercase")]
-pub enum Kategori {
+pub enum Category {
     Dev,
     Active,
     Xcode,
     Android,
     Cache,
-    /// Log dan cache web di folder data aplikasi.
+    
     Junk,
     Leftover,
     Project,
     Note,
-    /// Aplikasi dan datanya, hanya dari halaman Apps; tidak pernah ikut dipindai.
+    
     App,
-    /// File besar, hanya dari halaman Big files; tidak pernah ikut dipindai.
+    
     #[serde(rename = "big")]
-    Besar,
+    Big,
 }
 
-impl Kategori {
-    pub const SEMUA: [Kategori; 9] = [
-        Kategori::Dev,
-        Kategori::Active,
-        Kategori::Xcode,
-        Kategori::Android,
-        Kategori::Cache,
-        Kategori::Junk,
-        Kategori::Leftover,
-        Kategori::Project,
-        Kategori::Note,
+impl Category {
+    pub const ALL: [Category; 9] = [
+        Category::Dev,
+        Category::Active,
+        Category::Xcode,
+        Category::Android,
+        Category::Cache,
+        Category::Junk,
+        Category::Leftover,
+        Category::Project,
+        Category::Note,
     ];
-    /// Nama untuk --category dan keluaran JSON.
-    pub fn kode(self) -> &'static str {
+    
+    pub fn code(self) -> &'static str {
         ["dev", "active", "xcode", "android", "cache", "junk", "leftover", "project", "note", "app", "big"][self as usize]
     }
-    pub fn judul(self) -> Teks {
+    pub fn title(self) -> Text {
         let j = [
             "Build output of inactive projects",
             "Build folders of active projects",
@@ -85,278 +85,278 @@ impl Kategori {
             "Apps",
             "Big files",
         ][self as usize];
-        Teks::kunci(j, vec![])
+        Text::key(j, vec![])
     }
-    pub fn dari(s: &str) -> Option<Self> {
-        Self::SEMUA.into_iter().find(|k| k.kode() == s)
+    pub fn from(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.code() == s)
     }
 }
 
-/// Folder hasil build, dikenali dari nama DAN bukti di sekitarnya.
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Artefak {
-    /// Klasifikasi tampilan, terpisah dari aturan keamanan proyek aktif.
+pub struct Artifact {
+    
     #[serde(rename = "dependency", default)]
-    pub dependensi: bool,
+    pub dependency: bool,
     #[serde(rename = "name", alias = "nama")]
-    pub nama: String,
-    /// Kelompok di halaman Developer; kosong berarti ikut `jenis` milik file aturannya.
+    pub name: String,
+    
     #[serde(rename = "group", alias = "jenis", default)]
-    pub jenis: String,
+    pub kind: String,
     #[serde(rename = "markers", alias = "penanda", default)]
-    pub penanda: Vec<String>,
+    pub marker: Vec<String>,
     #[serde(rename = "contains", alias = "isi_wajib", default)]
-    pub isi_wajib: String,
+    pub content_required: String,
     #[serde(rename = "needs", alias = "butuh", default)]
-    pub butuh: Vec<String>,
+    pub needs: Vec<String>,
     #[serde(rename = "needs_in_parents", alias = "butuh_sampai_akar", default)]
-    pub butuh_sampai_akar: bool,
+    pub needs_until_root: bool,
     #[serde(rename = "if_missing", alias = "jika_tanpa", default)]
-    pub jika_tanpa: String,
+    pub if_without: String,
     #[serde(rename = "review_without_git", alias = "ragu_tanpa_git", default)]
-    pub ragu_tanpa_git: bool,
+    pub doubt_without_git: bool,
     #[serde(rename = "search_inside", alias = "telusuri", default)]
-    pub telusuri: bool,
+    pub search: bool,
     #[serde(rename = "active", alias = "aktif", default)]
-    pub aktif: bool,
+    pub active: bool,
     #[serde(rename = "active_reason", alias = "alasan_aktif", default)]
-    pub alasan_aktif: String,
+    pub reason_active: String,
     #[serde(rename = "processes", alias = "proses", default)]
-    pub proses: Vec<String>,
-    /// Jika tidak disebut: dependensi diunduh lagi, hasil build dibuat ulang.
+    pub process: Vec<String>,
+    
     #[serde(rename = "impact")]
-    pub dampak: Option<Dampak>,
+    pub impact: Option<Impact>,
 }
 
-impl Artefak {
-    /// True jika folder ini benar hasil build menurut penandanya.
-    pub fn cocok(&self, folder: &Path) -> bool {
-        nama(folder) == self.nama
-            && (self.penanda.is_empty() || folder.parent().is_some_and(|i| ada(i, &self.penanda)))
-            && (self.isi_wajib.is_empty() || folder.join(&self.isi_wajib).is_file())
+impl Artifact {
+    
+    pub fn matches(&self, folder: &Path) -> bool {
+        name(folder) == self.name
+            && (self.marker.is_empty() || folder.parent().is_some_and(|i| exists(i, &self.marker)))
+            && (self.content_required.is_empty() || folder.join(&self.content_required).is_file())
     }
 }
 
-pub fn ada(induk: &Path, nama: &[String]) -> bool {
-    nama.iter().any(|n| induk.join(n).exists())
+pub fn exists(parent: &Path, name: &[String]) -> bool {
+    name.iter().any(|n| parent.join(n).exists())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Cek {
+pub enum Check {
     DerivedData,
     Avd,
     Ndk,
     Chromium,
-    /// Versi Flutter yang tidak dipakai proyek mana pun.
+    
     Fvm,
-    /// Folder cache milik aplikasi yang masih terpasang.
+    
     #[serde(rename = "installed-app")]
-    AplikasiTerpasang,
+    AppInstalled,
 }
 
-fn kategori_cache() -> Kategori {
-    Kategori::Cache
+fn category_cache() -> Category {
+    Category::Cache
 }
 
-/// Lokasi tetap di home, boleh memakai `*`.
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Lokasi {
+pub struct Location {
     pub path: String,
-    /// Kelompok di halaman Developer; kosong berarti ikut `jenis` milik file aturannya.
+    
     #[serde(rename = "group", alias = "jenis", default)]
-    pub jenis: String,
-    #[serde(rename = "category", alias = "kategori", default = "kategori_cache")]
-    pub kategori: Kategori,
+    pub kind: String,
+    #[serde(rename = "category", alias = "kategori", default = "category_cache")]
+    pub category: Category,
     pub level: Level,
     #[serde(rename = "reason", alias = "alasan")]
-    pub alasan: String,
+    pub reason: String,
     #[serde(rename = "processes", alias = "proses", default)]
-    pub proses: Vec<String>,
+    pub process: Vec<String>,
     #[serde(rename = "check", alias = "cek")]
-    pub cek: Option<Cek>,
-    /// Hanya ditawarkan jika isinya tidak berubah selama sekian hari.
+    pub check: Option<Check>,
+    
     #[serde(rename = "unchanged_days", alias = "hari", default)]
-    pub hari: i64,
+    pub days: i64,
     #[serde(rename = "impact", default)]
-    pub dampak: Dampak,
+    pub impact: Impact,
 }
 
-/// Folder besar yang hanya disebut, tidak pernah dihapus.
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Catatan {
+pub struct Note {
     pub path: String,
-    /// Kelompok di halaman Developer; kosong berarti ikut `jenis` milik file aturannya.
+    
     #[serde(rename = "group", alias = "jenis", default)]
-    pub jenis: String,
+    pub kind: String,
     #[serde(rename = "reason", alias = "alasan")]
-    pub alasan: String,
+    pub reason: String,
 }
 
-/// Data tambahan milik aplikasi tertentu, dipakai halaman Apps.
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct DataAplikasi {
+pub struct DataApp {
     pub id: String,
     pub data: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
-pub struct Sisa {
+pub struct Leftover {
     #[serde(rename = "apps", alias = "aplikasi")]
-    pub aplikasi: Vec<String>,
+    pub app: Vec<String>,
     #[serde(rename = "commands", alias = "perintah")]
-    pub perintah: Vec<String>,
+    pub command: Vec<String>,
     #[serde(rename = "app_names", alias = "nama_aplikasi")]
-    pub nama_aplikasi: Vec<String>,
+    pub name_app: Vec<String>,
     #[serde(rename = "not_apps", alias = "bukan_sisa")]
-    pub bukan_sisa: Vec<String>,
+    pub not_leftover: Vec<String>,
 }
 
-/// Nama yang mudah dipahami untuk sekelompok akhiran file.
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct JenisBerkas {
+pub struct FileKind {
     #[serde(rename = "name", alias = "nama")]
-    pub nama: String,
+    pub name: String,
     #[serde(rename = "extensions", alias = "akhiran")]
-    pub akhiran: Vec<String>,
+    pub suffix: Vec<String>,
 }
 
-/// Aturan halaman Big files.
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
-pub struct Berkas {
-    /// Akhiran folder yang isinya tidak boleh diambil satu per satu.
+pub struct File {
+    
     #[serde(rename = "packages", alias = "paket")]
-    pub paket: Vec<String>,
-    /// Seperti `paket`, tetapi boleh dipindah sebagai satu kesatuan.
+    pub package: Vec<String>,
+    
     #[serde(rename = "whole", alias = "utuh")]
-    pub utuh: Vec<String>,
+    pub whole: Vec<String>,
     #[serde(rename = "type", alias = "jenis")]
-    pub jenis: Vec<JenisBerkas>,
+    pub kind: Vec<FileKind>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
-pub struct Aturan {
+pub struct Rule {
     #[serde(rename = "group", alias = "jenis")]
-    pub jenis: String,
+    pub kind: String,
     #[serde(rename = "artifact", alias = "artefak")]
-    pub artefak: Vec<Artefak>,
+    pub artifact: Vec<Artifact>,
     #[serde(rename = "location", alias = "lokasi")]
-    pub lokasi: Vec<Lokasi>,
+    pub location: Vec<Location>,
     #[serde(rename = "note", alias = "catatan")]
-    pub catatan: Vec<Catatan>,
+    pub note: Vec<Note>,
     #[serde(rename = "app", alias = "aplikasi")]
-    pub aplikasi: Vec<DataAplikasi>,
+    pub app: Vec<DataApp>,
     #[serde(rename = "leftover", alias = "sisa")]
-    pub sisa: Sisa,
+    pub leftover: Leftover,
     #[serde(rename = "files", alias = "berkas")]
-    pub berkas: Berkas,
+    pub file: File,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct DevTambahan {
+pub struct DevExtra {
     pub path: PathBuf,
     #[serde(rename = "reason", alias = "alasan")]
-    pub alasan: String,
+    pub reason: String,
     #[serde(rename = "group", alias = "jenis", default)]
-    pub jenis: String,
+    pub kind: String,
     #[serde(rename = "impact", default)]
-    pub dampak: Dampak,
+    pub impact: Impact,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
-struct ConfigMentah {
+struct ConfigRaw {
     dev_root: String,
     #[serde(rename = "active", alias = "aktif")]
-    aktif: Vec<String>,
+    active: Vec<String>,
     #[serde(rename = "protected", alias = "dilindungi")]
-    dilindungi: Vec<String>,
+    protected: Vec<String>,
     #[serde(rename = "skip", alias = "lewati")]
-    lewati: Vec<String>,
+    skip: Vec<String>,
     min_mb: u64,
     #[serde(rename = "leftover_age_days", alias = "umur_sisa_app_hari")]
-    umur_sisa_app_hari: i64,
+    age_leftover_app_days: i64,
     #[serde(rename = "still_used_days", alias = "umur_masih_dipakai_hari")]
-    umur_masih_dipakai_hari: i64,
+    age_still_used_days: i64,
     #[serde(rename = "project_age_days", alias = "umur_proyek_hari")]
-    umur_proyek_hari: i64,
+    age_project_days: i64,
     #[serde(rename = "leftover_note_mb", alias = "sisa_catatan_mb")]
-    sisa_catatan_mb: u64,
+    leftover_note_mb: u64,
     #[serde(rename = "disable", alias = "matikan")]
-    matikan: Vec<String>,
+    turn_off: Vec<String>,
     #[serde(rename = "dev_extra", alias = "dev_tambahan")]
-    dev_tambahan: Vec<DevTambahan>,
+    dev_extra: Vec<DevExtra>,
     #[serde(rename = "artifact", alias = "artefak")]
-    artefak: Vec<Artefak>,
+    artifact: Vec<Artifact>,
     #[serde(rename = "location", alias = "lokasi")]
-    lokasi: Vec<Lokasi>,
+    location: Vec<Location>,
     #[serde(rename = "note", alias = "catatan")]
-    catatan: Vec<Catatan>,
+    note: Vec<Note>,
     #[serde(rename = "app", alias = "aplikasi")]
-    aplikasi: Vec<DataAplikasi>,
+    app: Vec<DataApp>,
     #[serde(rename = "leftover", alias = "sisa")]
-    sisa: Sisa,
+    leftover: Leftover,
 }
 
-impl Default for ConfigMentah {
+impl Default for ConfigRaw {
     fn default() -> Self {
         Self {
             dev_root: String::new(),
-            aktif: vec![],
-            dilindungi: vec![],
-            lewati: vec![],
+            active: vec![],
+            protected: vec![],
+            skip: vec![],
             min_mb: 20,
-            umur_sisa_app_hari: 90,
-            umur_masih_dipakai_hari: 14,
-            umur_proyek_hari: 180,
-            sisa_catatan_mb: 100,
-            matikan: vec![],
-            dev_tambahan: vec![],
-            artefak: vec![],
-            lokasi: vec![],
-            catatan: vec![],
-            aplikasi: vec![],
-            sisa: Sisa::default(),
+            age_leftover_app_days: 90,
+            age_still_used_days: 14,
+            age_project_days: 180,
+            leftover_note_mb: 100,
+            turn_off: vec![],
+            dev_extra: vec![],
+            artifact: vec![],
+            location: vec![],
+            note: vec![],
+            app: vec![],
+            leftover: Leftover::default(),
         }
     }
 }
 
 pub struct Config {
     pub home: PathBuf,
-    /// Folder pengembangan, proyek aktif, dan yang dilindungi. Bisa berubah selagi aplikasi terbuka.
-    pub proyek: Proyek,
-    pub lewati: Vec<String>,
+    
+    pub project: Project,
+    pub skip: Vec<String>,
     pub min_mb: u64,
-    pub umur_sisa_app_hari: i64,
-    pub umur_masih_dipakai_hari: i64,
-    pub umur_proyek_hari: i64,
-    pub sisa_catatan_mb: u64,
-    pub dev_tambahan: Vec<DevTambahan>,
-    pub aturan: Aturan,
-    pub kecuali: Kecuali,
-    pub setelan: Setelan,
-    /// Asal pembaruan Togok sendiri.
-    pub sumber: Sumber,
-    /// Folder berisi perintah terminal, untuk menilai apakah sebuah alat masih terpasang.
-    pub path_perintah: Vec<PathBuf>,
-    pub folder_aplikasi: Vec<PathBuf>,
-    /// Catatan macOS tentang semua yang pernah dipasang lewat Installer atau App Store.
-    pub catatan_instalasi: PathBuf,
-    /// False jika dijalankan dengan HOME tiruan: folder sistem milik Mac ini tidak ikut dinilai.
-    pub mac_asli: bool,
+    pub age_leftover_app_days: i64,
+    pub age_still_used_days: i64,
+    pub age_project_days: i64,
+    pub leftover_note_mb: u64,
+    pub dev_extra: Vec<DevExtra>,
+    pub rule: Rule,
+    pub except: Except,
+    pub settings: Settings,
+    
+    pub source: Source,
+    
+    pub path_command: Vec<PathBuf>,
+    pub folder_app: Vec<PathBuf>,
+    
+    pub note_installation: PathBuf,
+    
+    pub mac_pristine: bool,
     pub file_config: PathBuf,
 }
 
-const BAWAAN: [(&str, &str); 11] = [
+const DEFAULT: [(&str, &str); 11] = [
     ("node.toml", include_str!("../rules/node.toml")),
     ("flutter.toml", include_str!("../rules/flutter.toml")),
     ("android.toml", include_str!("../rules/android.toml")),
@@ -369,111 +369,111 @@ const BAWAAN: [(&str, &str); 11] = [
     ("apps.toml", include_str!("../rules/apps.toml")),
     ("files.toml", include_str!("../rules/files.toml")),
 ];
-const CONTOH: &str = include_str!("config-example.toml");
+const EXAMPLE: &str = include_str!("config-example.toml");
 
-/// Jenis untuk hasil build yang aturannya tidak menyebut jenis.
-pub const JENIS_LAIN: &str = "Other";
 
-impl Aturan {
-    /// Isi jenis yang tidak disebut. Lokasi tanpa jenis bukan milik satu bahasa, misalnya cache editor.
-    fn lengkapi(mut self) -> Self {
-        let file = std::mem::take(&mut self.jenis);
-        let isi = |j: &mut String, bawaan: &str| {
+pub const KIND_OTHER: &str = "Other";
+
+impl Rule {
+    
+    fn complete(mut self) -> Self {
+        let file = std::mem::take(&mut self.kind);
+        let content = |j: &mut String, default: &str| {
             if j.is_empty() {
-                *j = if file.is_empty() { bawaan.to_string() } else { file.clone() };
+                *j = if file.is_empty() { default.to_string() } else { file.clone() };
             }
         };
-        for a in &mut self.artefak {
-            isi(&mut a.jenis, JENIS_LAIN);
-            a.dampak.get_or_insert(Dampak { bangun: !a.dependensi, unduh: a.dependensi, data: false });
+        for a in &mut self.artifact {
+            content(&mut a.kind, KIND_OTHER);
+            a.impact.get_or_insert(Impact { rebuild: !a.dependency, fetch: a.dependency, data: false });
         }
-        self.catatan.iter_mut().for_each(|c| isi(&mut c.jenis, ""));
-        for l in &mut self.lokasi {
-            isi(&mut l.jenis, match l.kategori {
-                Kategori::Xcode => "Xcode and Swift",
-                Kategori::Android => "Android",
+        self.note.iter_mut().for_each(|c| content(&mut c.kind, ""));
+        for l in &mut self.location {
+            content(&mut l.kind, match l.category {
+                Category::Xcode => "Xcode and Swift",
+                Category::Android => "Android",
                 _ => "",
             });
         }
         self
     }
 
-    fn tambah(&mut self, x: Aturan) {
-        let x = x.lengkapi();
-        self.artefak.extend(x.artefak);
-        self.lokasi.extend(x.lokasi);
-        self.catatan.extend(x.catatan);
-        self.aplikasi.extend(x.aplikasi);
-        self.sisa.aplikasi.extend(x.sisa.aplikasi);
-        self.sisa.perintah.extend(x.sisa.perintah);
-        self.sisa.nama_aplikasi.extend(x.sisa.nama_aplikasi);
-        self.sisa.bukan_sisa.extend(x.sisa.bukan_sisa);
-        self.berkas.paket.extend(x.berkas.paket);
-        self.berkas.utuh.extend(x.berkas.utuh);
-        self.berkas.jenis.extend(x.berkas.jenis);
+    fn add(&mut self, x: Rule) {
+        let x = x.complete();
+        self.artifact.extend(x.artifact);
+        self.location.extend(x.location);
+        self.note.extend(x.note);
+        self.app.extend(x.app);
+        self.leftover.app.extend(x.leftover.app);
+        self.leftover.command.extend(x.leftover.command);
+        self.leftover.name_app.extend(x.leftover.name_app);
+        self.leftover.not_leftover.extend(x.leftover.not_leftover);
+        self.file.package.extend(x.file.package);
+        self.file.whole.extend(x.file.whole);
+        self.file.kind.extend(x.file.kind);
     }
 
-    fn periksa(&self, home: &Path, sumber: &str) -> Result<(), String> {
-        for a in &self.artefak {
-            let polos = |s: &str| !s.contains('/') && s != "." && s != "..";
-            if a.nama.is_empty() || !polos(&a.nama) || !a.penanda.iter().all(|p| !p.is_empty() && polos(p)) {
-                return Err(t!("{0}: invalid artifact name or marker: '{1}'", sumber, &a.nama).to_string());
+    fn check(&self, home: &Path, source: &str) -> Result<(), String> {
+        for a in &self.artifact {
+            let plain = |s: &str| !s.contains('/') && s != "." && s != "..";
+            if a.name.is_empty() || !plain(&a.name) || !a.marker.iter().all(|p| !p.is_empty() && plain(p)) {
+                return Err(t!("{0}: invalid artifact name or marker: '{1}'", source, &a.name).to_string());
             }
-            if a.penanda.is_empty() && a.isi_wajib.is_empty() {
-                return Err(t!("{0}: artifact '{1}' needs 'markers' or 'contains' as proof", sumber, &a.nama).to_string());
+            if a.marker.is_empty() && a.content_required.is_empty() {
+                return Err(t!("{0}: artifact '{1}' needs 'markers' or 'contains' as proof", source, &a.name).to_string());
             }
-            if a.nama == ".git" {
-                return Err(t!("{0}: '.git' cannot be an artifact", sumber).to_string());
-            }
-        }
-        for l in &self.lokasi {
-            if !matches!(l.kategori, Kategori::Cache | Kategori::Junk | Kategori::Xcode | Kategori::Android) {
-                return Err(t!("{0}: 'category' of a location must be cache, junk, xcode, or android: {1}", sumber, &l.path).to_string());
+            if a.name == ".git" {
+                return Err(t!("{0}: '.git' cannot be an artifact", source).to_string());
             }
         }
-        for path in self.lokasi.iter().map(|l| &l.path).chain(self.aplikasi.iter().flat_map(|a| &a.data)) {
-            let pola = buka(home, path).ok_or(t!("{0}: the path must start with ~/ : {1}", sumber, path).to_string())?;
-            glob::Pattern::new(path).map_err(|e| t!("{0}: invalid pattern in {1}: {2}", sumber, path, e.to_string()).to_string())?;
-            if let Some(sebab) = safety::terlarang(home, &pola) {
-                return Err(t!("{0}: {1} cannot be used as a cleaning location ({2})", sumber, path, Teks::kunci(sebab, vec![])).to_string());
+        for l in &self.location {
+            if !matches!(l.category, Category::Cache | Category::Junk | Category::Xcode | Category::Android) {
+                return Err(t!("{0}: 'category' of a location must be cache, junk, xcode, or android: {1}", source, &l.path).to_string());
             }
         }
-        for p in self.catatan.iter().map(|c| &c.path).chain(&self.sisa.aplikasi).chain(&self.sisa.perintah) {
-            buka(home, p).ok_or(t!("{0}: the path must start with ~/ : {1}", sumber, p).to_string())?;
+        for path in self.location.iter().map(|l| &l.path).chain(self.app.iter().flat_map(|a| &a.data)) {
+            let pattern = open(home, path).ok_or(t!("{0}: the path must start with ~/ : {1}", source, path).to_string())?;
+            glob::Pattern::new(path).map_err(|e| t!("{0}: invalid pattern in {1}: {2}", source, path, e.to_string()).to_string())?;
+            if let Some(reason) = safety::forbidden(home, &pattern) {
+                return Err(t!("{0}: {1} cannot be used as a cleaning location ({2})", source, path, Text::key(reason, vec![])).to_string());
+            }
+        }
+        for p in self.note.iter().map(|c| &c.path).chain(&self.leftover.app).chain(&self.leftover.command) {
+            open(home, p).ok_or(t!("{0}: the path must start with ~/ : {1}", source, p).to_string())?;
         }
         Ok(())
     }
 
-    pub fn artefak_untuk(&self, folder: &Path) -> Option<&Artefak> {
-        self.artefak.iter().find(|a| a.cocok(folder))
+    pub fn artifact_for(&self, folder: &Path) -> Option<&Artifact> {
+        self.artifact.iter().find(|a| a.matches(folder))
     }
 
-    pub fn nama_artefak(&self, nama: &str) -> bool {
-        self.artefak.iter().any(|a| a.nama == nama)
+    pub fn name_artifact(&self, name: &str) -> bool {
+        self.artifact.iter().any(|a| a.name == name)
     }
 }
 
-/// "~/x" menjadi path lengkap; None jika bukan di home atau memakai "..".
-pub fn buka(home: &Path, s: &str) -> Option<PathBuf> {
+
+pub fn open(home: &Path, s: &str) -> Option<PathBuf> {
     let p = home.join(s.strip_prefix("~/").filter(|x| !x.is_empty() && !x.starts_with('/'))?);
-    (!ada_titik_dua(&p)).then_some(p)
+    (!exists_point_two(&p)).then_some(p)
 }
 
-fn baca<T: for<'a> Deserialize<'a>>(teks: &str, sumber: &str) -> Result<T, String> {
-    toml::from_str(teks).map_err(|e| format!("{sumber}: {e}"))
+fn read<T: for<'a> Deserialize<'a>>(text: &str, source: &str) -> Result<T, String> {
+    toml::from_str(text).map_err(|e| format!("{source}: {e}"))
 }
 
-/// Dengan HOME tiruan, misalnya untuk mencoba, aplikasi asli di komputer ini tidak ikut dilihat.
-fn home_asli(home: &Path) -> bool {
-    // SAFETY: hasil getpwuid langsung disalin dan hanya dipanggil saat program mulai.
-    let asli = unsafe {
+
+fn home_pristine(home: &Path) -> bool {
+    
+    let pristine = unsafe {
         let p = libc::getpwuid(libc::getuid());
         (!p.is_null()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(std::ffi::CStr::from_ptr((*p).pw_dir).to_bytes())))
     };
-    asli.is_none_or(|a| nyata(&a) == home)
+    pristine.is_none_or(|a| real(&a) == home)
 }
 
-fn tebak_dev_root(home: &Path) -> PathBuf {
+fn guess_dev_root(home: &Path) -> PathBuf {
     ["Development", "Developer", "Projects", "projects", "dev", "code", "src", "Documents/GitHub"]
         .iter()
         .map(|n| home.join(n))
@@ -482,183 +482,183 @@ fn tebak_dev_root(home: &Path) -> PathBuf {
 }
 
 impl Config {
-    pub fn muat() -> Result<Self, String> {
+    pub fn load() -> Result<Self, String> {
         let home = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()).ok_or("HOME is not set")?;
-        Self::muat_dari(&home)
+        Self::load_from(&home)
     }
 
-    pub fn muat_dari(home: &Path) -> Result<Self, String> {
-        let home = nyata(home);
-        let prod = nyata(&home.join(".togok"));
-        let dev = nyata(&home.join(".togok-dev"));
-        if di_dalam(&dev, &prod) || di_dalam(&prod, &dev) {
+    pub fn load_from(home: &Path) -> Result<Self, String> {
+        let home = real(home);
+        let prod = real(&home.join(".togok"));
+        let dev = real(&home.join(".togok-dev"));
+        if at_inside(&dev, &prod) || at_inside(&prod, &dev) {
             return Err("Togok and Togok Dev must have separate data folders".into());
         }
         let file_config = home.join(crate::channel::DATA_DIR).join("config.toml");
-        let (mut c, ada) = match fs::read_to_string(&file_config) {
-            Ok(t) => (baca::<ConfigMentah>(&t, &file_config.to_string_lossy())?, true),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (ConfigMentah::default(), false),
+        let (mut c, exists) = match fs::read_to_string(&file_config) {
+            Ok(t) => (read::<ConfigRaw>(&t, &file_config.to_string_lossy())?, true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (ConfigRaw::default(), false),
             Err(e) => return Err(format!("{}: {e}", file_config.display())),
         };
 
-        let mut aturan = Aturan::default();
-        for (n, isi) in BAWAAN {
-            let a: Aturan = baca(isi, n)?;
-            a.periksa(&home, n)?;
-            aturan.tambah(a);
+        let mut rule = Rule::default();
+        for (n, content) in DEFAULT {
+            let a: Rule = read(content, n)?;
+            a.check(&home, n)?;
+            rule.add(a);
         }
-        let mut tambahan: Vec<_> = fs::read_dir(home.join(crate::channel::DATA_DIR).join("rules"))
+        let mut extra: Vec<_> = fs::read_dir(home.join(crate::channel::DATA_DIR).join("rules"))
             .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "toml")).collect())
             .unwrap_or_default();
-        tambahan.sort();
-        for p in tambahan {
+        extra.sort();
+        for p in extra {
             let n = p.to_string_lossy().into_owned();
-            let a: Aturan = baca(&fs::read_to_string(&p).map_err(|e| format!("{n}: {e}"))?, &n)?;
-            a.periksa(&home, &n)?;
-            aturan.tambah(a);
+            let a: Rule = read(&fs::read_to_string(&p).map_err(|e| format!("{n}: {e}"))?, &n)?;
+            a.check(&home, &n)?;
+            rule.add(a);
         }
-        let lokal = Aturan { jenis: String::new(), artefak: c.artefak, lokasi: c.lokasi, catatan: c.catatan, aplikasi: c.aplikasi, sisa: c.sisa, berkas: Berkas::default() };
-        lokal.periksa(&home, "config.toml")?;
-        aturan.tambah(lokal);
-        aturan.artefak.retain(|a| !c.matikan.contains(&a.nama));
-        aturan.lokasi.retain(|l| !c.matikan.contains(&l.path));
-        aturan.catatan.retain(|l| !c.matikan.contains(&l.path));
+        let local = Rule { kind: String::new(), artifact: c.artifact, location: c.location, note: c.note, app: c.app, leftover: c.leftover, file: File::default() };
+        local.check(&home, "config.toml")?;
+        rule.add(local);
+        rule.artifact.retain(|a| !c.turn_off.contains(&a.name));
+        rule.location.retain(|l| !c.turn_off.contains(&l.path));
+        rule.note.retain(|l| !c.turn_off.contains(&l.path));
 
         let dev_root = match c.dev_root.as_str() {
-            "" => tebak_dev_root(&home),
+            "" => guess_dev_root(&home),
             s if s.starts_with('/') => PathBuf::from(s),
-            s => buka(&home, s).ok_or(t!("dev_root must start with ~/ or /: {0}", s).to_string())?,
+            s => open(&home, s).ok_or(t!("dev_root must start with ~/ or /: {0}", s).to_string())?,
         };
-        let dev_root = nyata(&dev_root);
-        periksa_dev_root(&home, &dev_root).map_err(|e| e.to_string())?;
-        let mac_asli = home_asli(&home);
-        let (folder_aplikasi, catatan_instalasi) = if mac_asli {
+        let dev_root = real(&dev_root);
+        check_dev_root(&home, &dev_root).map_err(|e| e.to_string())?;
+        let mac_pristine = home_pristine(&home);
+        let (folder_app, note_installation) = if mac_pristine {
             (vec!["/Applications".into(), home.join("Applications"), "/System/Applications".into()], "/Library/Receipts/InstallHistory.plist".into())
         } else {
             (vec![home.join("Applications")], home.join("InstallHistory.plist"))
         };
-        // aturan sendiri tetap menunjuk ke folder yang sama walau dev_root diganti dari aplikasi
-        c.dev_tambahan.iter_mut().for_each(|t| t.path = dev_root.join(&t.path));
+        
+        c.dev_extra.iter_mut().for_each(|t| t.path = dev_root.join(&t.path));
 
         Ok(Self {
-            kecuali: Kecuali::muat(&home)?,
-            setelan: Setelan::muat(&home)?,
-            sumber: Sumber::baru(&home, mac_asli.then(update::aplikasi_ini).flatten()),
-            path_perintah: path_perintah(&home),
-            folder_aplikasi,
-            catatan_instalasi,
-            mac_asli,
-            lewati: c.lewati,
+            except: Except::load(&home)?,
+            settings: Settings::load(&home)?,
+            source: Source::new(&home, mac_pristine.then(update::app_this).flatten()),
+            path_command: path_command(&home),
+            folder_app,
+            note_installation,
+            mac_pristine,
+            skip: c.skip,
             min_mb: c.min_mb,
-            umur_sisa_app_hari: c.umur_sisa_app_hari,
-            umur_masih_dipakai_hari: c.umur_masih_dipakai_hari,
-            umur_proyek_hari: c.umur_proyek_hari,
-            sisa_catatan_mb: c.sisa_catatan_mb,
-            dev_tambahan: c.dev_tambahan,
-            proyek: Proyek::muat(&home, Dasar { ada, dev_root, aktif: c.aktif, dilindungi: c.dilindungi })?,
+            age_leftover_app_days: c.age_leftover_app_days,
+            age_still_used_days: c.age_still_used_days,
+            age_project_days: c.age_project_days,
+            leftover_note_mb: c.leftover_note_mb,
+            dev_extra: c.dev_extra,
+            project: Project::load(&home, Base { exists, dev_root, active: c.active, protected: c.protected })?,
             home,
-            aturan,
+            rule,
             file_config,
         })
     }
 
-    /// Semua jenis proyek yang dikenal aturan, urut kemunculannya.
-    pub fn jenis(&self) -> Vec<String> {
-        let a = &self.aturan;
-        let semua = a.artefak.iter().map(|x| &x.jenis).chain(a.lokasi.iter().map(|x| &x.jenis)).chain(a.catatan.iter().map(|x| &x.jenis));
-        let lain = JENIS_LAIN.to_string();
-        let mut hasil: Vec<String> = Vec::new();
-        for j in semua.chain(self.dev_tambahan.iter().map(|x| &x.jenis)).chain([&lain]) {
-            if !j.is_empty() && !hasil.contains(j) {
-                hasil.push(j.clone());
+    
+    pub fn kind(&self) -> Vec<String> {
+        let a = &self.rule;
+        let all = a.artifact.iter().map(|x| &x.kind).chain(a.location.iter().map(|x| &x.kind)).chain(a.note.iter().map(|x| &x.kind));
+        let other = KIND_OTHER.to_string();
+        let mut outcome: Vec<String> = Vec::new();
+        for j in all.chain(self.dev_extra.iter().map(|x| &x.kind)).chain([&other]) {
+            if !j.is_empty() && !outcome.contains(j) {
+                outcome.push(j.clone());
             }
         }
-        hasil
+        outcome
     }
 
-    pub fn karantina(&self) -> PathBuf {
+    pub fn quarantine(&self) -> PathBuf {
         self.home.join(crate::channel::DATA_DIR).join("stash")
     }
 
-    pub fn singkat(&self, p: &Path) -> String {
+    pub fn short(&self, p: &Path) -> String {
         match p.strip_prefix(&self.home) {
             Ok(x) if !x.as_os_str().is_empty() => format!("~/{}", x.display()),
             _ => p.display().to_string(),
         }
     }
 
-    pub fn di(&self, s: &str) -> PathBuf {
-        buka(&self.home, s).unwrap_or_else(|| self.home.join(s))
+    pub fn at(&self, s: &str) -> PathBuf {
+        open(&self.home, s).unwrap_or_else(|| self.home.join(s))
     }
 
-    /// Path yang ada saat ini dan cocok dengan pola sebuah lokasi.
-    pub fn cari(&self, pola: &str) -> Vec<PathBuf> {
-        self.cari_rinci(pola).0
+    
+    pub fn find(&self, pattern: &str) -> Vec<PathBuf> {
+        self.find_detail(pattern).0
     }
 
-    /// Seperti `cari`, disertai folder yang isinya tidak boleh dibaca sehingga tidak diketahui.
-    pub fn cari_rinci(&self, pola: &str) -> (Vec<PathBuf>, Vec<PathBuf>) {
-        let Some(ekor) = pola.strip_prefix("~/") else { return Default::default() };
-        let penuh = format!("{}/{ekor}", glob::Pattern::escape(&self.home.to_string_lossy()));
-        let (mut cocok, mut tertutup) = (vec![], vec![]);
-        for x in glob::glob(&penuh).into_iter().flatten() {
+    
+    pub fn find_detail(&self, pattern: &str) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        let Some(tail) = pattern.strip_prefix("~/") else { return Default::default() };
+        let full = format!("{}/{tail}", glob::Pattern::escape(&self.home.to_string_lossy()));
+        let (mut matches, mut collapsed) = (vec![], vec![]);
+        for x in glob::glob(&full).into_iter().flatten() {
             match x {
-                Ok(p) => cocok.push(p),
-                Err(e) if e.error().kind() == std::io::ErrorKind::PermissionDenied => tertutup.push(e.path().to_path_buf()),
+                Ok(p) => matches.push(p),
+                Err(e) if e.error().kind() == std::io::ErrorKind::PermissionDenied => collapsed.push(e.path().to_path_buf()),
                 Err(_) => {}
             }
         }
-        (cocok, tertutup)
+        (matches, collapsed)
     }
 
-    pub fn sesuai_lokasi(&self, p: &Path, kategori: Kategori) -> bool {
-        self.lokasi_untuk(p, kategori).is_some()
+    pub fn matching_location(&self, p: &Path, category: Category) -> bool {
+        self.location_for(p, category).is_some()
     }
 
-    /// Aturan lokasi di kategori itu yang persis cocok dengan path ini; pola umum untuk semua aplikasi terakhir.
-    pub fn lokasi_untuk(&self, p: &Path, kategori: Kategori) -> Option<&Lokasi> {
+    
+    pub fn location_for(&self, p: &Path, category: Category) -> Option<&Location> {
         let rel = p.strip_prefix(&self.home).ok()?;
-        let opsi = glob::MatchOptions { require_literal_separator: true, ..Default::default() };
-        let cocok = self.aturan.lokasi.iter().filter(|l| l.kategori == kategori).filter(|l| {
-            let ekor = l.path.strip_prefix("~/").unwrap_or(&l.path);
-            glob::Pattern::new(ekor).is_ok_and(|g| g.matches_path_with(rel, opsi))
+        let options = glob::MatchOptions { require_literal_separator: true, ..Default::default() };
+        let matches = self.rule.location.iter().filter(|l| l.category == category).filter(|l| {
+            let tail = l.path.strip_prefix("~/").unwrap_or(&l.path);
+            glob::Pattern::new(tail).is_ok_and(|g| g.matches_path_with(rel, options))
         });
-        cocok.min_by_key(|l| l.cek == Some(Cek::AplikasiTerpasang))
+        matches.min_by_key(|l| l.check == Some(Check::AppInstalled))
     }
 
-    /// Tulis config awal. Tidak pernah menimpa yang sudah ada.
-    pub fn buat_awal(&self) -> Result<PathBuf, String> {
+    
+    pub fn create_cursor(&self) -> Result<PathBuf, String> {
         if self.file_config.exists() {
-            return Err(t!("config already exists: {0}", self.singkat(&self.file_config)).to_string());
+            return Err(t!("config already exists: {0}", self.short(&self.file_config)).to_string());
         }
-        let gagal = |e: std::io::Error| e.to_string();
-        fs::create_dir_all(self.home.join(crate::channel::DATA_DIR).join("rules")).map_err(gagal)?;
-        let isi = CONTOH.replace("{{data_dir}}", crate::channel::DATA_DIR).replace("{{dev_root}}", &self.singkat(&self.proyek.kini().dev_roots[0]));
-        fs::write(&self.file_config, isi).map_err(gagal)?;
+        let failed = |e: std::io::Error| e.to_string();
+        fs::create_dir_all(self.home.join(crate::channel::DATA_DIR).join("rules")).map_err(failed)?;
+        let content = EXAMPLE.replace("{{data_dir}}", crate::channel::DATA_DIR).replace("{{dev_root}}", &self.short(&self.project.current().dev_roots[0]));
+        fs::write(&self.file_config, content).map_err(failed)?;
         Ok(self.file_config.clone())
     }
 }
 
-/// Aplikasi yang dibuka dari Finder hanya mendapat PATH minimal, jadi PATH shell login ikut dibaca.
-/// Tanpa ini alat yang masih terpasang bisa dikira sudah hilang.
-fn path_perintah(home: &Path) -> Vec<PathBuf> {
-    let mut semua = std::env::var("PATH").unwrap_or_default();
-    if di_bundel() {
+
+
+fn path_command(home: &Path) -> Vec<PathBuf> {
+    let mut all = std::env::var("PATH").unwrap_or_default();
+    if at_bundle() {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
         let (_, k) = run(&shell, ["-ilc", "printf '\\n@@%s@@' \"$PATH\""], 8);
         if let Some(p) = k.rsplit("@@").nth(1) {
-            semua = format!("{semua}:{p}");
+            all = format!("{all}:{p}");
         }
     }
-    let mut hasil: Vec<PathBuf> = semua.split(':').filter(|x| x.starts_with('/')).map(PathBuf::from).collect();
-    hasil.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
-    hasil.extend([".local/bin", "bin", ".cargo/bin", "go/bin"].map(|x| home.join(x)));
-    let mut unik = Vec::new();
-    hasil.retain(|p| !unik.contains(p) && { unik.push(p.clone()); true });
-    hasil
+    let mut outcome: Vec<PathBuf> = all.split(':').filter(|x| x.starts_with('/')).map(PathBuf::from).collect();
+    outcome.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+    outcome.extend([".local/bin", "bin", ".cargo/bin", "go/bin"].map(|x| home.join(x)));
+    let mut unique = Vec::new();
+    outcome.retain(|p| !unique.contains(p) && { unique.push(p.clone()); true });
+    outcome
 }
 
-/// True jika dijalankan sebagai Togok.app.
-pub fn di_bundel() -> bool {
+
+pub fn at_bundle() -> bool {
     std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS/"))
 }

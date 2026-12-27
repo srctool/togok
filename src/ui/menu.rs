@@ -1,90 +1,90 @@
-//! Menu macOS dan pintasannya. Tindakan yang tidak dilayani halaman yang terbuka tampil redup:
-//! macOS menanyakannya sebelum menu dibuka, jadi cukup tidak memasang penanganannya.
+
+
 use super::*;
 
-actions!(togok, [BukaSetelan, PindaiLagi, Cari, PilihSemua, TampilkanDiFinder, Urungkan]);
+actions!(togok, [OpenSettings, ScanAgain, Find, SelectAll, ShowAtFinder, Revert]);
 
-/// Pindah ke halaman ke-n di sidebar, dihitung dari 0.
+
 #[derive(Clone, Copy, Debug, PartialEq, Action)]
 #[action(namespace = togok, no_json)]
-pub(super) struct KeHalaman(pub(super) usize);
+pub(super) struct ToPage(pub(super) usize);
 
-fn daftar() -> Vec<Menu> {
-    let halaman = MENU.iter().enumerate().map(|(n, m)| MenuItem::action(Teks::kunci(m.2, vec![]), KeHalaman(n)));
+fn list() -> Vec<Menu> {
+    let page = MENU.iter().enumerate().map(|(n, m)| MenuItem::action(Text::key(m.2, vec![]), ToPage(n)));
     vec![
         Menu {
             name: crate::channel::NAME.into(),
-            items: vec![MenuItem::action(t!("Settings…"), BukaSetelan), MenuItem::separator(), MenuItem::action(t!("Quit"), Keluar)],
+            items: vec![MenuItem::action(t!("Settings…"), OpenSettings), MenuItem::separator(), MenuItem::action(t!("Quit"), Exit)],
         },
         Menu {
             name: t!("Edit").into(),
             items: vec![
-                MenuItem::action(t!("Undo"), Urungkan),
+                MenuItem::action(t!("Undo"), Revert),
                 MenuItem::separator(),
-                MenuItem::action(t!("Select All"), PilihSemua),
-                MenuItem::action(t!("Find…"), Cari),
+                MenuItem::action(t!("Select All"), SelectAll),
+                MenuItem::action(t!("Find…"), Find),
             ],
         },
         Menu {
             name: t!("View").into(),
-            items: halaman.chain([
+            items: page.chain([
                 MenuItem::separator(),
-                MenuItem::action(t!("Show in Finder"), TampilkanDiFinder),
-                MenuItem::action(t!("Scan Again"), PindaiLagi),
+                MenuItem::action(t!("Show in Finder"), ShowAtFinder),
+                MenuItem::action(t!("Scan Again"), ScanAgain),
             ]).collect(),
         },
     ]
 }
 
-/// Pintasan dipasang dulu, supaya ikut tertulis di menunya.
-pub(super) fn pasang(cx: &mut App) {
+
+pub(super) fn install(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("cmd-,", BukaSetelan, None),
-        KeyBinding::new("cmd-r", PindaiLagi, None),
-        KeyBinding::new("cmd-f", Cari, None),
-        KeyBinding::new("cmd-a", PilihSemua, None),
-        KeyBinding::new("cmd-enter", TampilkanDiFinder, None),
-        KeyBinding::new("cmd-z", Urungkan, None),
+        KeyBinding::new("cmd-,", OpenSettings, None),
+        KeyBinding::new("cmd-r", ScanAgain, None),
+        KeyBinding::new("cmd-f", Find, None),
+        KeyBinding::new("cmd-a", SelectAll, None),
+        KeyBinding::new("cmd-enter", ShowAtFinder, None),
+        KeyBinding::new("cmd-z", Revert, None),
     ]);
-    cx.bind_keys((0..MENU.len()).map(|n| KeyBinding::new(&format!("cmd-{}", n + 1), KeHalaman(n), None)));
-    cx.set_menus(daftar());
+    cx.bind_keys((0..MENU.len()).map(|n| KeyBinding::new(&format!("cmd-{}", n + 1), ToPage(n), None)));
+    cx.set_menus(list());
     #[cfg(all(target_os = "macos", not(test)))]
     {
         unsafe extern "C" {
             fn togok_menu_return();
         }
-        // SAFETY: dipanggil di thread UI, sesudah GPUI memasang menunya.
+        
         unsafe { togok_menu_return() };
     }
 }
 
-impl Jendela {
-    /// Pasang yang bisa dilakukan sekarang. Selama dialog terbuka, halaman di belakangnya tidak berubah.
-    /// ⌘Return dipasang di tiap baris, supaya yang ditunjukkan selalu baris yang difokus.
-    pub(super) fn layani_menu(&self, d: Div, w: &Window, cx: &mut Context<Self>) -> Div {
+impl AppWindow {
+    
+    
+    pub(super) fn serve_menu(&self, d: Div, w: &Window, cx: &mut Context<Self>) -> Div {
         if self.dialog.is_some() {
             return d;
         }
-        let bisa_pindai = Self::bisa_pindai(&self.pusat.lihat());
-        // selagi mengetik, ⌘Z tidak boleh mengubah daftar Exclude
-        let urung = self.pemberitahuan.as_ref().and_then(|k| k.urung.clone()).filter(|_| !self.fokus_cari.is_focused(w));
-        d.on_action(cx.listener(|s, h: &KeHalaman, w, cx| s.ke_halaman(MENU[h.0].0, w, cx)))
-            .on_action(cx.listener(|s, _: &BukaSetelan, w, cx| s.ke_halaman(Layar::Setelan, w, cx)))
-            .when(bisa_pindai, |d| d.on_action(cx.listener(|s, _: &PindaiLagi, _, cx| s.pindai_lagi(cx))))
-            .when(self.bisa_pilih_semua(), |d| d.on_action(cx.listener(|s, _: &PilihSemua, _, cx| s.pilih_semua(cx))))
-            .when_some(urung, |d, u| d.on_action(cx.listener(move |s, _: &Urungkan, _, cx| s.urungkan(&u, cx))))
-            .when(self.punya_filter(), |d| {
-                d.on_action(cx.listener(|s, _: &Cari, w, cx| {
-                    s.fokus_cari.focus(w);
-                    s.filter_mut().input.pilih_semua();
+        let can_scan = Self::can_scan(&self.hub.view());
+        
+        let undo = self.notification.as_ref().and_then(|k| k.undo.clone()).filter(|_| !self.focus_ring_find.is_focused(w));
+        d.on_action(cx.listener(|s, h: &ToPage, w, cx| s.to_page(MENU[h.0].0, w, cx)))
+            .on_action(cx.listener(|s, _: &OpenSettings, w, cx| s.to_page(Screen::Settings, w, cx)))
+            .when(can_scan, |d| d.on_action(cx.listener(|s, _: &ScanAgain, _, cx| s.scan_again(cx))))
+            .when(self.can_select_all(), |d| d.on_action(cx.listener(|s, _: &SelectAll, _, cx| s.select_all(cx))))
+            .when_some(undo, |d, u| d.on_action(cx.listener(move |s, _: &Revert, _, cx| s.revert(&u, cx))))
+            .when(self.has_filter(), |d| {
+                d.on_action(cx.listener(|s, _: &Find, w, cx| {
+                    s.focus_ring_find.focus(w);
+                    s.filter_mut().input.select_all();
                     cx.notify();
                 }))
             })
     }
 
-    /// Yang tadinya difokus hilang bersama halamannya, jadi Tab mulai lagi dari awal.
-    fn ke_halaman(&mut self, l: Layar, w: &mut Window, cx: &mut Context<Self>) {
-        self.fokus.focus(w);
-        self.buka(l, cx);
+    
+    fn to_page(&mut self, l: Screen, w: &mut Window, cx: &mut Context<Self>) {
+        self.focus_ring.focus(w);
+        self.open(l, cx);
     }
 }

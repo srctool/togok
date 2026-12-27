@@ -1,7 +1,7 @@
-//! Riwayat seperti commit: setiap pembersihan, pemulihan, dan penghapusan tercatat di
-//! `history.jsonl` dalam profil aktif. Satu baris per item; baris dengan `id` yang sama adalah satu tindakan.
-//! File hanya ditambah, atau dikosongkan seluruhnya atas permintaan pengguna.
-use crate::quarantine::Isi;
+
+
+
+use crate::quarantine::Content;
 use crate::rules::Config;
 use crate::util::*;
 use serde::{Deserialize, Serialize};
@@ -14,25 +14,25 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Aksi {
-    /// Dipindah; ruang disk belum kembali.
+pub enum Kind {
+    
     #[serde(alias = "clean", alias = "quarantine")]
     Stash,
     Restore,
     Delete,
-    /// Aplikasi dan datanya, dipindah bersama.
+    
     Uninstall,
-    /// Cache dan log aplikasi dipindah; aplikasi dan pengaturannya tetap.
+    
     Cleanup,
-    /// Trash dikosongkan.
+    
     Empty,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Baris {
+pub struct Row {
     pub id: String,
     pub time: i64,
-    pub action: Aksi,
+    pub action: Kind,
     pub path: PathBuf,
     pub size: u64,
     pub kind: String,
@@ -41,61 +41,61 @@ pub struct Baris {
 }
 
 #[derive(Clone, Debug)]
-pub struct Tindakan {
+pub struct Operation {
     pub id: String,
-    pub waktu: i64,
-    pub aksi: Aksi,
-    pub isi: Vec<Baris>,
+    pub time: i64,
+    pub action: Kind,
+    pub content: Vec<Row>,
 }
 
-impl Aksi {
-    /// Seperti di diff: `~` dipindah, `+` kembali, `-` hilang dari disk.
-    pub fn tanda(self) -> &'static str {
+impl Kind {
+    
+    pub fn mark(self) -> &'static str {
         match self {
-            Aksi::Stash | Aksi::Uninstall | Aksi::Cleanup => "~",
-            Aksi::Restore => "+",
-            Aksi::Delete | Aksi::Empty => "-",
+            Kind::Stash | Kind::Uninstall | Kind::Cleanup => "~",
+            Kind::Restore => "+",
+            Kind::Delete | Kind::Empty => "-",
         }
     }
 
-    /// Dipindah ke Stash; ruang disk belum kembali.
-    pub fn disimpan(self) -> bool {
-        matches!(self, Aksi::Stash | Aksi::Uninstall | Aksi::Cleanup)
+    
+    pub fn saved(self) -> bool {
+        matches!(self, Kind::Stash | Kind::Uninstall | Kind::Cleanup)
     }
 }
 
-impl Tindakan {
-    pub fn ukuran(&self) -> u64 {
-        self.isi.iter().map(|b| b.size).sum()
+impl Operation {
+    pub fn size(&self) -> u64 {
+        self.content.iter().map(|b| b.size).sum()
     }
 
-    /// Seperti judul commit: "Stash 12 items: Gradle, uv cache and 3 more".
-    pub fn judul(&self) -> String {
+    
+    pub fn title(&self) -> String {
         let mut per: HashMap<&str, u64> = HashMap::new();
-        for b in &self.isi {
+        for b in &self.content {
             *per.entry(&b.kind).or_default() += b.size;
         }
         let mut per: Vec<_> = per.into_iter().collect();
         per.sort_by_key(|(j, u)| (std::cmp::Reverse(*u), *j));
-        let mut jenis = per.iter().take(2).map(|x| x.0).collect::<Vec<_>>().join(", ");
+        let mut kind = per.iter().take(2).map(|x| x.0).collect::<Vec<_>>().join(", ");
         if per.len() > 2 {
-            jenis += &format!(" and {} more", per.len() - 2);
+            kind += &format!(" and {} more", per.len() - 2);
         }
-        let kerja = match self.aksi {
-            Aksi::Stash => "Stash",
-            Aksi::Restore => "Restore",
-            Aksi::Delete => "Delete",
-            Aksi::Uninstall => {
-                let app = self.isi.first().map_or("", |b| b.kind.trim_end_matches(" (app)"));
-                return format!("Uninstall {app}: {}", crate::state::item(self.isi.len()));
+        let job = match self.action {
+            Kind::Stash => "Stash",
+            Kind::Restore => "Restore",
+            Kind::Delete => "Delete",
+            Kind::Uninstall => {
+                let app = self.content.first().map_or("", |b| b.kind.trim_end_matches(" (app)"));
+                return format!("Uninstall {app}: {}", crate::state::item(self.content.len()));
             }
-            Aksi::Cleanup => {
-                let app = self.isi.first().map_or("", |b| b.kind.trim_end_matches(" (app cache)"));
-                return format!("Clean {app}: {}", crate::state::item(self.isi.len()));
+            Kind::Cleanup => {
+                let app = self.content.first().map_or("", |b| b.kind.trim_end_matches(" (app cache)"));
+                return format!("Clean {app}: {}", crate::state::item(self.content.len()));
             }
-            Aksi::Empty => return format!("Empty Trash: {}", crate::state::item(self.isi.len())),
+            Kind::Empty => return format!("Empty Trash: {}", crate::state::item(self.content.len())),
         };
-        format!("{kerja} {}: {jenis}", crate::state::item(self.isi.len()))
+        format!("{job} {}: {kind}", crate::state::item(self.content.len()))
     }
 }
 
@@ -103,61 +103,61 @@ pub fn file(cfg: &Config) -> PathBuf {
     cfg.home.join(crate::channel::DATA_DIR).join("history.jsonl")
 }
 
-/// Pencatat untuk satu tindakan. Dibuka sebelum ada yang disentuh: kalau riwayat tidak bisa
-/// ditulis, tindakannya tidak jadi dijalankan.
-pub struct Pencatat {
+
+
+pub struct Recorder {
     id: String,
-    waktu: i64,
-    aksi: Aksi,
+    time: i64,
+    action: Kind,
     file: File,
 }
 
-impl Pencatat {
-    pub fn mulai(cfg: &Config, aksi: Aksi) -> io::Result<Self> {
+impl Recorder {
+    pub fn start(cfg: &Config, action: Kind) -> io::Result<Self> {
         let p = file(cfg);
-        if let Some(induk) = p.parent() {
-            std::fs::create_dir_all(induk)?;
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent)?;
         }
         let file = OpenOptions::new().create(true).append(true).mode(0o600).open(&p)
             .map_err(|e| io::Error::new(e.kind(), format!("history could not be opened: {e}")))?;
-        let id = format!("{:016x}", RandomState::new().hash_one(sekarang()))[..7].to_string();
-        Ok(Self { id, waktu: sekarang(), aksi, file })
+        let id = format!("{:016x}", RandomState::new().hash_one(now()))[..7].to_string();
+        Ok(Self { id, time: now(), action, file })
     }
 
-    pub fn catat(&mut self, c: &Isi, cfg: &Config) -> io::Result<()> {
-        self.catat_path(&c.asal, c.ukuran, crate::quarantine::jenis_isi(c, cfg), c.alasan.clone())
+    pub fn record(&mut self, c: &Content, cfg: &Config) -> io::Result<()> {
+        self.record_path(&c.origin, c.size, crate::quarantine::kind_content(c, cfg), c.reason.clone())
     }
 
-    pub fn catat_path(&mut self, path: &Path, size: u64, kind: String, reason: String) -> io::Result<()> {
-        let b = Baris { id: self.id.clone(), time: self.waktu, action: self.aksi, path: path.to_path_buf(), size, kind, reason };
+    pub fn record_path(&mut self, path: &Path, size: u64, kind: String, reason: String) -> io::Result<()> {
+        let b = Row { id: self.id.clone(), time: self.time, action: self.action, path: path.to_path_buf(), size, kind, reason };
         self.file.write_all(format!("{}\n", serde_json::to_string(&b)?).as_bytes())
     }
 }
 
-/// Lupakan semua tindakan. Isi Stash punya catatannya sendiri dan tetap bisa dipulihkan.
-pub fn kosongkan(cfg: &Config) -> io::Result<()> {
+
+pub fn empty(cfg: &Config) -> io::Result<()> {
     match std::fs::remove_file(file(cfg)) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
 }
 
-/// Semua tindakan, yang terlama dulu. Baris yang rusak dilewati.
-pub fn baca(cfg: &Config) -> Vec<Tindakan> {
-    let isi = std::fs::read(file(cfg)).unwrap_or_default();
-    let mut hasil: Vec<Tindakan> = Vec::new();
-    for b in String::from_utf8_lossy(&isi).lines().filter_map(|l| serde_json::from_str::<Baris>(l).ok()) {
-        match hasil.iter_mut().rev().find(|t| t.id == b.id) {
-            Some(t) => t.isi.push(b),
-            None => hasil.push(Tindakan { id: b.id.clone(), waktu: b.time, aksi: b.action, isi: vec![b] }),
+
+pub fn read(cfg: &Config) -> Vec<Operation> {
+    let content = std::fs::read(file(cfg)).unwrap_or_default();
+    let mut outcome: Vec<Operation> = Vec::new();
+    for b in String::from_utf8_lossy(&content).lines().filter_map(|l| serde_json::from_str::<Row>(l).ok()) {
+        match outcome.iter_mut().rev().find(|t| t.id == b.id) {
+            Some(t) => t.content.push(b),
+            None => outcome.push(Operation { id: b.id.clone(), time: b.time, action: b.action, content: vec![b] }),
         }
     }
-    hasil.iter_mut().for_each(|t| t.isi.sort_by_key(|b| std::cmp::Reverse(b.size)));
-    hasil
+    outcome.iter_mut().for_each(|t| t.content.sort_by_key(|b| std::cmp::Reverse(b.size)));
+    outcome
 }
 
-/// Yang terjadi pada `path` setelah tindakan ke-`n`: dipulihkan, dihapus, atau belum apa-apa.
-pub fn setelahnya(semua: &[Tindakan], n: usize, path: &Path) -> Option<Aksi> {
-    let lanjutan = semua.iter().skip(n + 1).find(|t| t.isi.iter().any(|b| b.path == path))?;
-    (!lanjutan.aksi.disimpan()).then_some(lanjutan.aksi)
+
+pub fn afterwards(all: &[Operation], n: usize, path: &Path) -> Option<Kind> {
+    let followup = all.iter().skip(n + 1).find(|t| t.content.iter().any(|b| b.path == path))?;
+    (!followup.action.saved()).then_some(followup.action)
 }

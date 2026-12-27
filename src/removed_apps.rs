@@ -1,242 +1,242 @@
-//! Aplikasi yang sudah dihapus tetapi datanya masih tertinggal.
-//!
-//! Tiga hal dibandingkan: aplikasi yang terpasang, catatan instalasi macOS, dan folder data yang
-//! dinamai menurut bundle ID. Data milik pembuat yang masih punya aplikasi di sini tidak dianggap
-//! sisa, kecuali ID-nya persis tercatat pernah dipasang. Folder yang dinamai menurut aplikasinya
-//! ikut hanya jika ada buktinya: ciri aplikasi Electron, atau namanya tercatat di rules.
+
+
+
+
+
+
 use crate::apps::*;
-use crate::leftovers::{self, AWALAN, AplikasiTerpasang, Cara, SisaRoot, UMUM, norm, perintah_dengan_lokasi, subfolder};
+use crate::leftovers::{self, PREFIX, AppInstalled, Method, LeftoverRoot, COMMON, norm, command_with_location, subfolder};
 use crate::rules::Config;
 use crate::t;
 use crate::util::*;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// Vendor yang dipakai banyak pembuat berbeda, jadi produknya ikut menentukan kelompok.
-const VENDOR_BERSAMA: [&str; 4] = ["github", "gitlab", "electron", "google"];
-/// Bagian ID yang tidak menjelaskan nama aplikasinya.
-const TAK_JELAS: [&str; 19] = [
+
+const VENDOR_SHARED: [&str; 4] = ["github", "gitlab", "electron", "google"];
+
+const NO_CLEAR: [&str; 19] = [
     "app", "mac", "macosx", "osx", "ios", "agent", "gui", "direct", "drive", "vpn", "vpnclient", "family", "installer", "webinstaller", "editor", "servers",
     "autoupdate", "shared", "script",
 ];
 
-/// Pernah dipasang lewat Installer atau App Store, dan sekarang tidak ada lagi.
-struct Pernah {
-    nama: String,
+
+struct Past {
+    name: String,
     id: String,
 }
 
-/// "9699UND7H5.group.com.a.b.plist" menjadi "com.a.b".
+
 fn label(n: &str) -> &str {
     let n = [".plist", ".savedState", ".binarycookies", ".ShipIt"].iter().find_map(|x| n.strip_suffix(x)).unwrap_or(n);
-    tanpa_awalan_grup(tanpa_awalan_grup(n))
+    without_prefix_cluster(without_prefix_cluster(n))
 }
 
-/// "com.a.b" menjadi "com.a".
+
 fn vendor(id: &str) -> String {
     id.split('.').take(2).collect::<Vec<_>>().join(".")
 }
 
-/// Nama pembuat di dalam ID, misalnya "a" dari "com.a.b".
-fn pembuat(id: &str) -> &str {
+
+fn vendor_prefix(id: &str) -> &str {
     id.split('.').nth(1).unwrap_or("")
 }
 
-fn pernah_dipasang(cfg: &Config, apps: &AplikasiTerpasang) -> Vec<Pernah> {
-    let Ok(v) = plist::Value::from_file(&cfg.catatan_instalasi) else { return vec![] };
-    let mut hasil: Vec<Pernah> = Vec::new();
+fn past_installed(cfg: &Config, apps: &AppInstalled) -> Vec<Past> {
+    let Ok(v) = plist::Value::from_file(&cfg.note_installation) else { return vec![] };
+    let mut outcome: Vec<Past> = Vec::new();
     for d in v.as_array().into_iter().flatten().filter_map(|x| x.as_dictionary()) {
-        // sebagian nama diawali tanda arah tulisan yang tidak terlihat
-        let nama = d.get("displayName").and_then(|x| x.as_string()).unwrap_or("").replace('\u{200e}', "");
+        
+        let name = d.get("displayName").and_then(|x| x.as_string()).unwrap_or("").replace('\u{200e}', "");
         for id in d.get("packageIdentifiers").and_then(|x| x.as_array()).into_iter().flatten().filter_map(|x| x.as_string()) {
             let id = id.to_lowercase();
-            if id.split('.').count() >= 3 && !id_dilindungi(&id) && !apps.punya(&nama, &id) && !hasil.iter().any(|h| h.id == id) {
-                hasil.push(Pernah { nama: nama.clone(), id });
+            if id.split('.').count() >= 3 && !id_protected(&id) && !apps.has(&name, &id) && !outcome.iter().any(|h| h.id == id) {
+                outcome.push(Past { name: name.clone(), id });
             }
         }
     }
-    hasil
+    outcome
 }
 
-/// Nama yang bisa dikenali orang, dari semua ID milik satu kelompok. Kalau produknya bermacam-macam,
-/// nama pembuatnya lebih jelas daripada salah satu produk.
-fn nama_dari_id(label: &[String]) -> String {
-    let samar = |x: &str| x.len() < 3 || UMUM.contains(&x.to_lowercase().as_str()) || TAK_JELAS.contains(&x.to_lowercase().as_str());
-    let mut produk: Vec<&str> = label.iter().filter_map(|l| l.split('.').nth(2)).filter(|x| !samar(x)).collect();
-    produk.sort_by_key(|x| x.len());
-    let p = pembuat(label.first().map_or("", |x| x));
-    let depan = produk.first().map_or(String::new(), |x| norm(x).chars().take(5).collect());
-    let bernama = produk.iter().find(|x| norm(x).contains(&norm(p)));
-    let sekeluarga = produk.first().filter(|_| produk.iter().all(|x| norm(x).starts_with(&depan)));
-    leftovers::huruf_besar(bernama.or(sekeluarga).unwrap_or(&p))
+
+
+fn name_from_id(label: &[String]) -> String {
+    let faint = |x: &str| x.len() < 3 || COMMON.contains(&x.to_lowercase().as_str()) || NO_CLEAR.contains(&x.to_lowercase().as_str());
+    let mut product: Vec<&str> = label.iter().filter_map(|l| l.split('.').nth(2)).filter(|x| !faint(x)).collect();
+    product.sort_by_key(|x| x.len());
+    let p = vendor_prefix(label.first().map_or("", |x| x));
+    let front = product.first().map_or(String::new(), |x| norm(x).chars().take(5).collect());
+    let named = product.iter().find(|x| norm(x).contains(&norm(p)));
+    let same_family = product.first().filter(|_| product.iter().all(|x| norm(x).starts_with(&front)));
+    leftovers::letter_big(named.or(same_family).unwrap_or(&p))
 }
 
-/// Folder data yang dibuat Electron, yang isinya selalu sama.
-fn milik_electron(p: &Path) -> bool {
+
+fn owned_electron(p: &Path) -> bool {
     p.join("Local Storage").is_dir() && p.join("Preferences").is_file() && ["Cookies", "Network Persistent State"].iter().any(|n| p.join(n).is_file())
 }
 
-/// Nama folder di Application Support yang dinamai menurut aplikasi, dan aplikasinya sudah tidak ada.
-fn nama_tanpa_aplikasi(cfg: &Config, apps: &AplikasiTerpasang, bukan: impl Fn(&Path) -> bool) -> Vec<String> {
-    let sisa = &cfg.aturan.sisa;
-    let ada = |daftar: &[String], n: &str| daftar.iter().any(|x| x.eq_ignore_ascii_case(n));
-    subfolder(&cfg.home.join(DENGAN_NAMA[0])).into_iter()
-        .filter(|p| ada(&sisa.nama_aplikasi, &nama(p)) || milik_electron(p))
-        .filter(|p| !apps.kenal_nama(&nama(p)) && !ada(&sisa.bukan_sisa, &nama(p)) && !bukan(p))
-        .map(|p| nama(&p))
+
+fn name_without_app(cfg: &Config, apps: &AppInstalled, not: impl Fn(&Path) -> bool) -> Vec<String> {
+    let leftover = &cfg.rule.leftover;
+    let exists = |list: &[String], n: &str| list.iter().any(|x| x.eq_ignore_ascii_case(n));
+    subfolder(&cfg.home.join(WITH_NAME[0])).into_iter()
+        .filter(|p| exists(&leftover.name_app, &name(p)) || owned_electron(p))
+        .filter(|p| !apps.known_name(&name(p)) && !exists(&leftover.not_leftover, &name(p)) && !not(p))
+        .map(|p| name(&p))
         .collect()
 }
 
-/// "balenaetcher" dan "etcher", atau "graphiql" dan "graphiqlapp".
-fn sekerabat(a: &str, b: &str) -> bool {
-    let (pendek, panjang) = if a.len() < b.len() { (a, b) } else { (b, a) };
-    pendek.len() >= 5 && (panjang.starts_with(pendek) || panjang.ends_with(pendek))
+
+fn same_vendor(a: &str, b: &str) -> bool {
+    let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };
+    short.len() >= 5 && (long.starts_with(short) || long.ends_with(short))
 }
 
-/// Tambahkan data yang hanya cocok namanya. Dipakai baru-baru ini berarti bisa jadi milik alat lain.
-fn tambah_bernama(a: &mut Aplikasi, p: &Path, cfg: &Config) {
-    let hari = umur_hari(p);
-    let baru = (hari < BARU_HARI).then(|| t!("changed {0} days ago, may belong to something else", hari));
-    match baru.or_else(|| tertahan(p, cfg)) {
-        Some(s) => a.ditahan.push((p.to_path_buf(), s)),
+
+fn add_named(a: &mut AppEntry, p: &Path, cfg: &Config) {
+    let days = age_days(p);
+    let new = (days < NEW_DAYS).then(|| t!("changed {0} days ago, may belong to something else", days));
+    match new.or_else(|| held(p, cfg)) {
+        Some(s) => a.withheld.push((p.to_path_buf(), s)),
         None => a.data.push((p.to_path_buf(), 0)),
     }
 }
 
-/// Data di home yang ID-nya tidak cocok dengan aplikasi mana pun, satu kelompok per pembuat.
-fn kelompok(cfg: &Config, apps: &AplikasiTerpasang, pernah: &[Pernah]) -> Vec<Aplikasi> {
-    let perintah: HashSet<String> = perintah_dengan_lokasi(cfg).into_iter().map(|x| x.0).collect();
-    let aktif: Vec<String> = cfg.proyek.kini().aktif.iter().map(|p| norm(&nama(p))).filter(|n| n.len() >= 5).collect();
-    let aturan = &cfg.aturan;
-    let sudah_diurus = leftovers::sudah_diurus(cfg);
-    let milik_aktif = |n: &str| aktif.iter().any(|a| norm(n).contains(a.as_str()));
-    let bukan = |id: &str| aturan.sisa.bukan_sisa.iter().any(|b| id == b || id.starts_with(&format!("{b}.")));
 
-    let mut temu: BTreeMap<String, (Vec<String>, Vec<PathBuf>)> = BTreeMap::new();
+fn group(cfg: &Config, apps: &AppInstalled, past: &[Past]) -> Vec<AppEntry> {
+    let command: HashSet<String> = command_with_location(cfg).into_iter().map(|x| x.0).collect();
+    let active: Vec<String> = cfg.project.current().active.iter().map(|p| norm(&name(p))).filter(|n| n.len() >= 5).collect();
+    let rule = &cfg.rule;
+    let already_handled = leftovers::already_handled(cfg);
+    let owned_active = |n: &str| active.iter().any(|a| norm(n).contains(a.as_str()));
+    let not = |id: &str| rule.leftover.not_leftover.iter().any(|b| id == b || id.starts_with(&format!("{b}.")));
+
+    let mut found: BTreeMap<String, (Vec<String>, Vec<PathBuf>)> = BTreeMap::new();
     for folder in folder_id(cfg) {
-        let dengan_nama = DENGAN_NAMA.iter().any(|d| folder == cfg.home.join(d));
-        for p in isi(&folder) {
-            let penuh = nama(&p);
-            let asli = label(&penuh);
-            let id = asli.to_lowercase();
+        let with_name = WITH_NAME.iter().any(|d| folder == cfg.home.join(d));
+        for p in content(&folder) {
+            let full = name(&p);
+            let pristine = label(&full);
+            let id = pristine.to_lowercase();
             let b: Vec<&str> = id.split('.').collect();
-            if b.len() < 3 || !AWALAN.contains(&b[0]) || id_dilindungi(&id) || bukan(&id) {
+            if b.len() < 3 || !PREFIX.contains(&b[0]) || id_protected(&id) || not(&id) {
                 continue;
             }
-            let kunci = if apps.kenal(&id) || apps.mirip(&id) {
-                let Some(x) = pernah.iter().find(|x| cocok_id(&id, &x.id)) else { continue };
+            let key = if apps.known(&id) || apps.similar(&id) {
+                let Some(x) = past.iter().find(|x| matches_id(&id, &x.id)) else { continue };
                 x.id.clone()
             } else {
-                b[..if VENDOR_BERSAMA.contains(&b[1]) { 3 } else { 2 }].join(".")
+                b[..if VENDOR_SHARED.contains(&b[1]) { 3 } else { 2 }].join(".")
             };
-            // alat terminal menyimpan data di folder yang sama; aplikasi proyek aktif bukan sisa
-            let milik_perintah = b.contains(&"cli") || (dengan_nama && b[1..].iter().any(|x| perintah.contains(&norm(x))));
-            if milik_perintah || milik_aktif(&id) || sudah_diurus(&p) {
+            
+            let owned_command = b.contains(&"cli") || (with_name && b[1..].iter().any(|x| command.contains(&norm(x))));
+            if owned_command || owned_active(&id) || already_handled(&p) {
                 continue;
             }
-            let k = temu.entry(kunci).or_default();
-            k.0.push(asli.to_string());
+            let k = found.entry(key).or_default();
+            k.0.push(pristine.to_string());
             k.1.push(p);
         }
     }
 
-    let mut bernama = bernama(cfg);
-    let titik = subfolder(&cfg.home).into_iter().filter(|p| nama(p).starts_with('.') && !perintah.contains(&norm(&nama(p))));
-    bernama.extend(subfolder(&cfg.home.join(PENGATURAN)).into_iter().chain(titik).map(|p| (p.clone(), norm(&nama(&p)))));
-    let mut hasil: Vec<Aplikasi> = Vec::new();
-    let mut produk: Vec<Vec<String>> = Vec::new(); // sejajar dengan `hasil`
-    for (kunci, (mut label, mut data)) in temu {
+    let mut named = named(cfg);
+    let point = subfolder(&cfg.home).into_iter().filter(|p| name(p).starts_with('.') && !command.contains(&norm(&name(p))));
+    named.extend(subfolder(&cfg.home.join(PREFERENCES)).into_iter().chain(point).map(|p| (p.clone(), norm(&name(&p)))));
+    let mut outcome: Vec<AppEntry> = Vec::new();
+    let mut product: Vec<Vec<String>> = Vec::new(); 
+    for (key, (mut label, mut data)) in found {
         label.sort_by_key(|l| (l.split('.').count(), l.len()));
-        let tercatat = pernah.iter().find(|x| x.id == kunci).or_else(|| pernah.iter().find(|x| vendor(&x.id) == kunci));
-        let dari_id = nama_dari_id(&label);
-        let nama_app = tercatat.map_or(dari_id.clone(), |x| x.nama.clone());
-        let sebutan: Vec<String> = [&nama_app, &dari_id, pembuat(&kunci)].map(norm).into_iter().filter(|n| n.len() >= 4).collect();
-        produk.push(label.iter().filter_map(|l| l.split('.').nth(2)).map(norm).chain(sebutan.iter().cloned()).collect());
-        let mut a = bekas(cfg, nama_app, &kunci, label.swap_remove(0));
-        // yang hanya cocok namanya bisa milik alat lain: dipakai baru-baru ini berarti bukan sisa, dan
-        // untuk pembuat yang masih punya aplikasi di sini namanya saja tidak cukup
-        let satu_pembuat = kunci.split('.').count() == 2;
-        for (p, _) in bernama.iter().filter(|(p, n)| satu_pembuat && sebutan.contains(n) && !apps.kenal(n) && !data.contains(p)) {
-            tambah_bernama(&mut a, p, cfg);
+        let recorded = past.iter().find(|x| x.id == key).or_else(|| past.iter().find(|x| vendor(&x.id) == key));
+        let from_id = name_from_id(&label);
+        let name_app = recorded.map_or(from_id.clone(), |x| x.name.clone());
+        let aliases: Vec<String> = [&name_app, &from_id, vendor_prefix(&key)].map(norm).into_iter().filter(|n| n.len() >= 4).collect();
+        product.push(label.iter().filter_map(|l| l.split('.').nth(2)).map(norm).chain(aliases.iter().cloned()).collect());
+        let mut a = leftover(cfg, name_app, &key, label.swap_remove(0));
+        
+        
+        let one_vendor = key.split('.').count() == 2;
+        for (p, _) in named.iter().filter(|(p, n)| one_vendor && aliases.contains(n) && !apps.known(n) && !data.contains(p)) {
+            add_named(&mut a, p, cfg);
         }
         data.sort();
-        if kunci == "com.example" {
-            a.catatan = Some(t!("com.example is the default ID of apps you build yourself. Check them first."));
+        if key == "com.example" {
+            a.note = Some(t!("com.example is the default ID of apps you build yourself. Check them first."));
         }
         for p in data {
-            match tertahan(&p, cfg) {
-                Some(s) => a.ditahan.push((p, s)),
+            match held(&p, cfg) {
+                Some(s) => a.withheld.push((p, s)),
                 None => a.data.push((p, 0)),
             }
         }
         a.data.sort();
-        hasil.push(a);
+        outcome.push(a);
     }
 
-    let bukan = |p: &Path| perintah.contains(&norm(&nama(p))) || milik_aktif(&nama(p)) || sudah_diurus(p);
-    for n in nama_tanpa_aplikasi(cfg, apps, bukan) {
-        let polos = norm(&n);
-        let milik = |a: &Aplikasi, p: &Path| a.data.iter().map(|d| &d.0).chain(a.ditahan.iter().map(|d| &d.0)).any(|x| x == p);
-        let baru: Vec<&PathBuf> = bernama.iter().filter(|(p, x)| *x == polos && !hasil.iter().any(|a| milik(a, p))).map(|x| &x.0).collect();
-        if let Some(i) = produk.iter().position(|d| d.iter().any(|x| sekerabat(x, &polos))) {
-            baru.iter().for_each(|p| tambah_bernama(&mut hasil[i], p, cfg));
-            hasil[i].data.sort();
-            if norm(&hasil[i].nama) == polos {
-                hasil[i].nama = n; // ejaan aslinya: "LibreOffice", bukan "Libreoffice"
+    let not = |p: &Path| command.contains(&norm(&name(p))) || owned_active(&name(p)) || already_handled(p);
+    for n in name_without_app(cfg, apps, not) {
+        let plain = norm(&n);
+        let owned = |a: &AppEntry, p: &Path| a.data.iter().map(|d| &d.0).chain(a.withheld.iter().map(|d| &d.0)).any(|x| x == p);
+        let new: Vec<&PathBuf> = named.iter().filter(|(p, x)| *x == plain && !outcome.iter().any(|a| owned(a, p))).map(|x| &x.0).collect();
+        if let Some(i) = product.iter().position(|d| d.iter().any(|x| same_vendor(x, &plain))) {
+            new.iter().for_each(|p| add_named(&mut outcome[i], p, cfg));
+            outcome[i].data.sort();
+            if norm(&outcome[i].name) == plain {
+                outcome[i].name = n; 
             }
             continue;
         }
-        let mut a = bekas(cfg, n.clone(), &polos, n);
-        baru.iter().for_each(|p| tambah_bernama(&mut a, p, cfg));
-        // semuanya baru dipakai: aplikasinya mungkin ada di tempat lain
+        let mut a = leftover(cfg, n.clone(), &plain, n);
+        new.iter().for_each(|p| add_named(&mut a, p, cfg));
+        
         if !a.data.is_empty() {
-            a.catatan = Some(t!("Found by its folder name. It may hold your own files or settings."));
-            hasil.push(a);
+            a.note = Some(t!("Found by its folder name. It may hold your own files or settings."));
+            outcome.push(a);
         }
     }
-    hasil
+    outcome
 }
 
-/// Path-nya sengaja tidak ada; hanya dipakai sebagai penanda.
-fn bekas(cfg: &Config, nama: String, kunci: &str, id: String) -> Aplikasi {
-    Aplikasi { nama, path: cfg.folder_aplikasi[0].join(format!("{kunci}.app")), id, bekas: true, ..Default::default() }
+
+fn leftover(cfg: &Config, name: String, key: &str, id: String) -> AppEntry {
+    AppEntry { name, path: cfg.folder_app[0].join(format!("{key}.app")), id, leftover: true, ..Default::default() }
 }
 
-/// Sisa di folder sistem, termasuk milik aplikasi yang hanya diketahui dari catatan instalasi.
-pub fn root(cfg: &Config) -> Vec<SisaRoot> {
-    if !cfg.mac_asli {
+
+pub fn root(cfg: &Config) -> Vec<LeftoverRoot> {
+    if !cfg.mac_pristine {
         return vec![];
     }
-    let apps = AplikasiTerpasang::baru(&cfg.folder_aplikasi);
-    let pernah = pernah_dipasang(cfg, &apps);
-    let semua = kelompok(cfg, &apps, &pernah).into_iter().map(|a| (a.nama, a.id)).chain(pernah.into_iter().map(|x| (x.nama, x.id)));
-    // nama yang pendek atau umum bisa salah orang
-    let mut nama: Vec<String> = semua.flat_map(|(n, id)| [norm(&n), norm(pembuat(&id))]).collect();
-    nama.retain(|n| n.len() >= 5 && !UMUM.contains(&n.as_str()) && !apps.kenal(n));
-    nama.sort();
-    nama.dedup();
-    leftovers::pindai_root(&apps, &nama, &cfg.kecuali)
+    let apps = AppInstalled::new(&cfg.folder_app);
+    let past = past_installed(cfg, &apps);
+    let all = group(cfg, &apps, &past).into_iter().map(|a| (a.name, a.id)).chain(past.into_iter().map(|x| (x.name, x.id)));
+    
+    let mut name: Vec<String> = all.flat_map(|(n, id)| [norm(&n), norm(vendor_prefix(&id))]).collect();
+    name.retain(|n| n.len() >= 5 && !COMMON.contains(&n.as_str()) && !apps.known(n));
+    name.sort();
+    name.dedup();
+    leftovers::scan_root(&apps, &name, &cfg.except)
 }
 
-/// Aplikasi yang sudah tidak ada tetapi datanya masih tersisa. Ukurannya belum dihitung.
-/// Sisa di folder sistem ikut aplikasinya, dan yang tidak dikenali punya barisnya sendiri.
-pub fn hilang(cfg: &Config, root: &[SisaRoot]) -> Vec<Aplikasi> {
-    let apps = AplikasiTerpasang::baru(&cfg.folder_aplikasi);
-    let pernah = pernah_dipasang(cfg, &apps);
-    let mut hasil = kelompok(cfg, &apps, &pernah);
-    // symlink putus di /usr/local/bin bukan milik satu aplikasi, jadi tetap di halaman Needs root saja
-    for r in root.iter().filter(|r| r.isi.iter().any(|i| i.cara != Cara::Hapus)) {
-        let n = norm(&r.nama);
-        let cocok = |nama: &str, id: &str| [norm(nama), norm(pembuat(id))].iter().any(|x| *x == n || (x.len() >= 5 && n.starts_with(x.as_str())));
-        let x = hasil.iter().position(|a| cocok(&a.nama, &a.id)).unwrap_or_else(|| {
-            hasil.push(match pernah.iter().find(|x| cocok(&x.nama, &x.id)) {
-                Some(x) => bekas(cfg, x.nama.clone(), &vendor(&x.id), x.id.clone()),
-                None => bekas(cfg, r.nama.clone(), &n, r.nama.clone()),
+
+
+pub fn gone(cfg: &Config, root: &[LeftoverRoot]) -> Vec<AppEntry> {
+    let apps = AppInstalled::new(&cfg.folder_app);
+    let past = past_installed(cfg, &apps);
+    let mut outcome = group(cfg, &apps, &past);
+    
+    for r in root.iter().filter(|r| r.content.iter().any(|i| i.method != Method::Delete)) {
+        let n = norm(&r.name);
+        let matches = |name: &str, id: &str| [norm(name), norm(vendor_prefix(id))].iter().any(|x| *x == n || (x.len() >= 5 && n.starts_with(x.as_str())));
+        let x = outcome.iter().position(|a| matches(&a.name, &a.id)).unwrap_or_else(|| {
+            outcome.push(match past.iter().find(|x| matches(&x.name, &x.id)) {
+                Some(x) => leftover(cfg, x.name.clone(), &vendor(&x.id), x.id.clone()),
+                None => leftover(cfg, r.name.clone(), &n, r.name.clone()),
             });
-            hasil.len() - 1
+            outcome.len() - 1
         });
-        hasil[x].root.push(r.clone());
+        outcome[x].root.push(r.clone());
     }
-    hasil.sort_by_key(|a| a.nama.to_lowercase());
-    hasil
+    outcome.sort_by_key(|a| a.name.to_lowercase());
+    outcome
 }

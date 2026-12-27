@@ -1,122 +1,122 @@
-//! Daftar item satu grup atau satu jenis proyek.
+
 use super::*;
 
-impl Jendela {
-    pub(in crate::ui) fn rincian(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
-        let k = self.pusat.lihat();
-        let mut isi: Vec<(&Id, &Item)> = k.items.iter().filter(|(id, i)| self.tampil(**id, i)).collect();
-        if isi.is_empty() && self.layar == Layar::Besar && self.filter_file.aktif() {
-            return self.kosong_filter(p);
+impl AppWindow {
+    pub(in crate::ui) fn detail(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let k = self.hub.view();
+        let mut content: Vec<(&Id, &Item)> = k.items.iter().filter(|(id, i)| self.shown(**id, i)).collect();
+        if content.is_empty() && self.screen == Screen::Big && self.filter_file.active() {
+            return self.empty_filter(p);
         }
-        if isi.is_empty() {
-            return self.tanpa_hasil(p, &k, cx);
+        if content.is_empty() {
+            return self.without_outcome(p, &k, cx);
         }
-        let bagian = |i: &Item| (i.level == Level::Catatan, i.dipakai.is_some(), i.level, i.terkunci, i.diabaikan, i.berisiko, i.kategori == Kategori::Active);
-        if self.layar == Layar::Besar {
-            self.filter_file.urut_file(&mut isi);
+        let part = |i: &Item| (i.level == Level::Note, i.used.is_some(), i.level, i.locked, i.ignored, i.at_risk, i.category == Category::Active);
+        if self.screen == Screen::Big {
+            self.filter_file.sort_file(&mut content);
         } else {
-            isi.sort_by_key(|(id, i)| (bagian(i), std::cmp::Reverse(i.ukuran), **id));
+            content.sort_by_key(|(id, i)| (part(i), std::cmp::Reverse(i.size), **id));
         }
-        let urutan: Arc<[Id]> = isi.iter().filter(|(_, i)| i.bisa()).map(|(id, _)| **id).collect();
-        let kecuali = self.pusat.cfg.kecuali.daftar();
-        let proyek = self.proyek_terbuka().is_some();
-        let mut d = div().flex().flex_col().when(proyek, |d| d.child(self.rekap_proyek(p, &isi)).child(self.alasan_git(p, k.boleh_atur_folder(), cx)).child(self.perintah_proyek(p, cx)));
+        let order: Arc<[Id]> = content.iter().filter(|(_, i)| i.can()).map(|(id, _)| **id).collect();
+        let except = self.hub.cfg.except.list();
+        let project = self.project_open().is_some();
+        let mut d = div().flex().flex_col().when(project, |d| d.child(self.recap_project(p, &content)).child(self.reason_git(p, k.allowed_set_folder(), cx)).child(self.command_project(p, cx)));
         let mut level = None;
-        for (id, i) in isi {
-            if level != Some(bagian(i)) {
-                level = Some(bagian(i));
-                let (judul, tulisan) = match i.level {
-                    _ if i.dipakai.is_some() => (t!("In use, quit the app first"), p.kuning),
-                    _ if i.terkunci => (t!("Blocked by macOS"), p.kuning),
-                    _ if i.diabaikan => (t!("Ignored, not scanned"), p.redup),
-                    _ if i.berisiko => (t!("Review local work before removing these projects"), p.galat),
-                    Level::Aman => (t!("Safe, rebuilt automatically"), p.hijau),
-                    Level::Tinjau if i.kategori == Kategori::Active => (t!("In active projects, needs your review"), p.kuning),
-                    Level::Tinjau => (t!("Needs your review"), p.kuning),
-                    Level::Catatan if i.kategori == Kategori::Active => (t!("In active projects, protected"), p.redup),
-                    Level::Catatan if i.kategori == Kategori::Project => (t!("Protected, cannot be selected"), p.redup),
-                    Level::Catatan => (t!("Information only, cannot be selected"), p.redup),
+        for (id, i) in content {
+            if level != Some(part(i)) {
+                level = Some(part(i));
+                let (title, text) = match i.level {
+                    _ if i.used.is_some() => (t!("In use, quit the app first"), p.yellow),
+                    _ if i.locked => (t!("Blocked by macOS"), p.yellow),
+                    _ if i.ignored => (t!("Ignored, not scanned"), p.dim),
+                    _ if i.at_risk => (t!("Review local work before removing these projects"), p.error),
+                    Level::Safe => (t!("Safe, rebuilt automatically"), p.green),
+                    Level::Review if i.category == Category::Active => (t!("In active projects, needs your review"), p.yellow),
+                    Level::Review => (t!("Needs your review"), p.yellow),
+                    Level::Note if i.category == Category::Active => (t!("In active projects, protected"), p.dim),
+                    Level::Note if i.category == Category::Project => (t!("Protected, cannot be selected"), p.dim),
+                    Level::Note => (t!("Information only, cannot be selected"), p.dim),
                 };
-                d = d.child(components::judul_bagian(tulisan, judul.to_string()));
+                d = d.child(components::title_part(text, title.to_string()));
             }
-            let (id, bisa, lokasi, sorot) = (*id, i.bisa(), i.path.clone(), p.sorot);
-            let boleh_kecuali = i.level != Level::Catatan || kecuali.contains(&i.path);
-            let dicentang = if self.dipilih.contains(&id) { "✓" } else { "" };
-            let ket = if i.terakhir.is_empty() || i.diabaikan || i.terkunci { i.alasan.to_string() } else { format!("{} ({})", i.alasan, i.terakhir) };
-            let ket = if proyek {
-                let jenis = if i.dependensi { t!("Dependencies") } else { t!("Build output") };
-                format!("{jenis} · {} · {ket}", i.jenis)
-            } else { ket };
-            let folder = self.layar == Layar::Besar && i.folder;
-            // alasan proyek berisiko sudah menyebutnya, dan di Big files sama untuk semua baris
-            let dampak = jelaskan([i]).filter(|_| i.level != Level::Catatan && !i.berisiko && i.kategori != Kategori::Besar);
+            let (id, can, location, highlight) = (*id, i.can(), i.path.clone(), p.highlight);
+            let allowed_except = i.level != Level::Note || except.contains(&i.path);
+            let checked = if self.chosen.contains(&id) { "✓" } else { "" };
+            let desc = if i.last.is_empty() || i.ignored || i.locked { i.reason.to_string() } else { format!("{} ({})", i.reason, i.last) };
+            let desc = if project {
+                let kind = if i.dependency { t!("Dependencies") } else { t!("Build output") };
+                format!("{kind} · {} · {desc}", i.kind)
+            } else { desc };
+            let folder = self.screen == Screen::Big && i.folder;
+            
+            let impact = explain([i]).filter(|_| i.level != Level::Note && !i.at_risk && i.category != Category::Big);
             d = d.child(
-                div().id(("item", id as usize)).group(BARIS).flex().items_center().gap_3().px_3().py(px(6.)).rounded_lg()
-                    .menu_path(&lokasi, boleh_kecuali, cx)
-                    .when(bisa, |d| {
-                        let urutan = urutan.clone();
-                        d.cursor_pointer().tab_index(0).hover(move |s| s.bg(sorot)).fokus(p, move |s| s.bg(sorot)).on_click(cx.listener(move |s, ev: &ClickEvent, _, cx| {
-                            selection::pilih(&mut s.dipilih, &mut s.patokan.item, &urutan, &id, ev.modifiers());
-                            s.pilihan_berubah(cx);
+                div().id(("item", id as usize)).group(ROW).flex().items_center().gap_3().px_3().py(px(6.)).rounded_lg()
+                    .menu_path(&location, allowed_except, cx)
+                    .when(can, |d| {
+                        let order = order.clone();
+                        d.cursor_pointer().tab_index(0).hover(move |s| s.bg(highlight)).focus_ring(p, move |s| s.bg(highlight)).on_click(cx.listener(move |s, ev: &ClickEvent, _, cx| {
+                            selection::select(&mut s.chosen, &mut s.anchor.item, &order, &id, ev.modifiers());
+                            s.selection_changed(cx);
                         }))
                     })
-                    .child(div().flex_none().size(px(15.)).when(bisa, |d| d.child(components::kotak(p, dicentang))))
+                    .child(div().flex_none().size(px(15.)).when(can, |d| d.child(components::box_(p, checked))))
                     .child(
-                        div().flex_1().min_w_0().text_sm().text_color(p.redup)
-                            .when(folder, |d| d.child(div().text_color(p.kuning).font_weight(FontWeight::SEMIBOLD).child(t!("Entire folder").to_string())))
-                            .child(components::path(p, self.pusat.cfg.singkat(&i.path)))
-                            .child(div().keterangan().when(i.berisiko, |d| d.text_color(p.galat)).child(ket))
-                            .children(dampak.map(|(teks, berisiko)| {
-                                div().debug_selector(move || format!("dampak-{id}")).keterangan().when(berisiko, |d| d.text_color(p.kuning)).child(teks.to_string())
+                        div().flex_1().min_w_0().text_sm().text_color(p.dim)
+                            .when(folder, |d| d.child(div().text_color(p.yellow).font_weight(FontWeight::SEMIBOLD).child(t!("Entire folder").to_string())))
+                            .child(components::path(p, self.hub.cfg.short(&i.path)))
+                            .child(div().note().when(i.at_risk, |d| d.text_color(p.error)).child(desc))
+                            .children(impact.map(|(text, at_risk)| {
+                                div().debug_selector(move || format!("dampak-{id}")).note().when(at_risk, |d| d.text_color(p.yellow)).child(text.to_string())
                             }))
-                            .children(match (&i.dipakai, k.tertahan.get(&id)) {
-                                (Some(s), _) => Some((p.kuning, s.clone())),
-                                (None, Some(s)) => Some((p.galat, t!("Not moved: {0}", s.clone()))),
+                            .children(match (&i.used, k.held.get(&id)) {
+                                (Some(s), _) => Some((p.yellow, s.clone())),
+                                (None, Some(s)) => Some((p.error, t!("Not moved: {0}", s.clone()))),
                                 _ => None,
-                            }.map(|(warna, s)| div().keterangan().text_color(warna).child(s.to_string()))),
+                            }.map(|(color, s)| div().note().text_color(color).child(s.to_string()))),
                     )
-                    .when(boleh_kecuali, |d| {
-                        d.child(Self::kecualikan_ini(p, ("kecuali", id as usize), self.pusat.cfg.singkat(&i.path), vec![i.path.clone()], &kecuali, cx))
+                    .when(allowed_except, |d| {
+                        d.child(Self::exclude_this(p, ("except", id as usize), self.hub.cfg.short(&i.path), vec![i.path.clone()], &except, cx))
                     })
-                    .when(!i.diabaikan && !i.terkunci, |d| d.child(components::ukuran(i.ukuran)))
-                    .when(i.terkunci, |d| {
-                        let izin = components::tombol(p, ("izin", id as usize), t!("Allow..."), true);
-                        d.child(components::petunjuk(izin, t!("Open Full Disk Access in System Settings")).on_click(cx.listener(|s, _, _, cx| s.buka_izin(Izin::Disk, cx))))
+                    .when(!i.ignored && !i.locked, |d| d.child(components::size(i.size)))
+                    .when(i.locked, |d| {
+                        let permission = components::button(p, ("permission", id as usize), t!("Allow..."), true);
+                        d.child(components::hint(permission, t!("Open Full Disk Access in System Settings")).on_click(cx.listener(|s, _, _, cx| s.open_permission(Permission::Disk, cx))))
                     })
-                    .child(components::petunjuk(components::tombol(p, ("finder", id as usize), t!("Show"), true), t!("Show in Finder")).on_click(move |_, _, cx| {
+                    .child(components::hint(components::button(p, ("finder", id as usize), t!("Show"), true), t!("Show in Finder")).on_click(move |_, _, cx| {
                         cx.stop_propagation();
-                        cx.reveal_path(&lokasi);
+                        cx.reveal_path(&location);
                     })),
             );
         }
         d
     }
 
-    pub(in crate::ui) fn bilah_item(&self, p: &Palet, cx: &mut Context<Self>) -> Option<Div> {
-        let k = self.pusat.lihat();
-        if !k.items.iter().any(|(id, i)| self.tampil(*id, i) && i.bisa()) {
+    pub(in crate::ui) fn bar_item(&self, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let k = self.hub.view();
+        if !k.items.iter().any(|(id, i)| self.shown(*id, i) && i.can()) {
             return None;
         }
-        let (ids, ukuran): (Vec<Id>, Vec<u64>) = k.items.iter().filter(|(id, i)| self.tampil(**id, i) && i.bisa() && self.dipilih.contains(id)).map(|(id, i)| (*id, i.ukuran)).unzip();
+        let (ids, size): (Vec<Id>, Vec<u64>) = k.items.iter().filter(|(id, i)| self.shown(**id, i) && i.can() && self.chosen.contains(id)).map(|(id, i)| (*id, i.size)).unzip();
         let folder = ids.iter().filter(|id| k.items[id].folder).count();
-        let dampak = jelaskan(sasaran_utama(ids.iter().map(|id| &k.items[id])));
+        let impact = explain(destination_main(ids.iter().map(|id| &k.items[id])));
         drop(k);
-        let kerja = self.kerja();
-        let bisa = !ids.is_empty() && kerja.is_none();
-        let teks = if ids.is_empty() { t!("Nothing selected on this page") } else { t!("{0} selected on this page, {1}", item(ids.len()), ukuran_ui(ukuran.iter().sum())) };
-        let teks = if self.layar == Layar::Besar && folder > 0 {
-            t!("Files: {0} · Entire folders: {1} · {2} selected", ids.len() - folder, folder, ukuran_ui(ukuran.iter().sum()))
-        } else { teks };
-        // hanya yang terlihat di halaman ini, bukan pilihan di halaman lain
-        let bilah = components::bilah_dampak(p, teks, dampak);
-        if kerja == Some(Kerja::Bersihkan) {
-            return Some(bilah.child(self.tombol_berjalan(p, "menyimpan", sebutan(Kerja::Bersihkan))));
+        let job = self.job();
+        let can = !ids.is_empty() && job.is_none();
+        let text = if ids.is_empty() { t!("Nothing selected on this page") } else { t!("{0} selected on this page, {1}", item(ids.len()), size_ui(size.iter().sum())) };
+        let text = if self.screen == Screen::Big && folder > 0 {
+            t!("Files: {0} · Entire folders: {1} · {2} selected", ids.len() - folder, folder, size_ui(size.iter().sum()))
+        } else { text };
+        
+        let bar = components::bar_impact(p, text, impact);
+        if job == Some(Job::Clean) {
+            return Some(bar.child(self.button_running(p, "menyimpan", aliases(Job::Clean))));
         }
-        Some(bilah.child(components::tombol_stash(p, ids.len(), bisa).when(bisa, |d| {
+        Some(bar.child(components::button_stash(p, ids.len(), can).when(can, |d| {
             d.on_click(cx.listener(move |s, _, _, cx| {
-                s.selesai = false;
+                s.done = false;
                 let ids = ids.clone();
-                s.mulai(|x| x.bersihkan(ids), cx);
+                s.start(|x| x.clean(ids), cx);
             }))
         })))
     }

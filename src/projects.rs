@@ -1,12 +1,12 @@
-//! Folder pengembangan dan proyek yang dilindungi: gabungan `config.toml`, yang ditulis tangan dan tidak
-//! pernah diubah oleh togok, dengan pilihan dari aplikasi di `projects.json` dalam profil yang sama.
-//!
-//! Jika keduanya berbeda, yang paling ketat berlaku: aplikasi bisa menambah perlindungan, tetapi tidak
-//! bisa melepas yang tertulis di `config.toml`. Di dalam satu file, tanda yang lebih khusus yang berlaku.
+
+
+
+
+
 pub(crate) mod activity;
 pub(crate) mod rebuild;
-use crate::language::Teks;
-use crate::rules::buka;
+use crate::language::Text;
+use crate::rules::open;
 use crate::t;
 use crate::util::*;
 use serde::{Deserialize, Serialize};
@@ -15,276 +15,276 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-/// Isi `projects.json`. Path ditulis utuh atau diawali `~/`, jadi tidak bergeser saat foldernya diganti.
-/// Kolom yang salah tulis ditolak, supaya perlindungan tidak hilang tanpa terlihat.
+
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-struct Isi {
-    /// Folder induk proyek pilihan aplikasi. Kosong atau tidak ada berarti kembali ke `config.toml`.
+struct Content {
+    
     #[serde(skip_serializing_if = "Option::is_none")]
     dev_roots: Option<Vec<String>>,
-    /// Cara tulis lama dengan satu folder, tetap dibaca supaya pilihan lama tidak hilang.
+    
     #[serde(skip_serializing_if = "Option::is_none")]
     dev_root: Option<String>,
-    /// None sampai pengguna menentukan proyek mana yang masih aktif.
+    
     #[serde(skip_serializing_if = "Option::is_none")]
     active: Option<Vec<String>>,
     protected: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tanda {
-    Biasa,
-    /// Masih dikerjakan: hanya hasil build-nya yang ditawarkan, dan harus dipilih sendiri.
-    Aktif,
-    /// Tidak pernah disentuh.
-    Dilindungi,
+pub enum Mark {
+    Normal,
+    
+    InUse,
+    
+    Protected,
 }
 
-/// Yang tertulis di `config.toml`.
-pub(crate) struct Dasar {
-    pub(crate) ada: bool,
+
+pub(crate) struct Base {
+    pub(crate) exists: bool,
     pub(crate) dev_root: PathBuf,
-    pub(crate) aktif: Vec<String>,
-    pub(crate) dilindungi: Vec<String>,
+    pub(crate) active: Vec<String>,
+    pub(crate) protected: Vec<String>,
 }
 
-/// Hasil gabungan yang berlaku sekarang.
+
 #[derive(Debug)]
-pub struct Daftar {
-    /// Pilihan unik, termasuk subfolder agar tetap dipilih jika induknya dilepas.
+pub struct List {
+    
     pub dev_roots: Vec<PathBuf>,
-    pub(crate) folder_dipilih: bool,
-    pub aktif: Vec<PathBuf>,
-    /// Termasuk semua proyek aktif.
-    pub dilindungi: Vec<PathBuf>,
-    /// Proyek aktif yang hasil build-nya boleh ditawarkan.
-    pub berbuild: Vec<PathBuf>,
-    /// False jika proyek aktif belum pernah ditentukan, di `config.toml` maupun di aplikasi.
-    pub diketahui: bool,
-    // Pisahkan sumber tanda agar editor hanya mengubah pilihan dari aplikasi.
-    pub(crate) pilihan: Vec<(PathBuf, Tanda)>,
-    aturan: Vec<(PathBuf, Tanda)>,
+    pub(crate) folder_chosen: bool,
+    pub active: Vec<PathBuf>,
+    
+    pub protected: Vec<PathBuf>,
+    
+    pub has_build: Vec<PathBuf>,
+    
+    pub known: bool,
+    
+    pub(crate) selection: Vec<(PathBuf, Mark)>,
+    rule: Vec<(PathBuf, Mark)>,
 }
 
-impl Daftar {
-    /// Telusuri dari luar agar repo dan lockfile induk tetap dikenali, apa pun urutan pilihan.
-    pub(crate) fn akar_pindai(&self) -> impl Iterator<Item = &PathBuf> {
+impl List {
+    
+    pub(crate) fn root_scan(&self) -> impl Iterator<Item = &PathBuf> {
         self.dev_roots.iter().filter(|p| !self.dev_roots.iter().any(|q| q != *p && p.starts_with(q)))
     }
 
-    pub fn akar_dari(&self, p: &Path) -> Option<&Path> {
+    pub fn root_from(&self, p: &Path) -> Option<&Path> {
         self.dev_roots.iter().filter(|r| p.starts_with(r)).min_by_key(|r| r.components().count()).map(PathBuf::as_path)
     }
 
-    /// True jika path ada di salah satu folder induk.
-    pub fn di_dalam_akar(&self, p: &Path) -> bool {
+    
+    pub fn at_inside_root(&self, p: &Path) -> bool {
         self.dev_roots.iter().any(|r| p.starts_with(r))
     }
 
-    /// Folder induk yang dipilih tidak boleh ikut dipindahkan ke Stash.
-    pub(crate) fn memuat_akar(&self, p: &Path) -> bool {
-        self.dev_roots.iter().any(|r| di_dalam(r, p))
+    
+    pub(crate) fn loading_root(&self, p: &Path) -> bool {
+        self.dev_roots.iter().any(|r| at_inside(r, p))
     }
 
-    /// Batas dari config.toml yang berlaku bagi proyek ini, termasuk dari induknya.
-    pub(crate) fn batas(&self, path: &Path) -> Tanda {
-        self.aturan.iter().filter(|(p, _)| di_dalam(path, p))
-            .max_by_key(|(p, _)| p.components().count()).map_or(Tanda::Biasa, |(_, t)| *t)
+    
+    pub(crate) fn limit(&self, path: &Path) -> Mark {
+        self.rule.iter().filter(|(p, _)| at_inside(path, p))
+            .max_by_key(|(p, _)| p.components().count()).map_or(Mark::Normal, |(_, t)| *t)
     }
 
-    /// True jika path berada di proyek aktif dan tidak ada perlindungan yang lebih khusus untuknya.
-    pub fn boleh_build(&self, p: &Path) -> bool {
-        let aktif: Vec<_> = self.berbuild.iter().filter(|a| di_dalam(p, a)).collect();
-        !aktif.is_empty() && self.dilindungi.iter().filter(|l| di_dalam(p, l)).all(|l| aktif.iter().any(|a| di_dalam(a, l)))
+    
+    pub fn allowed_build(&self, p: &Path) -> bool {
+        let active: Vec<_> = self.has_build.iter().filter(|a| at_inside(p, a)).collect();
+        !active.is_empty() && self.protected.iter().filter(|l| at_inside(p, l)).all(|l| active.iter().any(|a| at_inside(a, l)))
     }
 }
 
-pub struct Proyek {
+pub struct Project {
     home: PathBuf,
     file: PathBuf,
-    dasar: Dasar,
-    kini: RwLock<Arc<Daftar>>,
-    menulis: Mutex<()>,
+    base: Base,
+    current: RwLock<Arc<List>>,
+    writing: Mutex<()>,
 }
 
-impl Proyek {
-    pub(crate) fn muat(home: &Path, dasar: Dasar) -> Result<Self, String> {
+impl Project {
+    pub(crate) fn load(home: &Path, base: Base) -> Result<Self, String> {
         let file = home.join(crate::channel::DATA_DIR).join("projects.json");
-        let kini = baca(&file).and_then(|i| gabung(home, &dasar, &i).map_err(|e| format!("{}: {e}", file.display())))?;
-        Ok(Self { home: home.to_path_buf(), file, dasar, kini: RwLock::new(Arc::new(kini)), menulis: Mutex::default() })
+        let current = read(&file).and_then(|i| merge(home, &base, &i).map_err(|e| format!("{}: {e}", file.display())))?;
+        Ok(Self { home: home.to_path_buf(), file, base, current: RwLock::new(Arc::new(current)), writing: Mutex::default() })
     }
 
-    /// Salinan yang berlaku saat ini. Ambil lagi setiap kali menilai, karena bisa berubah selagi aplikasi terbuka.
-    pub fn kini(&self) -> Arc<Daftar> {
-        self.kini.read().unwrap_or_else(PoisonError::into_inner).clone()
+    
+    pub fn current(&self) -> Arc<List> {
+        self.current.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// Folder dari config.toml atau hasil deteksi sebelum pilihan pengguna.
-    pub fn folder_dasar(&self) -> &Path {
-        &self.dasar.dev_root
+    
+    pub fn folder_base(&self) -> &Path {
+        &self.base.dev_root
     }
 
     pub fn file(&self) -> &Path {
         &self.file
     }
 
-    /// Ganti daftar folder induk proyek. Daftar kosong kembali ke `config.toml`, atau ke folder yang terdeteksi.
-    pub fn atur_folder(&self, folder: &[&Path]) -> Result<(), Teks> {
-        let mut tulisan = Vec::new();
+    
+    pub fn set_folder(&self, folder: &[&Path]) -> Result<(), Text> {
+        let mut text = Vec::new();
         for p in folder {
-            let s = self.tulisan(p)?;
-            if !tulisan.contains(&s) { tulisan.push(s); }
+            let s = self.text(p)?;
+            if !text.contains(&s) { text.push(s); }
         }
-        self.ubah(|i| {
-            i.dev_root = None; // cara tulis lama tidak dipakai lagi
-            i.dev_roots = (!tulisan.is_empty()).then_some(tulisan);
+        self.change(|i| {
+            i.dev_root = None; 
+            i.dev_roots = (!text.is_empty()).then_some(text);
         })
     }
 
-    /// Tandai beberapa proyek sekaligus. Daftar kosong berarti pengguna sudah menjawab: tidak ada yang aktif.
-    pub fn tandai(&self, daftar: &[(PathBuf, Tanda)]) -> Result<(), Teks> {
-        let baru = daftar.iter().map(|(p, t)| Ok((nyata(p), self.tulisan(p)?, *t))).collect::<Result<Vec<_>, Teks>>()?;
-        self.ubah(|i| {
-            let aktif = i.active.get_or_insert_default();
-            for (asli, tulisan, tanda) in baru {
-                for d in [&mut *aktif, &mut i.protected] {
-                    d.retain(|s| !urai(&self.home, s).is_ok_and(|x| sama(&nyata(&x), &asli)));
+    
+    pub fn mark(&self, list: &[(PathBuf, Mark)]) -> Result<(), Text> {
+        let new = list.iter().map(|(p, t)| Ok((real(p), self.text(p)?, *t))).collect::<Result<Vec<_>, Text>>()?;
+        self.change(|i| {
+            let active = i.active.get_or_insert_default();
+            for (pristine, text, mark) in new {
+                for d in [&mut *active, &mut i.protected] {
+                    d.retain(|s| !parse(&self.home, s).is_ok_and(|x| same(&real(&x), &pristine)));
                 }
-                match tanda {
-                    Tanda::Biasa => {}
-                    Tanda::Aktif => aktif.push(tulisan),
-                    Tanda::Dilindungi => i.protected.push(tulisan),
+                match mark {
+                    Mark::Normal => {}
+                    Mark::InUse => active.push(text),
+                    Mark::Protected => i.protected.push(text),
                 }
             }
         })
     }
 
-    fn tulisan(&self, p: &Path) -> Result<String, Teks> {
+    fn text(&self, p: &Path) -> Result<String, Text> {
         let s = match p.strip_prefix(&self.home) {
             Ok(x) if !x.as_os_str().is_empty() => Path::new("~").join(x),
             _ => p.to_path_buf(),
         };
         let s = s.to_str().ok_or_else(|| t!("the folder name cannot be saved: {0}", p.display().to_string()))?;
-        urai(&self.home, s).map(|_| s.to_string())
+        parse(&self.home, s).map(|_| s.to_string())
     }
 
-    /// Filenya dibaca ulang dulu, karena bisa diubah dengan editor atau dari jendela lain. Yang tidak sah
-    /// atau gagal disimpan tidak berlaku, dan file yang tidak terbaca tidak ditimpa.
-    fn ubah(&self, f: impl FnOnce(&mut Isi)) -> Result<(), Teks> {
-        let _tunggu = self.menulis.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut isi = baca(&self.file)?;
-        f(&mut isi);
-        let baru = gabung(&self.home, &self.dasar, &isi)?;
-        self.simpan(&isi).map_err(|e| t!("could not save the projects: {0}", e.to_string()))?;
-        *self.kini.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(baru);
+    
+    
+    fn change(&self, f: impl FnOnce(&mut Content)) -> Result<(), Text> {
+        let _wait = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut content = read(&self.file)?;
+        f(&mut content);
+        let new = merge(&self.home, &self.base, &content)?;
+        self.save(&content).map_err(|e| t!("could not save the projects: {0}", e.to_string()))?;
+        *self.current.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(new);
         Ok(())
     }
 
-    fn simpan(&self, isi: &Isi) -> io::Result<()> {
+    fn save(&self, content: &Content) -> io::Result<()> {
         fs::create_dir_all(self.file.parent().unwrap_or(&self.home))?;
         let tmp = self.file.with_extension("tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(isi)?)?;
+        fs::write(&tmp, serde_json::to_vec_pretty(content)?)?;
         fs::rename(tmp, &self.file)
     }
 }
 
-fn baca(file: &Path) -> Result<Isi, String> {
+fn read(file: &Path) -> Result<Content, String> {
     match fs::read(file) {
         Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{}: {e}", file.display())),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Isi::default()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Content::default()),
         Err(e) => Err(format!("{}: {e}", file.display())),
     }
 }
 
-fn urai(home: &Path, s: &str) -> Result<PathBuf, Teks> {
-    let p = if s.starts_with('/') { Some(PathBuf::from(s)).filter(|p| !ada_titik_dua(p)) } else { buka(home, s) };
+fn parse(home: &Path, s: &str) -> Result<PathBuf, Text> {
+    let p = if s.starts_with('/') { Some(PathBuf::from(s)).filter(|p| !exists_point_two(p)) } else { open(home, s) };
     p.ok_or_else(|| t!("the path must start with ~/ or /: {0}", s))
 }
 
-fn sama(a: &Path, b: &Path) -> bool {
-    di_dalam(a, b) && di_dalam(b, a)
+fn same(a: &Path, b: &Path) -> bool {
+    at_inside(a, b) && at_inside(b, a)
 }
 
-/// Syarat yang berlaku untuk semua `dev_root`, termasuk yang ditulis di `config.toml`.
-pub(crate) fn periksa_dev_root(home: &Path, asli: &Path) -> Result<(), Teks> {
-    if [".togok", ".togok-dev"].iter().any(|d| di_dalam(asli, &nyata(&home.join(d)))) {
+
+pub(crate) fn check_dev_root(home: &Path, pristine: &Path) -> Result<(), Text> {
+    if [".togok", ".togok-dev"].iter().any(|d| at_inside(pristine, &real(&home.join(d)))) {
         return Err(t!("dev_root cannot be inside Togok data"));
     }
-    if di_dalam(home, asli) {
+    if at_inside(home, pristine) {
         return Err(t!("dev_root cannot be the home folder or its parent"));
     }
     Ok(())
 }
 
-/// Di dalam `dev_root` daftar folder terlarang tidak berlaku, jadi pilihan dari aplikasi dibatasi lebih ketat.
-/// Tempat lain masih bisa ditulis sendiri di `config.toml`.
-fn periksa_pilihan(home: &Path, asli: &Path) -> Result<(), Teks> {
-    periksa_dev_root(home, asli)?;
-    let sah = match asli.strip_prefix(home) {
+
+
+fn check_selection(home: &Path, pristine: &Path) -> Result<(), Text> {
+    check_dev_root(home, pristine)?;
+    let valid = match pristine.strip_prefix(home) {
         Ok(x) => x.components().next().is_some_and(|c| {
             let c = c.as_os_str().to_string_lossy();
             !c.starts_with('.') && !["Library", "Applications", "Movies", "Music", "Pictures"].iter().any(|x| c.eq_ignore_ascii_case(x))
         }),
-        Err(_) => asli.strip_prefix("/Volumes").is_ok_and(|x| matches!(x.components().next(), Some(Component::Normal(_)))),
+        Err(_) => pristine.strip_prefix("/Volumes").is_ok_and(|x| matches!(x.components().next(), Some(Component::Normal(_)))),
     };
-    if sah { Ok(()) } else { Err(t!("choose a projects folder in your home folder or on another disk, outside app data and media folders")) }
+    if valid { Ok(()) } else { Err(t!("choose a projects folder in your home folder or on another disk, outside app data and media folders")) }
 }
 
-/// True jika proyek aktif ini dilindungi sepenuhnya oleh file yang satunya.
-fn terkunci(a: &Path, lindung: &[PathBuf], aktif: &[PathBuf]) -> bool {
-    lindung.iter().any(|l| di_dalam(a, l) && !aktif.iter().any(|x| di_dalam(a, x) && di_dalam(x, l)))
+
+fn locked(a: &Path, protect: &[PathBuf], active: &[PathBuf]) -> bool {
+    protect.iter().any(|l| at_inside(a, l) && !active.iter().any(|x| at_inside(a, x) && at_inside(x, l)))
 }
 
-fn gabung(home: &Path, dasar: &Dasar, isi: &Isi) -> Result<Daftar, Teks> {
-    let lokasi = isi.dev_roots.as_deref().unwrap_or(isi.dev_root.as_slice());
+fn merge(home: &Path, base: &Base, content: &Content) -> Result<List, Text> {
+    let location = content.dev_roots.as_deref().unwrap_or(content.dev_root.as_slice());
     let mut dev_roots = Vec::new();
-    for s in lokasi {
-        let p = nyata(&urai(home, s)?);
-        // Lokasi khusus dari config.toml boleh dipertahankan saat menambah folder lain.
-        if p != dasar.dev_root { periksa_pilihan(home, &p)?; }
+    for s in location {
+        let p = real(&parse(home, s)?);
+        
+        if p != base.dev_root { check_selection(home, &p)?; }
         if !dev_roots.contains(&p) { dev_roots.push(p); }
     }
-    if dev_roots.is_empty() { dev_roots.push(dasar.dev_root.clone()); }
-    // Proyek di config.toml relatif terhadap dev_root miliknya sendiri, jadi tetap dilindungi setelah foldernya
-    // diganti. Yang bernama sama di folder baru ikut dilindungi.
-    let dari_config = |d: &[String]| -> Vec<PathBuf> {
-        let baru = dev_roots.iter().flat_map(|r| d.iter().map(|s| r.join(s))).filter(|p| p.exists());
-        unik(d.iter().map(|s| dasar.dev_root.join(s)).chain(baru).map(|p| nyata(&p)))
+    if dev_roots.is_empty() { dev_roots.push(base.dev_root.clone()); }
+    
+    
+    let from_config = |d: &[String]| -> Vec<PathBuf> {
+        let new = dev_roots.iter().flat_map(|r| d.iter().map(|s| r.join(s))).filter(|p| p.exists());
+        unique(d.iter().map(|s| base.dev_root.join(s)).chain(new).map(|p| real(&p)))
     };
-    let dari_aplikasi = |d: &[String]| d.iter().map(|s| urai(home, s).map(|p| nyata(&p))).collect::<Result<Vec<_>, _>>();
-    let (c_aktif, c_lindung) = (dari_config(&dasar.aktif), dari_config(&dasar.dilindungi));
-    let (a_aktif, a_lindung) = (dari_aplikasi(isi.active.as_deref().unwrap_or_default())?, dari_aplikasi(&isi.protected)?);
+    let from_app = |d: &[String]| d.iter().map(|s| parse(home, s).map(|p| real(&p))).collect::<Result<Vec<_>, _>>();
+    let (c_active, c_protect) = (from_config(&base.active), from_config(&base.protected));
+    let (a_active, a_protect) = (from_app(content.active.as_deref().unwrap_or_default())?, from_app(&content.protected)?);
 
-    let berbuild = c_aktif.iter().filter(|a| !terkunci(a, &a_lindung, &a_aktif))
-        .chain(a_aktif.iter().filter(|a| !terkunci(a, &c_lindung, &c_aktif)))
+    let has_build = c_active.iter().filter(|a| !locked(a, &a_protect, &a_active))
+        .chain(a_active.iter().filter(|a| !locked(a, &c_protect, &c_active)))
         .filter(|a| dev_roots.iter().any(|r| a.starts_with(r))).cloned();
-    let berbuild = unik(berbuild);
-    let tanda = |aktif: &[PathBuf], lindung: &[PathBuf]| -> Vec<_> {
-        lindung.iter().cloned().map(|p| (p, Tanda::Dilindungi))
-            .chain(aktif.iter().cloned().map(|p| (p, Tanda::Aktif))).collect()
+    let has_build = unique(has_build);
+    let mark = |active: &[PathBuf], protect: &[PathBuf]| -> Vec<_> {
+        protect.iter().cloned().map(|p| (p, Mark::Protected))
+            .chain(active.iter().cloned().map(|p| (p, Mark::InUse))).collect()
     };
-    let pilihan = tanda(&a_aktif, &a_lindung);
-    let aturan = tanda(&c_aktif, &c_lindung);
-    let aktif = unik(c_aktif.into_iter().chain(a_aktif));
-    Ok(Daftar {
-        pilihan, aturan,
-        // proyek aktif selalu dilindungi, walau lupa ditulis di 'protected'
-        dilindungi: unik(c_lindung.into_iter().chain(a_lindung).chain(aktif.iter().cloned())),
-        diketahui: dasar.ada || isi.active.is_some(),
+    let selection = mark(&a_active, &a_protect);
+    let rule = mark(&c_active, &c_protect);
+    let active = unique(c_active.into_iter().chain(a_active));
+    Ok(List {
+        selection, rule,
+        
+        protected: unique(c_protect.into_iter().chain(a_protect).chain(active.iter().cloned())),
+        known: base.exists || content.active.is_some(),
         dev_roots,
-        folder_dipilih: !lokasi.is_empty(),
-        aktif,
-        berbuild,
+        folder_chosen: !location.is_empty(),
+        active,
+        has_build,
     })
 }
 
-fn unik(d: impl Iterator<Item = PathBuf>) -> Vec<PathBuf> {
-    let mut hasil: Vec<PathBuf> = Vec::new();
+fn unique(d: impl Iterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let mut outcome: Vec<PathBuf> = Vec::new();
     for p in d {
-        if !hasil.contains(&p) {
-            hasil.push(p);
+        if !outcome.contains(&p) {
+            outcome.push(p);
         }
     }
-    hasil
+    outcome
 }

@@ -1,6 +1,6 @@
-//! Pengaturan yang diubah dari halaman Settings, disimpan di `settings.json` dalam profil aktif.
-//! Terpisah dari `config.toml`, yang ditulis tangan dan tidak pernah diubah oleh togok.
-use crate::language::Teks;
+
+
+use crate::language::Text;
 use crate::t;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -8,105 +8,105 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-/// Batas Big files yang ditawarkan di halaman Settings.
-pub const PILIHAN_MB: [u64; 6] = [100, 250, 500, 1024, 2048, 5120];
-/// Yang hanya ada setelah togok dipakai. `config.toml` tidak termasuk: --init membuatnya sebelum aplikasi dibuka.
-const JEJAK: [&str; 4] = ["history.jsonl", "stash", "karantina", "exclude"];
-/// Di bawah ini daftarnya terlalu panjang untuk berguna.
-const TERKECIL_MB: u64 = 50;
+
+pub const SELECTION_MB: [u64; 6] = [100, 250, 500, 1024, 2048, 5120];
+
+const TRACE: [&str; 4] = ["history.jsonl", "stash", "karantina", "exclude"];
+
+const SMALLEST_MB: u64 = 50;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
-struct Isi {
+struct Content {
     big_file_mb: u64,
     check_updates: bool,
     welcome_done: bool,
     first_scan_pending: bool,
 }
 
-impl Default for Isi {
+impl Default for Content {
     fn default() -> Self {
-        // settings.json yang belum mencatat sambutan berasal dari versi lama, jadi profilnya sudah dipakai
+        
         Self { big_file_mb: 1024, check_updates: true, welcome_done: true, first_scan_pending: false }
     }
 }
 
-pub struct Setelan {
+pub struct Settings {
     file: PathBuf,
-    isi: Mutex<Isi>,
+    content: Mutex<Content>,
 }
 
-impl Setelan {
-    pub fn muat(home: &Path) -> Result<Self, String> {
+impl Settings {
+    pub fn load(home: &Path) -> Result<Self, String> {
         let folder = home.join(crate::channel::DATA_DIR);
         let file = folder.join("settings.json");
-        let salah = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
-        let isi = match fs::read(&file) {
-            Ok(b) => serde_json::from_slice(&b).map_err(|e| salah(&e))?,
+        let wrong = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
+        let content = match fs::read(&file) {
+            Ok(b) => serde_json::from_slice(&b).map_err(|e| wrong(&e))?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let lama = JEJAK.iter().any(|x| folder.join(x).exists());
-                Isi { welcome_done: lama, first_scan_pending: !lama, ..Isi::default() }
+                let old = TRACE.iter().any(|x| folder.join(x).exists());
+                Content { welcome_done: old, first_scan_pending: !old, ..Content::default() }
             }
-            Err(e) => return Err(salah(&e)),
+            Err(e) => return Err(wrong(&e)),
         };
-        Ok(Self { isi: Mutex::new(isi), file })
+        Ok(Self { content: Mutex::new(content), file })
     }
 
-    fn lihat(&self) -> MutexGuard<'_, Isi> {
-        self.isi.lock().unwrap_or_else(|e| e.into_inner())
+    fn view(&self) -> MutexGuard<'_, Content> {
+        self.content.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Ukuran terkecil di halaman Big files.
-    pub fn min_besar_mb(&self) -> u64 {
-        self.lihat().big_file_mb.max(TERKECIL_MB)
+    
+    pub fn min_big_mb(&self) -> u64 {
+        self.view().big_file_mb.max(SMALLEST_MB)
     }
 
-    pub fn atur_min_besar(&self, mb: u64) -> Result<(), Teks> {
-        self.ubah(|i| i.big_file_mb = mb.max(TERKECIL_MB))
+    pub fn set_min_big(&self, mb: u64) -> Result<(), Text> {
+        self.change(|i| i.big_file_mb = mb.max(SMALLEST_MB))
     }
 
-    /// Cari versi baru Togok tanpa diminta.
-    pub fn periksa_otomatis(&self) -> bool {
-        self.lihat().check_updates
+    
+    pub fn check_automatic(&self) -> bool {
+        self.view().check_updates
     }
 
-    pub fn atur_periksa_otomatis(&self, nyala: bool) -> Result<(), Teks> {
-        self.ubah(|i| i.check_updates = nyala)
+    pub fn set_check_automatic(&self, on: bool) -> Result<(), Text> {
+        self.change(|i| i.check_updates = on)
     }
 
-    /// True di profil baru sampai layar sambutannya dijawab.
-    pub fn perlu_sambutan(&self) -> bool {
-        !self.lihat().welcome_done
+    
+    pub fn needs_welcome(&self) -> bool {
+        !self.view().welcome_done
     }
 
-    pub fn sambutan_selesai(&self) -> Result<(), Teks> {
-        self.ubah(|i| i.welcome_done = true)
+    pub fn welcome_done(&self) -> Result<(), Text> {
+        self.change(|i| i.welcome_done = true)
     }
 
-    pub fn perlu_ringkasan(&self) -> bool {
-        self.lihat().first_scan_pending
+    pub fn needs_summary(&self) -> bool {
+        self.view().first_scan_pending
     }
 
-    pub fn ringkasan_selesai(&self) -> Result<(), Teks> {
-        self.ubah(|i| i.first_scan_pending = false)
+    pub fn summary_done(&self) -> Result<(), Text> {
+        self.change(|i| i.first_scan_pending = false)
     }
 
-    /// Yang gagal disimpan tidak berlaku.
-    fn ubah(&self, f: impl FnOnce(&mut Isi)) -> Result<(), Teks> {
-        let mut kini = self.lihat();
-        let mut baru = kini.clone();
-        f(&mut baru);
-        self.simpan(&baru).map_err(|e| t!("could not save the setting: {0}", e.to_string()))?;
-        *kini = baru;
+    
+    fn change(&self, f: impl FnOnce(&mut Content)) -> Result<(), Text> {
+        let mut current = self.view();
+        let mut new = current.clone();
+        f(&mut new);
+        self.save(&new).map_err(|e| t!("could not save the setting: {0}", e.to_string()))?;
+        *current = new;
         Ok(())
     }
 
-    fn simpan(&self, isi: &Isi) -> io::Result<()> {
+    fn save(&self, content: &Content) -> io::Result<()> {
         if let Some(folder) = self.file.parent() {
             fs::create_dir_all(folder)?;
         }
         let tmp = self.file.with_extension("tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(isi)?)?;
+        fs::write(&tmp, serde_json::to_vec_pretty(content)?)?;
         fs::rename(tmp, &self.file)
     }
 }

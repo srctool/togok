@@ -1,4 +1,4 @@
-//! Satu file per halaman: isinya dan bilah bawahnya.
+
 use super::*;
 
 mod apps;

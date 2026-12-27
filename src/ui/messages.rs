@@ -1,93 +1,93 @@
-//! Kotak pesan di atas halaman: pemberitahuan, kemajuan, dan hasil pekerjaan terakhir.
+
 use super::*;
 
-/// Kotak pesan di atas halaman, dengan Undo jika baru saja mengecualikan sesuatu.
-pub(super) struct Kabar {
-    pub(super) teks: Teks,
-    pub(super) urung: Option<Urung>,
+
+pub(super) struct Message {
+    pub(super) text: Text,
+    pub(super) undo: Option<Undo>,
 }
 
-impl From<Teks> for Kabar {
-    fn from(teks: Teks) -> Self {
-        Self { teks, urung: None }
+impl From<Text> for Message {
+    fn from(text: Text) -> Self {
+        Self { text, undo: None }
     }
 }
 
-impl Jendela {
-    /// Kotaknya membuka diri, supaya isi halaman turun dengan halus.
-    pub(super) fn pesan(&self, p: &Palet, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.isi_pesan(p, cx).map(|d| motion::lipatan("pesan", true, true, None, d).into_any_element())
+impl AppWindow {
+    
+    pub(super) fn message(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.content_message(p, cx).map(|d| motion::fold("message", true, true, None, d).into_any_element())
     }
 
-    fn isi_pesan(&self, p: &Palet, cx: &mut Context<Self>) -> Option<Div> {
-        let kotak = || div().flex_none().mx_6().mb_2().px_3().py_2().rounded_lg().bg(p.sorot).text_sm();
-        if let Some(Kabar { teks, urung }) = &self.pemberitahuan {
-            return Some(kotak().flex().items_center().gap_3().child(div().flex_1().min_w_0().child(teks.to_string())).when_some(urung.clone(), |d, u| {
-                d.child(components::tautan(p, "urung", t!("Undo")).on_click(cx.listener(move |s, _, _, cx| s.urungkan(&u, cx))))
+    fn content_message(&self, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let box_ = || div().flex_none().mx_6().mb_2().px_3().py_2().rounded_lg().bg(p.highlight).text_sm();
+        if let Some(Message { text, undo }) = &self.notification {
+            return Some(box_().flex().items_center().gap_3().child(div().flex_1().min_w_0().child(text.to_string())).when_some(undo.clone(), |d, u| {
+                d.child(components::link(p, "urung", t!("Undo")).on_click(cx.listener(move |s, _, _, cx| s.revert(&u, cx))))
             }));
         }
-        if self.layar == Layar::Utama {
-            let ket = t!("Build output stays unselected until you review your projects in Settings → Manage Projects.").to_string();
-            return (!self.pusat.cfg.proyek.kini().diketahui).then(|| kotak().text_color(p.redup).child(ket));
+        if self.screen == Screen::Main {
+            let desc = t!("Build output stays unselected until you review your projects in Settings → Manage Projects.").to_string();
+            return (!self.hub.cfg.project.current().known).then(|| box_().text_color(p.dim).child(desc));
         }
-        let k = self.pusat.lihat();
-        match (&k.kerja, &k.hasil) {
-            (Some((kerja, s)), _) if *kerja != Kerja::Pindai || (self.tampil_item() && self.layar != Layar::Besar) => Some(kotak().child(self.sedang(p, "kemajuan", format!("{s}...")))),
-            (None, Some((kerja, h))) if self.tempat_hasil(*kerja) => Some(kotak().child(judul_hasil(*kerja, h)?).children(dilewati(p, h))),
+        let k = self.hub.view();
+        match (&k.job, &k.outcome) {
+            (Some((job, s)), _) if *job != Job::Scan || (self.shown_item() && self.screen != Screen::Big) => Some(box_().child(self.progress(p, "kemajuan", format!("{s}...")))),
+            (None, Some((job, h))) if self.place_outcome(*job) => Some(box_().child(title_outcome(*job, h)?).children(skipped(p, h))),
             _ => None,
         }
     }
 
-    /// True jika hasil pekerjaan ini ditampilkan di halaman yang sedang terbuka.
-    fn tempat_hasil(&self, kerja: Kerja) -> bool {
-        match kerja {
-            Kerja::Pindai | Kerja::Commit => false,
-            Kerja::Bersihkan => self.tampil_item(),
-            Kerja::Pulihkan | Kerja::Hapus => self.layar == Layar::Karantina,
-            Kerja::Copot => self.layar == Layar::Aplikasi,
-            Kerja::KosongkanTrash => self.layar == Layar::Sampah,
-            Kerja::HapusRiwayat => self.layar == Layar::Riwayat,
+    
+    fn place_outcome(&self, job: Job) -> bool {
+        match job {
+            Job::Scan | Job::Commit => false,
+            Job::Clean => self.shown_item(),
+            Job::Restore | Job::Delete => self.screen == Screen::Quarantine,
+            Job::Detach => self.screen == Screen::AppEntry,
+            Job::EmptyTrash => self.screen == Screen::Trash,
+            Job::DeleteHistory => self.screen == Screen::History,
         }
     }
 }
 
-pub(super) fn dilewati(p: &Palet, h: &Hasil) -> Option<Div> {
-    if h.lewat.is_empty() {
+pub(super) fn skipped(p: &Palette, h: &Outcome) -> Option<Div> {
+    if h.via.is_empty() {
         return None;
     }
-    let sisa = h.lewat.len().saturating_sub(4);
+    let leftover = h.via.len().saturating_sub(4);
     Some(
-        div().flex().flex_col().gap_1().keterangan().text_color(p.redup)
-            .child(div().text_color(p.galat).child(t!("{0} skipped:", h.lewat.len()).to_string()))
-            .children(h.lewat.iter().take(4).map(|(a, s)| div().child(format!("{a}: {s}"))))
-            .when(sisa > 0, |d| d.child(t!("and {0} more", sisa).to_string())),
+        div().flex().flex_col().gap_1().note().text_color(p.dim)
+            .child(div().text_color(p.error).child(t!("{0} skipped:", h.via.len()).to_string()))
+            .children(h.via.iter().take(4).map(|(a, s)| div().child(format!("{a}: {s}"))))
+            .when(leftover > 0, |d| d.child(t!("and {0} more", leftover).to_string())),
     )
 }
 
-/// Sebutan singkat pekerjaan yang sedang berjalan.
-pub(super) fn sebutan(kerja: Kerja) -> Teks {
-    match kerja {
-        Kerja::Pindai => t!("Scanning..."),
-        Kerja::Commit => t!("Working with Git…"),
-        Kerja::Bersihkan | Kerja::Copot => t!("Stashing..."),
-        Kerja::Pulihkan => t!("Restoring..."),
-        Kerja::Hapus => t!("Deleting..."),
-        Kerja::KosongkanTrash => t!("Emptying..."),
-        Kerja::HapusRiwayat => t!("Clearing..."),
+
+pub(super) fn aliases(job: Job) -> Text {
+    match job {
+        Job::Scan => t!("Scanning..."),
+        Job::Commit => t!("Working with Git…"),
+        Job::Clean | Job::Detach => t!("Stashing..."),
+        Job::Restore => t!("Restoring..."),
+        Job::Delete => t!("Deleting..."),
+        Job::EmptyTrash => t!("Emptying..."),
+        Job::DeleteHistory => t!("Clearing..."),
     }
 }
 
-/// Yang berhasil dulu, lalu yang gagal. None untuk pekerjaan yang hasilnya sudah terlihat sendiri.
-pub(super) fn judul_hasil(kerja: Kerja, h: &Hasil) -> Option<String> {
-    let (n, u) = (item(h.jumlah), ukuran_ui(h.ukuran));
-    let berhasil = match kerja {
-        Kerja::Pindai | Kerja::Commit => return None,
-        Kerja::Bersihkan | Kerja::Copot => t!("{0} stashed, {1}.", n, u),
-        Kerja::Pulihkan => t!("{0} restored, {1}.", n, u),
-        Kerja::Hapus | Kerja::KosongkanTrash => t!("{0} deleted, {1}.", n, u),
-        Kerja::HapusRiwayat => t!("History cleared."),
+
+pub(super) fn title_outcome(job: Job, h: &Outcome) -> Option<String> {
+    let (n, u) = (item(h.count), size_ui(h.size));
+    let succeeded = match job {
+        Job::Scan | Job::Commit => return None,
+        Job::Clean | Job::Detach => t!("{0} stashed, {1}.", n, u),
+        Job::Restore => t!("{0} restored, {1}.", n, u),
+        Job::Delete | Job::EmptyTrash => t!("{0} deleted, {1}.", n, u),
+        Job::DeleteHistory => t!("History cleared."),
     };
-    let gagal = h.gagal.as_ref().map(|g| t!("Failed: {0}", g.clone()));
-    let bagian: Vec<String> = (h.jumlah > 0).then_some(berhasil).into_iter().chain(gagal).map(|t| t.to_string()).collect();
-    Some(if bagian.is_empty() { t!("Nothing was changed.").to_string() } else { bagian.join(" ") })
+    let failed = h.failed.as_ref().map(|g| t!("Failed: {0}", g.clone()));
+    let part: Vec<String> = (h.count > 0).then_some(succeeded).into_iter().chain(failed).map(|t| t.to_string()).collect();
+    Some(if part.is_empty() { t!("Nothing was changed.").to_string() } else { part.join(" ") })
 }

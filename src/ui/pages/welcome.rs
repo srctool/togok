@@ -1,65 +1,65 @@
-//! Layar sambutan untuk profil baru. Pemindaian pertama menunggu pilihan di sini, supaya pengguna
-//! sudah tahu apa yang terjadi pada filenya sebelum macOS menanyakan izin folder.
+
+
 use super::*;
 
-impl Jendela {
-    pub(in crate::ui) fn fokus_sambutan(&self, w: &mut Window, balik: bool) {
-        let mut tombol = vec![&self.fokus_folder];
-        if !self.folder_ada.is_empty() { tombol.push(&self.fokus_proyek); }
-        if self.fokus_lepas.len() > 1 { tombol.extend(&self.fokus_lepas); }
-        tombol.extend([&self.fokus_batal, &self.fokus_lanjut]);
-        let n = tombol.len();
-        let kini = tombol.iter().position(|t| t.is_focused(w)).unwrap_or(n - 1);
-        let tujuan = tombol[(kini + if balik { n - 1 } else { 1 }) % n];
-        tujuan.focus(w);
-        if let Some(i) = self.fokus_lepas.iter().position(|t| t == tujuan) {
-            self.gulir_folder.ke_baris(i);
+impl AppWindow {
+    pub(in crate::ui) fn focus_ring_welcome(&self, w: &mut Window, back: bool) {
+        let mut button = vec![&self.focus_ring_folder];
+        if !self.folder_exists.is_empty() { button.push(&self.focus_ring_project); }
+        if self.focus_ring_release.len() > 1 { button.extend(&self.focus_ring_release); }
+        button.extend([&self.focus_ring_cancel, &self.focus_ring_continue]);
+        let n = button.len();
+        let current = button.iter().position(|t| t.is_focused(w)).unwrap_or(n - 1);
+        let target = button[(current + if back { n - 1 } else { 1 }) % n];
+        target.focus(w);
+        if let Some(i) = self.focus_ring_release.iter().position(|t| t == target) {
+            self.scroll_folder.to_row(i);
         }
     }
 
-    pub(in crate::ui) fn gambar_sambutan(&self, p: &Palet, dasar: Div, cx: &mut Context<Self>) -> Div {
-        let langkah = [
-            ("overview", p.aksen, t!("Scan"), t!("Reads files without changing them. Denied folders are skipped.")),
-            ("stash", p.kuning, t!("Stash"), t!("Moves what you choose to ~/{0}/stash. Frees no space yet.", crate::channel::DATA_DIR)),
-            ("restore", p.hijau, t!("Restore"), t!("Puts stashed items back where they came from.")),
-            ("trash", p.galat, t!("Delete"), t!("Removes stashed items for good and frees space. Always asks first.")),
+    pub(in crate::ui) fn image_welcome(&self, p: &Palette, base: Div, cx: &mut Context<Self>) -> Div {
+        let step = [
+            ("overview", p.accent, t!("Scan"), t!("Reads files without changing them. Denied folders are skipped.")),
+            ("stash", p.yellow, t!("Stash"), t!("Moves what you choose to ~/{0}/stash. Frees no space yet.", crate::channel::DATA_DIR)),
+            ("restore", p.green, t!("Restore"), t!("Puts stashed items back where they came from.")),
+            ("trash", p.error, t!("Delete"), t!("Removes stashed items for good and frees space. Always asks first.")),
         ];
-        let baris = langkah.into_iter().map(|(ikon, warna, nama, ket)| {
+        let row = step.into_iter().map(|(icon, color, name, desc)| {
             div().flex().items_center().gap_3()
-                .child(div().flex_none().size(px(32.)).rounded_lg().bg(latar_status(warna)).flex().items_center().justify_center()
-                    .child(svg().path(ikon).size(px(17.)).text_color(warna)))
+                .child(div().flex_none().size(px(32.)).rounded_lg().bg(background_status(color)).flex().items_center().justify_center()
+                    .child(svg().path(icon).size(px(17.)).text_color(color)))
                 .child(div().flex_1().min_w_0()
-                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(nama.to_string()))
-                    .child(div().keterangan().text_color(p.redup).child(ket.to_string())))
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(name.to_string()))
+                    .child(div().note().text_color(p.dim).child(desc.to_string())))
         });
-        dasar.items_center().justify_center()
-            .on_action(cx.listener(|s, _: &Kembali, w, cx| s.selesai_sambutan(false, w, cx)))
+        base.items_center().justify_center()
+            .on_action(cx.listener(|s, _: &Step, w, cx| s.done_welcome(false, w, cx)))
             .child(
                 div().w(px(510.)).flex().flex_col().gap_2()
                     .child(div().flex().flex_col().items_center().gap_1().text_center()
                         .child(components::logo(34.))
-                        .child(div().judul_halaman().child(t!("Welcome to {0}", crate::channel::NAME).to_string()))
-                        .child(div().text_sm().text_color(p.redup).child(t!("Nothing is moved or deleted until you choose it.").to_string())))
-                    .child(div().flex().flex_col().gap_2().children(baris))
-                    .child(self.folder_proyek(p, cx))
+                        .child(div().title_page().child(t!("Welcome to {0}", crate::channel::NAME).to_string()))
+                        .child(div().text_sm().text_color(p.dim).child(t!("Nothing is moved or deleted until you choose it.").to_string())))
+                    .child(div().flex().flex_col().gap_2().children(row))
+                    .child(self.folder_project(p, cx))
                     .child(div().flex().items_center().justify_center().gap_3()
-                        .child(components::tombol(p, "lewati-sambutan", t!("Skip"), true).debug_selector(|| "lewati-sambutan".into())
-                            .track_focus(&self.fokus_batal).on_click(cx.listener(|s, _, w, cx| s.selesai_sambutan(false, w, cx))))
-                        .child(components::tombol_isi(p, "mulai-sambutan", t!("Start scan"), p.biru, true).debug_selector(|| "mulai-sambutan".into())
-                            .track_focus(&self.fokus_lanjut).on_click(cx.listener(|s, _, w, cx| s.selesai_sambutan(true, w, cx))))),
+                        .child(components::button(p, "skip-welcome", t!("Skip"), true).debug_selector(|| "skip-welcome".into())
+                            .track_focus(&self.focus_ring_cancel).on_click(cx.listener(|s, _, w, cx| s.done_welcome(false, w, cx))))
+                        .child(components::button_content(p, "start-welcome", t!("Start scan"), p.blue, true).debug_selector(|| "start-welcome".into())
+                            .track_focus(&self.focus_ring_continue).on_click(cx.listener(|s, _, w, cx| s.done_welcome(true, w, cx))))),
             )
     }
 
-    /// Jika statusnya gagal disimpan, pengguna tetap bisa masuk; sambutannya muncul lagi lain kali.
-    fn selesai_sambutan(&mut self, pindai: bool, w: &mut Window, cx: &mut Context<Self>) {
-        self.galat_folder = None;
-        self.sambutan = false;
-        self.fokus.focus(w);
-        if pindai {
-            self.pindai_lagi(cx);
+    
+    fn done_welcome(&mut self, scan: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.error_folder = None;
+        self.welcome = false;
+        self.focus_ring.focus(w);
+        if scan {
+            self.scan_again(cx);
         }
-        if let Err(e) = self.pusat.cfg.setelan.sambutan_selesai() {
-            self.pemberitahuan = Some(e.into());
+        if let Err(e) = self.hub.cfg.settings.welcome_done() {
+            self.notification = Some(e.into());
         }
         cx.notify();
     }

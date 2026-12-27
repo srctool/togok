@@ -1,137 +1,137 @@
-//! Yang tetap ada di semua halaman: sidebar, judul, footer.
+
 use super::*;
 
-const TINGGI_MENU: f32 = 26.;
-const CELAH_MENU: f32 = 2.;
-/// Tinggi pemisah antara halaman pemindaian dan pengelolaan hasil.
-const PEMISAH: f32 = 13.;
+const HEIGHT_MENU: f32 = 26.;
+const GAP_MENU: f32 = 2.;
 
-/// Cukup untuk tombol yang paling tinggi.
-const TINGGI_KAKI: f32 = 46.;
+const SEPARATOR: f32 = 13.;
 
-/// Settings berada di luar daftar yang memakai penanda bergerak.
-fn letak_menu(layar: Layar) -> Option<f32> {
+
+const HEIGHT_FOOTER: f32 = 46.;
+
+
+fn placement_menu(screen: Screen) -> Option<f32> {
     let mut y = 0.;
-    for (tujuan, _, _) in MENU {
-        if tujuan == Layar::Setelan { continue; }
-        if tujuan == Layar::Karantina { y += PEMISAH + CELAH_MENU; }
-        if tujuan == layar.induk() { return Some(y); }
-        y += TINGGI_MENU + CELAH_MENU;
+    for (target, _, _) in MENU {
+        if target == Screen::Settings { continue; }
+        if target == Screen::Quarantine { y += SEPARATOR + GAP_MENU; }
+        if target == screen.parent() { return Some(y); }
+        y += HEIGHT_MENU + GAP_MENU;
     }
     None
 }
 
-impl Jendela {
-    pub(super) fn sidebar(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
-        let k = self.pusat.lihat();
-        let (total, kosong) = k.disk;
-        let kerja = k.kerja.as_ref().map(|k| k.0);
-        let (di_stash, di_trash) = (k.karantina.len(), k.sampah.as_ref().and_then(|s| s.as_ref().ok()).map_or(0, Vec::len));
-        let jumlah = |l: Layar| match l {
-            Layar::Karantina => di_stash,
-            Layar::Sampah => di_trash,
+impl AppWindow {
+    pub(super) fn sidebar(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let k = self.hub.view();
+        let (total, empty) = k.disk;
+        let job = k.job.as_ref().map(|k| k.0);
+        let (at_stash, at_trash) = (k.quarantine.len(), k.trash.as_ref().and_then(|s| s.as_ref().ok()).map_or(0, Vec::len));
+        let count = |l: Screen| match l {
+            Screen::Quarantine => at_stash,
+            Screen::Trash => at_trash,
             _ => 0,
         };
         drop(k);
-        let kini = self.layar.induk();
-        let mut menu = div().flex_none().relative().flex().flex_col().gap(px(CELAH_MENU));
-        if let Some(letak) = letak_menu(kini) {
-            let sorot = p.jalur;
-            menu = menu.child(motion::bergerak("penanda", None, [letak], motion::CEPAT, move |[y]| {
-                div().absolute().left_0().right_0().top(px(y)).h(px(TINGGI_MENU)).rounded_md().bg(sorot)
+        let current = self.screen.parent();
+        let mut menu = div().flex_none().relative().flex().flex_col().gap(px(GAP_MENU));
+        if let Some(placement) = placement_menu(current) {
+            let highlight = p.path_set;
+            menu = menu.child(motion::moving("penanda", None, [placement], motion::FAST, move |[y]| {
+                div().absolute().left_0().right_0().top(px(y)).h(px(HEIGHT_MENU)).rounded_md().bg(highlight)
             }));
         }
-        let mut setelan = None;
-        for (i, (tujuan, ikon, judul)) in MENU.iter().enumerate() {
-            if *tujuan == Layar::Karantina {
-                menu = menu.child(div().h(px(PEMISAH)).flex_none().flex().items_center().px_2()
-                    .child(div().w_full().h(px(1.)).bg(p.garis)));
+        let mut settings = None;
+        for (i, (target, icon, title)) in MENU.iter().enumerate() {
+            if *target == Screen::Quarantine {
+                menu = menu.child(div().h(px(SEPARATOR)).flex_none().flex().items_center().px_2()
+                    .child(div().w_full().h(px(1.)).bg(p.line)));
             }
-            let aktif = *tujuan == kini;
-            let (sorot, terang, tulisan) = (p.jalur, p.teks, if aktif { p.teks } else { p.redup });
-            let baris = div().id(("menu", i)).flex_none().flex().items_center().gap_2().h(px(TINGGI_MENU)).px_2().rounded_md().text_size(px(13.)).text_color(tulisan)
-                .cursor_pointer().tab_index(0).when(aktif, |d| d.font_weight(FontWeight::MEDIUM))
-                .when(aktif && *tujuan == Layar::Setelan, |d| d.bg(sorot))
-                .hover(move |s| s.bg(sorot)).fokus(p, move |s| s.text_color(terang).bg(sorot))
-                .on_click(cx.listener(move |s, _, _, cx| s.buka(*tujuan, cx)))
-                .child(svg().path(*ikon).flex_none().size(px(IKON)).text_color(if aktif { p.aksen } else { p.redup }))
-                .child(div().flex_1().child(Teks::kunci(*judul, vec![]).to_string()))
-                .when(jumlah(*tujuan) > 0, |d| d.child(div().flex_none().text_size(px(11.)).text_color(p.redup).child(jumlah(*tujuan).to_string())));
-            if *tujuan == Layar::Setelan {
-                setelan = Some(baris);
+            let active = *target == current;
+            let (highlight, light, text) = (p.path_set, p.text, if active { p.text } else { p.dim });
+            let row = div().id(("menu", i)).flex_none().flex().items_center().gap_2().h(px(HEIGHT_MENU)).px_2().rounded_md().text_size(px(13.)).text_color(text)
+                .cursor_pointer().tab_index(0).when(active, |d| d.font_weight(FontWeight::MEDIUM))
+                .when(active && *target == Screen::Settings, |d| d.bg(highlight))
+                .hover(move |s| s.bg(highlight)).focus_ring(p, move |s| s.text_color(light).bg(highlight))
+                .on_click(cx.listener(move |s, _, _, cx| s.open(*target, cx)))
+                .child(svg().path(*icon).flex_none().size(px(ICON)).text_color(if active { p.accent } else { p.dim }))
+                .child(div().flex_1().child(Text::key(*title, vec![]).to_string()))
+                .when(count(*target) > 0, |d| d.child(div().flex_none().text_size(px(11.)).text_color(p.dim).child(count(*target).to_string())));
+            if *target == Screen::Settings {
+                settings = Some(row);
             } else {
-                menu = menu.child(baris);
+                menu = menu.child(row);
             }
         }
-        let terpakai = if total > 0 { 1. - kosong as f32 / total as f32 } else { 0. };
-        let merek = div().flex_none().flex().items_center().gap_2().px_2().pb_3().child(components::logo(24.)).child(
+        let used = if total > 0 { 1. - empty as f32 / total as f32 } else { 0. };
+        let brand = div().flex_none().flex().items_center().gap_2().px_2().pb_3().child(components::logo(24.)).child(
             div().child(div().text_size(px(14.)).line_height(px(16.)).font_weight(FontWeight::BOLD).child(crate::channel::NAME))
-                .child(div().text_size(px(10.)).line_height(px(13.)).text_color(p.redup).child(if crate::channel::PRODUCTION { t!("Keep your Mac light") } else { t!("Local build") }.to_string())),
+                .child(div().text_size(px(10.)).line_height(px(13.)).text_color(p.dim).child(if crate::channel::PRODUCTION { t!("Keep your Mac light") } else { t!("Local build") }.to_string())),
         );
-        div().flex_none().w(px(158.)).h_full().flex().flex_col().gap(px(2.)).pt(px(38.)).pb_4().px_2().bg(p.sisi).border_r_1().border_color(p.garis)
-            .child(merek)
+        div().flex_none().w(px(158.)).h_full().flex().flex_col().gap(px(2.)).pt(px(38.)).pb_4().px_2().bg(p.side).border_r_1().border_color(p.line)
+            .child(brand)
             .child(menu)
             .child(div().flex_1())
-            .children(self.tanda_pembaruan(p, cx))
-            .children(setelan)
+            .children(self.mark_update_progress(p, cx))
+            .children(settings)
             .child(
-                div().flex_none().mt_1().pt_2().border_t_1().border_color(p.garis).px_2().flex().flex_col().gap_1().text_size(px(11.)).line_height(px(14.)).text_color(p.redup)
-                    .children(kerja.map(|j| self.sedang(p, "berjalan", sebutan(j)).pb_1()))
-                    .child(t!("{0} free", ukuran_ui(kosong)).to_string())
-                    .child(components::batang(p, terpakai, if terpakai > 0.9 { p.kuning } else { p.biru }))
+                div().flex_none().mt_1().pt_2().border_t_1().border_color(p.line).px_2().flex().flex_col().gap_1().text_size(px(11.)).line_height(px(14.)).text_color(p.dim)
+                    .children(job.map(|j| self.progress(p, "berjalan", aliases(j)).pb_1()))
+                    .child(t!("{0} free", size_ui(empty)).to_string())
+                    .child(components::track(p, used, if used > 0.9 { p.yellow } else { p.blue }))
                     .child(div().flex().items_center().justify_between()
-                        .child(t!("{0}% used", (terpakai * 100.).round() as usize).to_string())
+                        .child(t!("{0}% used", (used * 100.).round() as usize).to_string())
                         .child(div().text_size(px(10.)).child(concat!("v", env!("CARGO_PKG_VERSION"))))),
             )
     }
 
-    pub(super) fn judul_halaman(&self) -> Teks {
-        match self.layar {
-            Layar::Rincian(g) => GRUP[g].judul(),
-            Layar::Jenis(j) => self.nama_kelompok(j).into(),
-            Layar::Info => t!("For your information"),
-            Layar::Tindakan(n) => self.pusat.lihat().riwayat.get(n).map_or(t!("History"), |t| t.id.clone().into()),
-            l => MENU.iter().find(|m| m.0 == l).map_or(t!("Overview"), |m| Teks::kunci(m.2, vec![])),
+    pub(super) fn title_page(&self) -> Text {
+        match self.screen {
+            Screen::Detail(g) => CLUSTER[g].title(),
+            Screen::Kind(j) => self.name_group(j).into(),
+            Screen::Info => t!("For your information"),
+            Screen::Operation(n) => self.hub.view().history.get(n).map_or(t!("History"), |t| t.id.clone().into()),
+            l => MENU.iter().find(|m| m.0 == l).map_or(t!("Overview"), |m| Text::key(m.2, vec![])),
         }
     }
 
-    pub(super) fn kepala(&self, p: &Palet, judul: Teks, cx: &mut Context<Self>) -> Div {
-        let (induk, terang) = (self.layar.induk(), p.teks);
+    pub(super) fn head(&self, p: &Palette, title: Text, cx: &mut Context<Self>) -> Div {
+        let (parent, light) = (self.screen.parent(), p.text);
         div().flex_none().flex().items_center().gap_3().pt(px(26.)).pb_2().px_6()
-            .when(induk != self.layar, |d| {
+            .when(parent != self.screen, |d| {
                 d.child(
-                    div().id("kembali").text_size(px(12.)).text_color(p.redup).cursor_pointer().tab_index(0)
-                        .hover(move |s| s.text_color(terang)).fokus(p, move |s| s.text_color(terang))
-                        .on_click(cx.listener(move |s, _, _, cx| s.buka(induk, cx)))
+                    div().id("kembali").text_size(px(12.)).text_color(p.dim).cursor_pointer().tab_index(0)
+                        .hover(move |s| s.text_color(light)).focus_ring(p, move |s| s.text_color(light))
+                        .on_click(cx.listener(move |s, _, _, cx| s.open(parent, cx)))
                         .child(format!("‹  {}", t!("Back"))),
                 )
             })
-            .child(motion::masuk(("judul", self.layar.nomor()), self.arah, div().min_w_0().truncate().judul_halaman().child(judul.to_string())))
-            .when(self.layar == Layar::Developer, |d| {
+            .child(motion::enter(("judul", self.screen.number()), self.direction, div().min_w_0().truncate().title_page().child(title.to_string())))
+            .when(self.screen == Screen::Developer, |d| {
                 d.child(div().flex_1()).child(self.mode_developer(p, cx))
             })
-            .when(self.layar == Layar::Utama, |d| {
-                d.child(div().flex_1()).child(Self::tombol_pindai(p, &self.pusat.lihat(), cx))
+            .when(self.screen == Screen::Main, |d| {
+                d.child(div().flex_1()).child(Self::button_scan(p, &self.hub.view(), cx))
             })
     }
 }
 
-impl Jendela {
-    /// Footer di semua halaman. Tingginya tetap, apa pun isinya.
-    pub(super) fn kaki(&self, p: &Palet, cx: &mut Context<Self>) -> Div {
-        div().flex_none().h(px(TINGGI_KAKI)).overflow_hidden().flex().items_center().gap_3().px_6().border_t_1().border_color(p.garis)
-            .child(self.bilah(p, cx).unwrap_or_else(|| div().flex_1()))
+impl AppWindow {
+    
+    pub(super) fn footer(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        div().flex_none().h(px(HEIGHT_FOOTER)).overflow_hidden().flex().items_center().gap_3().px_6().border_t_1().border_color(p.line)
+            .child(self.bar(p, cx).unwrap_or_else(|| div().flex_1()))
     }
 
-    /// Yang bisa dilakukan di halaman yang sedang terbuka, jika ada.
-    fn bilah(&self, p: &Palet, cx: &mut Context<Self>) -> Option<Div> {
-        match self.layar {
-            Layar::Utama => Some(self.bilah_utama(p, cx)),
-            Layar::Developer | Layar::Jenis(_) | Layar::Rincian(_) | Layar::Besar => self.bilah_item(p, cx),
-            Layar::Aplikasi => self.bilah_aplikasi(p, cx),
-            Layar::Karantina => self.bilah_karantina(p, cx),
-            Layar::Sampah => self.bilah_sampah(p, cx),
-            Layar::Riwayat => self.bilah_riwayat(p, cx),
+    
+    fn bar(&self, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
+        match self.screen {
+            Screen::Main => Some(self.bar_main(p, cx)),
+            Screen::Developer | Screen::Kind(_) | Screen::Detail(_) | Screen::Big => self.bar_item(p, cx),
+            Screen::AppEntry => self.bar_app(p, cx),
+            Screen::Quarantine => self.bar_quarantine(p, cx),
+            Screen::Trash => self.bar_trash(p, cx),
+            Screen::History => self.bar_history(p, cx),
             _ => None,
         }
     }
@@ -139,16 +139,16 @@ impl Jendela {
 
 #[cfg(test)]
 mod tests {
-    use super::{CELAH_MENU, Layar, PEMISAH, TINGGI_MENU, letak_menu};
+    use super::{GAP_MENU, Screen, SEPARATOR, HEIGHT_MENU, placement_menu};
 
     #[test]
-    fn penanda_mengikuti_kelompok_dan_halaman_induk() {
-        let langkah = TINGGI_MENU + CELAH_MENU;
-        assert_eq!(letak_menu(Layar::Utama), Some(0.));
-        assert_eq!(letak_menu(Layar::Jenis(0)), Some(langkah));
-        assert_eq!(letak_menu(Layar::Besar), Some(3. * langkah));
-        assert_eq!(letak_menu(Layar::Karantina), Some(4. * langkah + PEMISAH + CELAH_MENU));
-        assert_eq!(letak_menu(Layar::Tindakan(0)), letak_menu(Layar::Riwayat));
-        assert_eq!(letak_menu(Layar::Setelan), None);
+    fn marker_following_group_and_page_parent() {
+        let step = HEIGHT_MENU + GAP_MENU;
+        assert_eq!(placement_menu(Screen::Main), Some(0.));
+        assert_eq!(placement_menu(Screen::Kind(0)), Some(step));
+        assert_eq!(placement_menu(Screen::Big), Some(3. * step));
+        assert_eq!(placement_menu(Screen::Quarantine), Some(4. * step + SEPARATOR + GAP_MENU));
+        assert_eq!(placement_menu(Screen::Operation(0)), placement_menu(Screen::History));
+        assert_eq!(placement_menu(Screen::Settings), None);
     }
 }
