@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Togok installer drive</title>
+  <defs>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#fdfefe"/>
+      <stop offset=".55" stop-color="#c2c7d0"/>
+      <stop offset="1" stop-color="#828997"/>
+    </linearGradient>
+    <linearGradient id="face" x2=".24" y2="1">
+      <stop stop-color="#fafbfc"/>
+      <stop offset="1" stop-color="#c7ccd5"/>
+    </linearGradient>
+    <linearGradient id="base">
+      <stop stop-color="#1d1e29"/>
+      <stop offset=".11" stop-color="#464a5a"/>
+      <stop offset=".57" stop-color="#303340"/>
+      <stop offset=".94" stop-color="#212430"/>
+      <stop offset="1" stop-color="#111320"/>
+    </linearGradient>
+  </defs>
+  <rect x="109" y="210" width="806" height="724" rx="147" fill="url(#base)" stroke="#111320" stroke-width="9"/>
+  <rect x="104" y="91" width="816" height="702" rx="148" fill="url(#rim)" stroke="#959aa7" stroke-width="6"/>
+  <rect x="115" y="99" width="794" height="670" rx="137" fill="url(#face)" stroke="#fff" stroke-width="6"/>
+  <rect x="223" y="842" width="393" height="26" rx="13" fill="#10121d"/>
+  <rect x="704" y="838" width="95" height="34" rx="17" fill="#10121d"/>
+  <rect x="710" y="844" width="83" height="22" rx="11" fill="#51fabb"/>
+</svg>

@@ -18,6 +18,11 @@ mkdir "$stage/home" "$stage/Applications"
 hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "$1"
 attached=true
 test "$(readlink "$mount/Applications")" = /Applications
+test "$(GetFileInfo -aC "$mount")" = 1
+iconutil -c iconset "$mount/.VolumeIcon.icns" -o "$stage/volume.iconset"
+test -s "$stage/volume.iconset/icon_512x512@2x.png"
+test -s "$mount/.DS_Store"
+test -s "$mount/.background.tiff"
 app="$stage/Applications/Togok.app"
 ditto "$mount/Togok.app" "$app"
 hdiutil detach -quiet "$mount"

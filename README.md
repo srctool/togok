@@ -114,7 +114,7 @@ open "Togok Dev.app"
 
 | | Local development | GitHub release |
 |---|---|---|
-| App | `Togok Dev.app` (purple) | `Togok.app` (blue) |
+| App | `Togok Dev.app` (purple) | `Togok.app` (mint) |
 | macOS identifier | `local.togok.dev` | `local.togok` |
 | Data | `~/.togok-dev/` | `~/.togok/` |
 | Manually moved system files | `/Users/Shared/togok-dev-root` | `/Users/Shared/togok-root` |
@@ -128,6 +128,7 @@ Existing data from older builds stays with the release profile. Configure active
 For tests, use a disposable home with sample files. macOS may request permission for each app separately.
 
 `./scripts/package-macos.sh` enables the `production` feature, builds in a temporary staging folder, and writes a DMG and updater ZIP to `dist/`.
+It uses Python 3.9+ to install the pinned DMG tools in a temporary virtual environment.
 It tests the mounted image in a temporary directory and leaves installed copies alone.
 See [macOS release verification](docs/rilis-macos.md) for package tests, signing options and remaining checks.
 Only enable that feature when deliberately testing the release profile.

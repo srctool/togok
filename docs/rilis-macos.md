@@ -23,7 +23,9 @@ mencakup pembukaan unduhan lewat Finder dengan Gatekeeper atau penelusuran disk 
 
 ## Mengulang pengujian
 
-Jalankan dari root repo dengan Rust dan Xcode Command Line Tools pada macOS.
+Jalankan dari root repo dengan Rust, Xcode Command Line Tools dan Python 3.9+ pada macOS.
+Skrip memasang alat dari `scripts/dmg-requirements.txt` di lingkungan virtual
+sementara. Unduhan awal membutuhkan akses ke PyPI. Aplikasi tidak memerlukan Python.
 Biarkan `TARGETS` tidak disetel agar kedua arsitektur dibangun. Pilih satu mode
 pengemasan. Setiap mode menulis nama berkas yang sama di `dist/` dan akan
 menggantikan hasil sebelumnya setelah verifikasi berhasil.
@@ -42,9 +44,16 @@ cargo test --locked --features production --test channel
 cargo test --locked --test channel --test commands --test update -- --ignored packaged_
 ```
 
-Skrip memasang DMG hanya-baca, menyalin aplikasi ke direktori sementara, lalu melepas DMG.
+DMG menyimpan ikon volume berlogo Togok dan latar installer untuk layar biasa dan Retina.
+Skrip juga memasang ikon pada file DMG lokal. Finder menyimpan ikon file sebagai
+metadata yang bisa hilang saat diunggah. Setelah DMG dibuka, ikon volume dan tata
+letak installer tetap tersedia. Untuk memeriksanya, buka DMG di Finder dan pastikan
+panah mengarah dari Togok di kiri ke Applications di kanan.
+
+Skrip memasang DMG hanya-baca, memeriksa ikon volume, latar dan pintasan Applications,
+menyalin aplikasi ke direktori sementara, lalu melepas DMG.
 Untuk mengulangi pemeriksaan tanpa membangun ulang, jalankan
-`./scripts/verify-dmg.sh dist/Togok-0.1.0-macos-universal.dmg dist/Togok-0.1.0-macos-universal.zip`.
+`./scripts/verify-dmg.sh dist/Togok-0.2.1-macos-universal.dmg dist/Togok-0.2.1-macos-universal.zip`.
 Skrip membandingkan isi kedua bundle lalu memeriksa tanda tangan dan menjalankan masing-masing aplikasi.
 Tes paket membutuhkan ZIP yang dibuat dari versi yang sama dengan kode sumber.
 Untuk memeriksa tanda tangan, arsitektur, versi dan bantuan saja, gunakan

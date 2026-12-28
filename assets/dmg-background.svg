@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="380" viewBox="0 0 600 380">
+  <title>Togok installer</title>
+  <defs>
+    <linearGradient id="paper" x1=".15" y1="0" x2=".8" y2="1">
+      <stop stop-color="#f0fcf8"/>
+      <stop offset=".5" stop-color="#fcfdfd"/>
+      <stop offset="1" stop-color="#edf5ff"/>
+    </linearGradient>
+    <linearGradient id="wave">
+      <stop stop-color="#51fabb"/>
+      <stop offset="1" stop-color="#70bfff"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="380" fill="url(#paper)"/>
+  <g fill="url(#wave)">
+    <path opacity=".22" d="M0 276C156 396 348 254 600 322V380H0Z"/>
+    <path opacity=".32" d="M0 314C171 268 385 418 600 270V380H0Z"/>
+  </g>
+  <g fill="none" stroke="#0b6256" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M244 188h1m14 0h6m15 0h76m-23-23 23 23-23 23"/>
+  </g>
+</svg>

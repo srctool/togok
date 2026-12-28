@@ -41,7 +41,14 @@ case "$arch" in
         ;;
 esac
 base="Togok-$version-macos-$arch"
-mkdir -p dist "$stage/image"
+mkdir -p dist
+# Keep the layout tools isolated from the user's Python and the app bundle.
+python3 -m venv "$stage/tools"
+"$stage/tools/bin/python" -m pip install --disable-pip-version-check -q \
+    --only-binary=:all: --require-hashes -r scripts/dmg-requirements.txt
+clang -fobjc-arc -framework AppKit scripts/render-dmg.m -o "$stage/render-dmg"
+"$stage/render-dmg" "$stage"
+iconutil -c icns "$stage/disk.iconset" -o "$stage/disk.icns"
 submit() {
     xcrun notarytool submit "$1" --keychain-profile "$TOGOK_NOTARY_PROFILE" --output-format json > "$stage/submission.json"
     id=$(plutil -extract id raw "$stage/submission.json")
@@ -65,9 +72,7 @@ if [ "$notarize" = true ]; then
     xcrun stapler validate "$app"
 fi
 ditto -c -k --keepParent "$app" "$stage/$base.zip"
-ditto "$app" "$stage/image/Togok.app"
-ln -s /Applications "$stage/image/Applications"
-hdiutil create -volname Togok -format UDZO -fs HFS+ -srcfolder "$stage/image" "$stage/$base.dmg"
+"$stage/tools/bin/python" -m dmgbuild -s scripts/dmg-settings.py Togok "$stage/$base.dmg"
 if [ "$sign" = true ]; then
     codesign --timestamp --sign "$TOGOK_DEVELOPER_ID" "$stage/$base.dmg"
     codesign --verify --strict "$stage/$base.dmg"
@@ -76,6 +81,19 @@ if [ "$notarize" = true ]; then
     submit "$stage/$base.dmg"
     xcrun stapler staple "$stage/$base.dmg"
     xcrun stapler validate "$stage/$base.dmg"
+fi
+# Finder's file icon lives in the local resource fork. Only the volume icon
+# inside the DMG survives a plain download, so check the file icon here.
+(
+    cd "$stage"
+    echo "read 'icns' (-16455) \"disk.icns\";" > icon.r
+    Rez -append icon.r -o "$base.dmg"
+    SetFile -a C "$base.dmg"
+    test "$(GetFileInfo -aC "$base.dmg")" = 1
+    test -s "$base.dmg/..namedfork/rsrc"
+)
+if [ "$sign" = true ]; then
+    codesign --verify --strict "$stage/$base.dmg"
 fi
 TOGOK_REQUIRE_NOTARIZATION="$notarize" ./scripts/verify-dmg.sh "$stage/$base.dmg" "$stage/$base.zip"
 for ext in zip dmg; do
