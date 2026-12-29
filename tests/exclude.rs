@@ -7,7 +7,6 @@ use togok::safety::reason_reject;
 use togok::scan::{Item, scan_all};
 use togok::state::Hub;
 use std::fs;
-use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
 fn scan(c: &Config, k: Category) -> Vec<Item> {
@@ -24,12 +23,14 @@ fn list_saved_and_note_at_file_left() {
     let file = write(r.home.join(togok::channel::DATA_DIR).join("exclude"), "# punyaku\n~/satu");
     let c = r.cfg();
     c.except.add(&r.home.join("dua tiga")).unwrap();
-    c.except.add(&PathBuf::from("/Volumes/luar")).unwrap();
-    assert_eq!(fs::read_to_string(&file).unwrap(), "# punyaku\n~/satu\n~/dua tiga\n/Volumes/luar\n");
-    assert_eq!(r.cfg().except.list(), [r.home.join("satu"), r.home.join("dua tiga"), "/Volumes/luar".into()]);
+    let outside = if cfg!(windows) { r"C:\Volumes\luar" } else { "/Volumes/luar" };
+    c.except.add(&PathBuf::from(outside)).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), format!("# punyaku\n~/satu\n~/dua tiga\n{outside}\n"));
+    assert_eq!(r.cfg().except.list(), [r.home.join("satu"), r.home.join("dua tiga"), outside.into()]);
     c.except.delete(&r.home.join("satu")).unwrap();
-    assert_eq!(fs::read_to_string(&file).unwrap(), "# punyaku\n~/dua tiga\n/Volumes/luar\n");
-    for (p, reason) in [(r.home.join("dua tiga"), "already on the list"), (r.home.clone(), "nothing would be left"), ("/".into(), "nothing would be left"),
+    assert_eq!(fs::read_to_string(&file).unwrap(), format!("# punyaku\n~/dua tiga\n{outside}\n"));
+    let root = if cfg!(windows) { PathBuf::from(r"C:\") } else { PathBuf::from("/") };
+    for (p, reason) in [(r.home.join("dua tiga"), "already on the list"), (r.home.clone(), "nothing would be left"), (root, "nothing would be left"),
         ("relatif".into(), "not supported"), (r.home.join("a\nb"), "not supported"), (r.home.join("a/../b"), "not supported")] {
         let s = c.except.add(&p).unwrap_err().to_string();
         assert!(s.contains(reason), "{s}");
@@ -77,7 +78,7 @@ fn parent_content_and_run_other_to_folder_that_rejected() {
     let c = r.cfg();
     assert_eq!(reason_reject(&item(&nm, Category::Dev), &c), None);
     
-    symlink(&p, r.home.join("tautan")).unwrap();
+    symlink(&p, r.home.join("tautan"));
     for x in [r.home.join("tautan"), r.home.join("tautan/node_modules/a"), r.dev.join("LAMA/node_modules")] {
         c.except.add(&x).unwrap();
         let s = reason_reject(&item(&nm, Category::Dev), &c).unwrap_or_else(|| panic!("{} lolos", x.display())).to_string();

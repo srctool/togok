@@ -4,7 +4,7 @@ mod conflict;
 pub(crate) use conflict::{Decision, Conflict, Choice};
 use crate::{language::Text, t};
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use crate::sys;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -39,7 +39,7 @@ pub(crate) enum Task {
 type Version = (u64, u64, i64, i64, i64, i64);
 
 fn version(path: &Path) -> Option<Version> {
-    fs::symlink_metadata(path).ok().map(|m| (m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec()))
+    fs::symlink_metadata(path).ok().map(|m| (sys::inode(path, &m), m.len(), sys::mtime(&m), sys::mtime_nsec(&m), sys::ctime(&m), sys::ctime_nsec(&m)))
 }
 
 #[derive(PartialEq, Eq)]
@@ -81,7 +81,7 @@ fn git(repo: &Path, args: &[&str]) -> Result<Output, Text> {
         .stdin(Stdio::null())
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_EDITOR", "true")
+        .env("GIT_EDITOR", if cfg!(windows) { "true.exe" } else { "true" })
         .env("GIT_MERGE_AUTOEDIT", "no")
         .env("LC_ALL", "C")
         .output()
@@ -93,7 +93,7 @@ fn read(repo: &Path, args: &[&str]) -> Result<String, Text> {
     if !outcome.status.success() {
         return Err(t!("Git could not read the repository. Check its status in Terminal."));
     }
-    String::from_utf8(outcome.stdout).map_err(|_| t!("Some Git paths cannot be displayed reliably. Review them in Terminal."))
+    String::from_utf8(outcome.stdout).map(|s| s.replace('\r', "")).map_err(|_| t!("Some Git paths cannot be displayed reliably. Review them in Terminal."))
 }
 
 fn branch(repo: &Path) -> Result<String, Text> {
@@ -186,7 +186,9 @@ fn target(repo: &Path, branch: &str) -> Option<Target> {
 
 pub(crate) fn review(repo: &Path, method: Method) -> Result<Review, Text> {
     let root = read(repo, &["rev-parse", "--show-toplevel"])?;
-    if root.strip_suffix('\n').map(Path::new) != Some(repo) || fs::canonicalize(repo).ok().as_deref() != Some(repo) {
+    let root = Path::new(root.trim_end_matches(['\n', '\r']));
+    let canonical = fs::canonicalize(repo).ok();
+    if crate::util::real(root) != crate::util::real(repo) || canonical.as_deref().map(crate::util::real).as_deref() != Some(crate::util::real(repo).as_path()) {
         return Err(t!("The repository location changed. Scan again."));
     }
     let dir = read(repo, &["rev-parse", "--absolute-git-dir"])?;

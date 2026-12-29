@@ -9,7 +9,7 @@ pub(super) struct Status {
 
 const PAGES: [Screen; 4] = [Screen::Main, Screen::Quarantine, Screen::Changes, Screen::Settings];
 
-#[cfg(not(test))]
+#[cfg(all(target_os = "macos", not(test)))]
 fn update(labels: &[String]) {
     use std::ffi::{CString, c_char};
     unsafe extern "C" {
@@ -23,10 +23,10 @@ fn update(labels: &[String]) {
     }
 }
 
-#[cfg(test)]
+#[cfg(not(all(target_os = "macos", not(test))))]
 fn update(_: &[String]) {}
 
-#[cfg(not(test))]
+#[cfg(all(target_os = "macos", not(test)))]
 fn action() -> usize {
     unsafe extern "C" {
         fn togok_status_action() -> usize;
@@ -34,7 +34,7 @@ fn action() -> usize {
     // SAFETY: this runs on GPUI's main thread with the status item.
     unsafe { togok_status_action() }
 }
-#[cfg(test)]
+#[cfg(not(all(target_os = "macos", not(test))))]
 fn action() -> usize {
     0
 }

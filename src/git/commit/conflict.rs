@@ -56,7 +56,7 @@ fn check_merge(repo: &Path, origin: &str) -> Result<(), Text> {
 
 fn document(repo: &Path, path: &str) -> Result<PathBuf, Text> {
     let p = repo.join(path);
-    if p.starts_with(repo) && p.canonicalize().ok().as_ref() == Some(&p) && p.is_file() {
+    if p.starts_with(repo) && crate::util::real(&p) == p && p.is_file() {
         Ok(p)
     } else {
         Err(t!("Expected a regular file in this repository. Review it in Terminal."))
@@ -130,7 +130,7 @@ impl Conflict {
             Decision::Editor(i) => {
                 let f = self.files.get(i).ok_or_else(|| t!("Unknown conflict."))?;
                 let p = document(repo, &f.path)?;
-                if Command::new("/usr/bin/open").arg("-t").arg(p).status().is_ok_and(|s| s.success()) {
+                if crate::sys::open_text(&p) {
                     Ok(())
                 } else {
                     Err(t!("Could not open the text editor. Edit the file manually, then choose Use Edited File."))

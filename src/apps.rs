@@ -12,7 +12,7 @@ use crate::t;
 use crate::util::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use crate::sys;
 use std::path::{Path, PathBuf};
 
 
@@ -167,7 +167,11 @@ impl AppEntry {
 
 
 pub fn pattern_process(bundle: &Path) -> String {
-    format!("{}/Contents/", bundle.display())
+    if cfg!(windows) && bundle.extension().is_none_or(|x| x != "app") {
+        bundle.display().to_string()
+    } else {
+        format!("{}/Contents/", crate::sys::slash(bundle))
+    }
 }
 
 
@@ -204,8 +208,13 @@ pub fn kind(p: &Path, cfg: &Config) -> Text {
 
 pub fn bundle_valid(p: &Path, cfg: &Config) -> bool {
     let at = |x: Option<&Path>| x.is_some_and(|x| cfg.folder_app.iter().any(|f| real(f) == x));
-    p.extension().is_some_and(|x| x == "app")
-        && !p.starts_with("/System")
+    if p.extension().is_some_and(|x| x == "app") {
+        return !p.starts_with("/System")
+            && (at(p.parent()) || at(p.parent().and_then(Path::parent)))
+            && info_bundle(p).is_some_and(|i| !id_protected(&i.0));
+    }
+    cfg!(windows)
+        && p.is_dir()
         && (at(p.parent()) || at(p.parent().and_then(Path::parent)))
         && info_bundle(p).is_some_and(|i| !id_protected(&i.0))
 }
@@ -333,7 +342,6 @@ pub(crate) fn holds_documents(p: &Path) -> bool {
 fn bundle(cfg: &Config) -> Vec<AppEntry> {
     let mut apps = Vec::new();
     
-    let me = unsafe { libc::getuid() };
     let program = std::env::current_exe().map(|p| real(&p)).unwrap_or_default();
     for p in cfg.folder_app.iter().filter(|f| !f.starts_with("/System")).flat_map(|f| bundle_at(f)) {
         let Ok(meta) = fs::symlink_metadata(&p) else { continue };
@@ -348,7 +356,7 @@ fn bundle(cfg: &Config) -> Vec<AppEntry> {
         let key = if cfg.except.reason(&p).is_some() {
             Some(t!("Ignored, on your Exclude list. Remove it from the list in Settings to uninstall this app."))
         } else {
-            (meta.uid() != me).then(|| t!("Only Finder can remove this one. Move it to the Trash there, then come back here to stash its data."))
+            (!sys::owned_by_me(&p, &meta)).then(|| t!("Only {0} can remove this one. Move it to the Trash there, then come back here to stash its data.", sys::file_manager_name()))
         };
         let aliases = name_other.iter().map(|n| norm(n)).filter(|n| n.len() >= 3).collect();
         apps.push(AppEntry { name: title, path: p, id: id.to_lowercase(), aliases, key, ..Default::default() });
@@ -496,20 +504,27 @@ fn complete(apps: &mut [AppEntry]) {
     if apps.is_empty() {
         return;
     }
-    let mut args: Vec<&std::ffi::OsStr> = ["-raw", "-name", "kMDItemLastUsedDate"].map(std::ffi::OsStr::new).to_vec();
-    args.extend(apps.iter().map(|a| a.path.as_os_str()));
-    let (code, k) = run("/usr/bin/mdls", args, 20);
-    let date: Vec<String> = k.split('\0').map(|s| s.chars().take(10).collect()).collect();
-    if code == 0 && date.len() == apps.len() {
-        for (a, t) in apps.iter_mut().zip(date) {
-            a.opened = if t.starts_with("20") { t } else { String::new() };
+    #[cfg(target_os = "macos")]
+    {
+        let mut args: Vec<&std::ffi::OsStr> = ["-raw", "-name", "kMDItemLastUsedDate"].map(std::ffi::OsStr::new).to_vec();
+        args.extend(apps.iter().map(|a| a.path.as_os_str()));
+        let (code, k) = run("/usr/bin/mdls", args, 20);
+        let date: Vec<String> = k.split('\0').map(|s| s.chars().take(10).collect()).collect();
+        if code == 0 && date.len() == apps.len() {
+            for (a, t) in apps.iter_mut().zip(date) {
+                a.opened = if t.starts_with("20") { t } else { String::new() };
+            }
+        }
+        for cask in ["/opt/homebrew/Caskroom/*/*/*.app", "/usr/local/Caskroom/*/*/*.app"].iter().flat_map(|p| glob::glob(p).into_iter().flatten().flatten()) {
+            let token = cask.ancestors().nth(2).map(name).unwrap_or_default();
+            for a in apps.iter_mut().filter(|a| real(&cask) == real(&a.path)) {
+                a.note = Some(t!("Installed with Homebrew. Then also run: brew uninstall --cask {0}", &token));
+            }
         }
     }
-    for cask in ["/opt/homebrew/Caskroom/*/*/*.app", "/usr/local/Caskroom/*/*/*.app"].iter().flat_map(|p| glob::glob(p).into_iter().flatten().flatten()) {
-        let token = cask.ancestors().nth(2).map(name).unwrap_or_default();
-        for a in apps.iter_mut().filter(|a| real(&cask) == real(&a.path)) {
-            a.note = Some(t!("Installed with Homebrew. Then also run: brew uninstall --cask {0}", &token));
-        }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = apps;
     }
 }
 

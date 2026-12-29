@@ -6,10 +6,8 @@ use crate::language::Text;
 use crate::t;
 use crate::util::{delete_permanent, run};
 use serde::Deserialize;
-use std::ffi::CString;
 use std::fs;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -102,7 +100,7 @@ impl Source {
         if app.components().any(|c| c.as_os_str() == "AppTranslocation") {
             return Err(t!("move Togok to the Applications folder and open it from there first"));
         }
-        let can_written = |p: &Path| CString::new(p.as_os_str().as_bytes()).is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0);
+        let can_written = |p: &Path| crate::sys::writable(p);
         match app.parent() {
             Some(folder) if can_written(folder) && can_written(app) => Ok(app),
             _ => Err(t!("this account cannot change {0}", app.display().to_string())),
@@ -111,7 +109,10 @@ impl Source {
 
     
     pub fn find(&self) -> Result<Option<Release>, Text> {
-        let (code, content) = run("/usr/bin/curl", self.options_curl().iter().map(String::as_str).chain(["--max-time", "20", "-w", "\n%{http_code}", "-H", "Accept: application/vnd.github+json", &self.api]), 25);
+        if !cfg!(target_os = "macos") {
+            return Ok(None);
+        }
+        let (code, content) = run(curl_bin(), self.options_curl().iter().map(String::as_str).chain(["--max-time", "20", "-w", "\n%{http_code}", "-H", "Accept: application/vnd.github+json", &self.api]), 25);
         let (content, status) = content.rsplit_once('\n').unwrap_or_default();
         match (code, status) {
             (0, "200") => {}
@@ -167,7 +168,7 @@ impl Source {
         progress(r.size); 
         let list = fs::read_to_string(&sha).unwrap_or_default();
         let hope = list.lines().filter_map(|b| b.split_once(char::is_whitespace)).find(|(_, name)| name.trim_start().trim_start_matches('*') == r.name_zip);
-        let real = run("/usr/bin/shasum", ["-a".as_ref(), "256".as_ref(), zip.as_os_str()], 120).1;
+        let real = run(if cfg!(windows) { "certutil" } else { "/usr/bin/shasum" }, if cfg!(windows) { ["-hashfile".as_ref(), zip.as_os_str(), "SHA256".as_ref()] } else { ["-a".as_ref(), "256".as_ref(), zip.as_os_str()] }, 120).1;
         let real = real.split_whitespace().next().unwrap_or_default();
         if real.len() != 64 || hope.is_none_or(|(h, _)| !h.eq_ignore_ascii_case(real)) {
             return Err(t!("the download does not match its checksum"));
@@ -221,7 +222,7 @@ impl Source {
 
     fn take(&self, url: &str, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<(), Text> {
         let failed = || t!("the download did not finish");
-        let mut child = Command::new("/usr/bin/curl")
+        let mut child = Command::new(curl_bin())
             .args(self.options_curl())
             .args(["-f", "--speed-limit", "500", "--speed-time", "30", "--max-filesize", &LARGEST.to_string(), "-o"])
             .arg(to)
@@ -265,11 +266,34 @@ fn check_app(app: &Path, version: &str) -> Result<(), Text> {
 }
 
 
+fn curl_bin() -> &'static str {
+    if cfg!(windows) { "curl.exe" } else { "/usr/bin/curl" }
+}
+
 fn swap(a: &Path, b: &Path) -> io::Result<()> {
-    let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other);
-    let (a, b) = (c(a)?, c(b)?);
-    match unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } {
-        0 => Ok(()),
-        _ => Err(io::Error::last_os_error()),
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other);
+        let (a, b) = (c(a)?, c(b)?);
+        match unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } {
+            0 => Ok(()),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let tmp = b.with_file_name(".togok-swap");
+        fs::rename(b, &tmp)?;
+        match fs::rename(a, b) {
+            Ok(()) => {
+                let _ = delete_permanent(&tmp);
+                Ok(())
+            }
+            Err(e) => {
+                let _ = fs::rename(&tmp, b);
+                Err(e)
+            }
+        }
     }
 }

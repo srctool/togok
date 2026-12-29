@@ -8,7 +8,6 @@ use togok::state::Hub;
 use togok::terminal::select;
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -28,7 +27,7 @@ fn quarantine_restore_delete() {
     assert_eq!(restore(&session, None, &c).unwrap().0.len(), 1);
     assert!(nm.join("a/index.js").exists() && !session.exists());
 
-    fs::set_permissions(nm.join("a"), fs::Permissions::from_mode(0o500)).unwrap(); 
+    chmod(nm.join("a"), 0o500);
     let session = relocate(&[item(&nm, Dev)], &c).unwrap().session.unwrap();
     delete(&session, None, &c).unwrap();
     assert!(!session.exists() && !nm.exists());
@@ -92,15 +91,16 @@ fn note_stash_language_english() {
 }
 
 #[test]
+#[cfg(unix)]
 fn container_which_protected_macos() {
     let r = Home::new();
     let p = r.home.join("Library/Containers/com.contoh.app");
     write(p.join("data"), "x");
     let parent = p.parent().unwrap();
-    fs::set_permissions(parent, fs::Permissions::from_mode(0o500)).unwrap();
+    chmod(parent, 0o500);
     let c = r.cfg();
     let h = relocate(&[item(&p, Leftover)], &c).unwrap();
-    fs::set_permissions(parent, fs::Permissions::from_mode(0o700)).unwrap();
+    chmod(parent, 0o700);
     assert!(h.session.is_none() && h.move_.is_empty());
     assert!(h.skipped[0].1.to_string().contains("Finder"), "{}", h.skipped[0].1);
     assert!(p.join("data").exists() && list(&c).is_empty());
@@ -125,8 +125,8 @@ fn delete_not_following_symlink() {
     let c = r.cfg();
     let nm = r.project("lama").join("node_modules");
     let outside = write(r.home.join("Documents/penting.txt"), "x");
-    symlink(outside.parent().unwrap(), nm.join("tautan")).unwrap();
-    fs::set_permissions(nm.join("a"), fs::Permissions::from_mode(0o500)).unwrap();
+    symlink(outside.parent().unwrap(), nm.join("tautan"));
+    chmod(nm.join("a"), 0o500);
     let session = relocate(&[item(&nm, Dev)], &c).unwrap().session.unwrap();
     delete(&session, None, &c).unwrap();
     assert!(outside.exists());
@@ -245,7 +245,10 @@ fn item_held_reported_at_ui() {
     p.scan();
     wait(&p);
     let n = id(&p, "Caches/pip");
-    p.view().items.get_mut(&n).unwrap().process = vec!["launchd".into()];
+    let pattern = if cfg!(windows) { "launchd" } else { "launchd" };
+    let mut hold_cmd = sleeper("launchd");
+    let _hold = cfg!(windows).then(|| Proc::new(&mut hold_cmd));
+    p.view().items.get_mut(&n).unwrap().process = vec![pattern.into()];
     p.clean(vec![n, 9999]);
     wait(&p);
     let k = p.view();
@@ -384,7 +387,7 @@ fn mark_open_following_app() {
     let program = r.home.join("Applications/Kopi.app/Contents/MacOS/Kopi");
     write(r.home.join("Applications/Kopi.app/Contents/Info.plist"), r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.warung.kopi</string></dict></plist>"#);
     write(&program, "");
-    fs::copy("/bin/sleep", &program).unwrap();
+    install_sleeper(&program);
     write(r.home.join("Library/Caches/com.warung.kopi/x"), vec![1; 21 * MB]);
     let p = hub(&r);
     p.scan();
@@ -394,7 +397,16 @@ fn mark_open_following_app() {
     assert!(can());
     p.check_open(false);
     wait(&p);
-    let open = Proc::new(Command::new(&program).arg("30"));
+    let mut open_cmd = if cfg!(windows) {
+        let mut c = Command::new(program.with_extension("exe"));
+        c.args(["--ignored", "--exact", "common::sleep_until_killed", "30"]);
+        c
+    } else {
+        let mut c = Command::new(&program);
+        c.arg("30");
+        c
+    };
+    let open = Proc::new(&mut open_cmd);
     p.check_open(false); 
     wait(&p);
     assert!(!can());

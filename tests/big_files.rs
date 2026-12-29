@@ -2,9 +2,7 @@
 mod common;
 use common::*;
 use std::fs;
-use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use togok::big_files::find;
 use togok::quarantine::relocate;
 use togok::rules::{Config, Category, Level};
@@ -39,8 +37,8 @@ fn which_shown_and_which_can_chosen() {
     can.iter().chain(&view).map(|x| x.0).chain(not).chain(["simpan.mov"]).for_each(|p| _ = big(&r, p));
     package.iter().for_each(|p| _ = big(&r, &format!("{}/isi/disk", p.0)));
     git(&old, &["add", "-f", "terlacak.bin"]);
-    symlink(r.home.join("simpan.mov"), r.home.join("tautan.mov")).unwrap();
-    fs::File::create(r.home.join("renggang.img")).unwrap().set_len(1 << 40).unwrap(); 
+    let _ = togok::sys::symlink(&r.home.join("simpan.mov"), &r.home.join("tautan.mov"));
+    togok::sys::sparse_file(&r.home.join("renggang.img"), 1 << 40).unwrap(); 
     write(r.home.join("kecil.mov"), vec![1; MB]);
     let c = cfg_small(&r);
     c.except.add(&r.home.join("lewati")).unwrap();
@@ -70,12 +68,18 @@ fn guard_assess_again_before_moved() {
     }
     
     write(r.home.join("Downloads/isi/a"), "x");
-    symlink(r.home.join("Downloads/isi/a"), r.home.join("tautan")).unwrap();
+    if cfg!(windows) {
+        symlink(r.home.join("Downloads/isi"), r.home.join("tautan"));
+    } else {
+        symlink(r.home.join("Downloads/isi/a"), r.home.join("tautan"));
+    }
     for p in ["Downloads", "Downloads/isi", "tautan", ""] {
         assert!(reject(&r.home.join(p)).is_some(), "{p} lolos");
     }
     let open = write(r.home.join("Downloads/terbuka.log"), "x");
-    let _tail = Proc::new(Command::new("/usr/bin/tail").arg("-f").arg(&open).current_dir("/"));
+    let mut tail = hold_file(&open);
+    tail.current_dir(if cfg!(windows) { r"C:\" } else { "/" });
+    let _tail = Proc::new(&mut tail);
     togok::running::snapshot_new();
     assert!(reject(&open).unwrap().contains("a process is working"));
     assert_eq!(reject(&r.home.join("Downloads/isi/a")), None);

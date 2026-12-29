@@ -4,7 +4,7 @@
 
 # Togok
 
-**Clean up your development Mac.**
+**Clean up your development machine.**
 
 Find build folders, caches, and large files. Review each path and move your selection to Stash.<br>
 Restore what you need, then delete the rest to free space.
@@ -74,7 +74,7 @@ In **Big files** and **Apps → Removed**, a filter keeps hidden selections. The
 
 ## Install
 
-Togok runs on macOS 12 or later, on Apple silicon and Intel.
+Togok runs on macOS 12 or later, on Apple silicon and Intel. A Windows build is available from source.
 
 1. Download the universal DMG or ZIP from [Releases](https://github.com/srctool/togok/releases/latest). Open the DMG or extract the ZIP.
 2. Copy `Togok.app` to Applications. Eject the disk image if you used one, then open the copy in Applications.
@@ -100,7 +100,17 @@ The updater contacts GitHub without sending scan results or project paths. To lo
 
 ### Build from source
 
-You need Rust 1.99 or later and the Xcode command line tools. An app that you build yourself is not blocked.
+On macOS you need Rust 1.99 or later and the Xcode command line tools. An app that you build yourself is not blocked.
+
+On Windows you need Rust 1.99 or later and the MSVC C++ build tools. Then:
+
+```bash
+git clone https://github.com/srctool/togok.git
+cd togok
+cargo build --release
+./target/release/togok.exe --init
+./target/release/togok.exe
+```
 
 ```bash
 git clone https://github.com/srctool/togok.git

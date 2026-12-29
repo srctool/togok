@@ -11,7 +11,7 @@ use crate::scan::Item;
 use crate::t;
 use crate::util::*;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use crate::sys;
 use std::path::{Path, PathBuf};
 
 
@@ -75,7 +75,8 @@ fn kind(p: &Path, cfg: &Config) -> Text {
 
 
 fn search(cfg: &Config, min: u64) -> Vec<(PathBuf, u64)> {
-    let Ok(volume) = fs::metadata(&cfg.home).map(|m| m.dev()) else { return vec![] };
+    let Ok(meta) = fs::metadata(&cfg.home) else { return vec![] };
+    let volume = sys::device(&cfg.home, &meta);
     let mut found = Vec::new();
     let mut queue = vec![cfg.home.clone()];
     while !queue.is_empty() && queue.len() < SEED {
@@ -97,11 +98,11 @@ fn content_folder(folder: &Path, cfg: &Config, volume: u64, min: u64, found: &mu
     let mut inside = Vec::new();
     for e in content.flatten() {
         let Ok(m) = e.metadata() else { continue };
-        if m.dev() != volume {
+        let p = e.path();
+        if sys::device(&p, &m) != volume {
             continue;
         }
         if m.is_dir() {
-            let p = e.path();
             if !needs_entered(&p, cfg) {
                 continue;
             }
@@ -113,8 +114,8 @@ fn content_folder(folder: &Path, cfg: &Config, volume: u64, min: u64, found: &mu
             if size >= min {
                 found.push((p, size));
             }
-        } else if m.is_file() && m.blocks() * 512 >= min {
-            found.push((e.path(), m.blocks() * 512));
+        } else if m.is_file() && sys::allocated(&p, &m) >= min {
+            found.push((p, sys::allocated(&e.path(), &m)));
         }
     }
     inside

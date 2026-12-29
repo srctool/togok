@@ -42,7 +42,7 @@ impl Except {
         if row.trim().is_empty() || row.starts_with('#') {
             return None;
         }
-        let p = row.strip_prefix("~/").map_or_else(|| PathBuf::from(row), |x| self.home.join(x));
+        let p = row.strip_prefix("~/").or_else(|| row.strip_prefix("~\\")).map_or_else(|| PathBuf::from(row), |x| self.home.join(x));
         let valid = p.is_absolute() && !exists_point_two(&p);
         Some(if valid { Ok(p) } else { Err(t!("{0}: the path must start with ~/ or /: {1}", self.file.display().to_string(), row).to_string()) })
     }
@@ -71,7 +71,7 @@ impl Except {
 
     pub fn add(&self, p: &Path) -> Result<(), Text> {
         let entry = match p.strip_prefix(&self.home) {
-            Ok(x) => Path::new("~").join(x),
+            Ok(x) => PathBuf::from(format!("~/{}", crate::sys::slash(x))),
             Err(_) => p.to_path_buf(),
         };
         let Some(entry) = entry.to_str().filter(|s| !s.contains(['\n', '\r']) && p.is_absolute() && !exists_point_two(p)) else {
@@ -108,7 +108,7 @@ impl Except {
         }
         let content = self.content.read().unwrap_or_else(PoisonError::into_inner);
         let at_here = content.iter().find(|i| (at_inside(&i.path, p) || at_inside(&i.pristine, &pristine)) && fs::symlink_metadata(&i.path).is_ok())?;
-        let n = at_here.path.strip_prefix(&self.home).map_or_else(|_| at_here.path.display().to_string(), |x| format!("~/{}", x.display()));
+        let n = at_here.path.strip_prefix(&self.home).map_or_else(|_| crate::sys::slash(&at_here.path), |x| format!("~/{}", crate::sys::slash(x)));
         Some(t!("contains an ignored folder: {0}", n))
     }
 }

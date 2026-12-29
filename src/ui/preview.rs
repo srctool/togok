@@ -1,7 +1,4 @@
 use super::*;
-#[cfg(not(test))]
-use std::process::{Command, Stdio};
-
 impl AppWindow {
     pub(super) fn quick_look(&mut self, ev: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         if ev.keystroke.key != "space"
@@ -48,10 +45,10 @@ impl AppWindow {
             return;
         }
         let task = cx.background_executor().spawn(async move {
-            Command::new("/usr/bin/qlmanage").arg("-p").arg(path).stdout(Stdio::null()).stderr(Stdio::null()).status()
+            crate::sys::preview_file(&path).is_ok()
         });
         cx.spawn(async move |this, cx| {
-            if !task.await.is_ok_and(|status| status.success()) {
+            if !task.await {
                 let _ = this.update(cx, |s, cx| {
                     s.notification = Some(t!("Quick Look couldn’t preview this item.").into());
                     cx.notify();

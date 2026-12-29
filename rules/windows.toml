@@ -1,0 +1,141 @@
+# Windows caches, logs, and SDK folders. Paths stay under ~/ so the same safety checks apply.
+[[location]]
+path = "~/AppData/Local/npm-cache"
+level = "safe"
+reason = "npm cache"
+impact = ["download"]
+processes = ["=npm", "npm-cli.js", "npm.cmd"]
+
+[[location]]
+path = "~/AppData/Local/Yarn/Cache"
+level = "safe"
+reason = "Yarn cache"
+impact = ["download"]
+processes = ["yarn.js", "yarn.cmd"]
+
+[[location]]
+path = "~/AppData/Local/pip/cache"
+level = "safe"
+reason = "pip cache"
+impact = ["download"]
+
+[[location]]
+path = "~/AppData/Local/pypoetry/Cache"
+level = "safe"
+reason = "Poetry download cache"
+impact = ["download"]
+processes = ["=poetry"]
+
+[[location]]
+path = "~/AppData/Local/ms-playwright"
+level = "review"
+reason = "browsers for Playwright; reinstall with npx playwright install"
+impact = ["download"]
+
+[[location]]
+path = "~/AppData/Local/Cypress/Cache"
+level = "review"
+reason = "Cypress app; reinstall with npx cypress install"
+impact = ["download"]
+
+[[location]]
+path = "~/AppData/Local/Android/Sdk/system-images/*/*"
+category = "android"
+level = "review"
+reason = "system image, not used by any AVD"
+impact = ["download"]
+check = "avd"
+processes = ["qemu-system", "emulator.exe"]
+
+[[location]]
+path = "~/AppData/Local/Android/Sdk/ndk/*"
+category = "android"
+level = "review"
+reason = "NDK, not referenced by Flutter or active projects; Gradle downloads it again if a plugin needs it"
+impact = ["download"]
+check = "ndk"
+processes = ["GradleDaemon", "GradleWrapperMain"]
+
+[[location]]
+path = "~/AppData/Roaming/Cursor/logs"
+category = "junk"
+level = "safe"
+reason = "Cursor logs"
+processes = ["Cursor.exe"]
+
+[[location]]
+path = "~/AppData/Roaming/Cursor/CachedData"
+category = "junk"
+level = "safe"
+reason = "Cursor code cache"
+processes = ["Cursor.exe"]
+
+[[location]]
+path = "~/AppData/Roaming/Code/logs"
+category = "junk"
+level = "safe"
+reason = "VS Code logs"
+processes = ["Code.exe"]
+
+[[location]]
+path = "~/AppData/Roaming/Code/CachedData"
+category = "junk"
+level = "safe"
+reason = "VS Code code cache"
+processes = ["Code.exe"]
+
+[[location]]
+path = "~/AppData/Roaming/*/Cache"
+category = "junk"
+level = "safe"
+reason = "web cache, the app downloads it again"
+check = "chromium"
+
+[[location]]
+path = "~/AppData/Roaming/*/Code Cache"
+category = "junk"
+level = "safe"
+reason = "compiled web code, rebuilt by the app"
+
+[[location]]
+path = "~/AppData/Roaming/*/logs"
+category = "junk"
+level = "review"
+reason = "app logs, only needed to look into a problem"
+
+[[location]]
+path = "~/AppData/Local/Google/Chrome/User Data/*/Cache"
+level = "safe"
+reason = "Chrome web cache, downloaded again as you browse"
+processes = ["chrome.exe"]
+
+[[location]]
+path = "~/AppData/Local/Microsoft/Edge/User Data/*/Cache"
+level = "safe"
+reason = "Edge web cache, downloaded again as you browse"
+processes = ["msedge.exe"]
+
+[[location]]
+path = "~/AppData/Local/BraveSoftware/Brave-Browser/User Data/*/Cache"
+level = "safe"
+reason = "Brave web cache, downloaded again as you browse"
+processes = ["brave.exe"]
+
+[[location]]
+path = "~/AppData/Local/Mozilla/Firefox/Profiles/*/cache2"
+level = "safe"
+reason = "Firefox web cache, downloaded again as you browse"
+processes = ["firefox.exe"]
+
+[[note]]
+path = "~/AppData/Roaming/Cursor/User/globalStorage/state.vscdb"
+reason = "Cursor database with your chat history. Delete old chats inside Cursor, not this file"
+
+[leftover]
+apps = ["~/AppData/Roaming", "~/AppData/Local"]
+commands = ["~/.local/share", "~/.config"]
+not_apps = [
+    "Microsoft", "Packages", "Temp", "Programs", "Comms", "ConnectedDevicesPlatform",
+    "PlaceholderTileLogoFolder", "Publishers", "Windows", "WindowsApps", "CrashDumps",
+    "D3DSCache", "ElevatedDiagnostics", "PeerDistRepub", "VirtualStore", "ToastNotification",
+]

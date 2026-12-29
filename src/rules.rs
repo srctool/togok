@@ -15,7 +15,7 @@ use crate::t;
 use crate::util::*;
 use serde::Deserialize;
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
+use crate::sys;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, PartialOrd, Ord, Hash)]
@@ -369,6 +369,8 @@ const DEFAULT: [(&str, &str); 11] = [
     ("apps.toml", include_str!("../rules/apps.toml")),
     ("files.toml", include_str!("../rules/files.toml")),
 ];
+#[cfg(windows)]
+const WINDOWS: (&str, &str) = ("windows.toml", include_str!("../rules/windows.toml"));
 const EXAMPLE: &str = include_str!("config-example.toml");
 
 
@@ -455,7 +457,11 @@ impl Rule {
 
 
 pub fn open(home: &Path, s: &str) -> Option<PathBuf> {
-    let p = home.join(s.strip_prefix("~/").filter(|x| !x.is_empty() && !x.starts_with('/'))?);
+    let tail = s.strip_prefix("~/").or_else(|| s.strip_prefix("~\\"))?;
+    if tail.is_empty() || tail.starts_with(['/', '\\']) {
+        return None;
+    }
+    let p = home.join(tail);
     (!exists_point_two(&p)).then_some(p)
 }
 
@@ -465,12 +471,19 @@ fn read<T: for<'a> Deserialize<'a>>(text: &str, source: &str) -> Result<T, Strin
 
 
 fn home_pristine(home: &Path) -> bool {
-    
-    let pristine = unsafe {
-        let p = libc::getpwuid(libc::getuid());
-        (!p.is_null()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(std::ffi::CStr::from_ptr((*p).pw_dir).to_bytes())))
-    };
-    pristine.is_none_or(|a| real(&a) == home)
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let pristine = unsafe {
+            let p = libc::getpwuid(libc::getuid());
+            (!p.is_null()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(std::ffi::CStr::from_ptr((*p).pw_dir).to_bytes())))
+        };
+        pristine.is_none_or(|a| real(&a) == home)
+    }
+    #[cfg(not(unix))]
+    {
+        sys::home_dir().map(|a| real(&a) == real(home)).unwrap_or(true)
+    }
 }
 
 fn guess_dev_root(home: &Path) -> PathBuf {
@@ -483,7 +496,7 @@ fn guess_dev_root(home: &Path) -> PathBuf {
 
 impl Config {
     pub fn load() -> Result<Self, String> {
-        let home = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()).ok_or("HOME is not set")?;
+        let home = sys::home_dir()?;
         Self::load_from(&home)
     }
 
@@ -507,6 +520,12 @@ impl Config {
             a.check(&home, n)?;
             rule.add(a);
         }
+        #[cfg(windows)]
+        {
+            let a: Rule = read(WINDOWS.1, WINDOWS.0)?;
+            a.check(&home, WINDOWS.0)?;
+            rule.add(a);
+        }
         let mut extra: Vec<_> = fs::read_dir(home.join(crate::channel::DATA_DIR).join("rules"))
             .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "toml")).collect())
             .unwrap_or_default();
@@ -526,14 +545,21 @@ impl Config {
 
         let dev_root = match c.dev_root.as_str() {
             "" => guess_dev_root(&home),
-            s if s.starts_with('/') => PathBuf::from(s),
+            s if Path::new(s).is_absolute() || s.starts_with('/') => PathBuf::from(s),
             s => open(&home, s).ok_or(t!("dev_root must start with ~/ or /: {0}", s).to_string())?,
         };
         let dev_root = real(&dev_root);
         check_dev_root(&home, &dev_root).map_err(|e| e.to_string())?;
         let mac_pristine = home_pristine(&home);
         let (folder_app, note_installation) = if mac_pristine {
-            (vec!["/Applications".into(), home.join("Applications"), "/System/Applications".into()], "/Library/Receipts/InstallHistory.plist".into())
+            #[cfg(windows)]
+            {
+                (sys::program_roots(), home.join("InstallHistory.plist"))
+            }
+            #[cfg(not(windows))]
+            {
+                (vec!["/Applications".into(), home.join("Applications"), "/System/Applications".into()], "/Library/Receipts/InstallHistory.plist".into())
+            }
         } else {
             (vec![home.join("Applications")], home.join("InstallHistory.plist"))
         };
@@ -582,8 +608,8 @@ impl Config {
 
     pub fn short(&self, p: &Path) -> String {
         match p.strip_prefix(&self.home) {
-            Ok(x) if !x.as_os_str().is_empty() => format!("~/{}", x.display()),
-            _ => p.display().to_string(),
+            Ok(x) if !x.as_os_str().is_empty() => format!("~/{}", sys::slash(x)),
+            _ => sys::strip_verbatim(p.to_path_buf()).display().to_string(),
         }
     }
 
@@ -643,14 +669,15 @@ impl Config {
 
 fn path_command(home: &Path) -> Vec<PathBuf> {
     let mut all = std::env::var("PATH").unwrap_or_default();
-    if at_bundle() {
+    if at_bundle() && cfg!(not(windows)) {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
         let (_, k) = run(&shell, ["-ilc", "printf '\\n@@%s@@' \"$PATH\""], 8);
         if let Some(p) = k.rsplit("@@").nth(1) {
             all = format!("{all}:{p}");
         }
     }
-    let mut outcome: Vec<PathBuf> = all.split(':').filter(|x| x.starts_with('/')).map(PathBuf::from).collect();
+    let mut outcome: Vec<PathBuf> = std::env::split_paths(&all).filter(|p| p.is_absolute()).collect();
+    #[cfg(not(windows))]
     outcome.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
     outcome.extend([".local/bin", "bin", ".cargo/bin", "go/bin"].map(|x| home.join(x)));
     let mut unique = Vec::new();
@@ -660,5 +687,10 @@ fn path_command(home: &Path) -> Vec<PathBuf> {
 
 
 pub fn at_bundle() -> bool {
-    std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS/"))
+    std::env::current_exe().is_ok_and(|p| {
+        let text = p.to_string_lossy();
+        let lower = text.replace('\\', "/").to_ascii_lowercase();
+        text.contains(".app/Contents/MacOS/")
+            || (cfg!(windows) && lower.ends_with("/togok.exe") && !lower.contains("/target/"))
+    })
 }

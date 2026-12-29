@@ -12,7 +12,7 @@ use crate::util::*;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use crate::sys;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -73,7 +73,7 @@ pub fn relocate_folder_old(cfg: &Config) -> io::Result<()> {
     if !fs::symlink_metadata(&old).is_ok_and(|m| m.is_dir()) {
         return Ok(());
     }
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(&new)?;
+    sys::create_private_dir(&new, true)?;
     for session in crate::leftovers::subfolder(&old) {
         let target = new.join(name(&session));
         if fs::symlink_metadata(&target).is_err() {
@@ -114,16 +114,16 @@ fn move_(items: &[Item], cfg: &Config, action: Kind, label: &[String]) -> io::Re
     running::snapshot_new();
     let root = cfg.quarantine();
     let session = root.join(chrono::Local::now().format("%Y%m%d-%H%M%S-%6f").to_string());
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(&root)?;
-    fs::DirBuilder::new().mode(0o700).create(&session)?;
-    let volume = fs::metadata(&session)?.dev();
+    sys::create_private_dir(&root, true)?;
+    sys::create_private_dir(&session, false)?;
+    let volume = sys::device(&session, &fs::metadata(&session)?);
     let (mut move_, mut skipped) = (Vec::new(), Vec::new());
     for (n, i) in items.iter().enumerate() {
         if bundle_previously && !skipped.is_empty() && move_.is_empty() {
             break;
         }
         let mut reject = safety::reason_reject(i, cfg);
-        if reject.is_none() && !fs::symlink_metadata(&i.path).is_ok_and(|m| m.dev() == volume) {
+        if reject.is_none() && !fs::symlink_metadata(&i.path).is_ok_and(|m| sys::device(&i.path, &m) == volume) {
             reject = Some(t!("on another volume"));
         }
         if let Some(s) = reject {
@@ -227,13 +227,7 @@ impl RestoreMode {
 // The existence check in the review dialog is only advisory. Never replace a
 // destination created between review and the actual move, even an empty folder.
 fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-    let from = CString::new(from.as_os_str().as_bytes())?;
-    let to = CString::new(to.as_os_str().as_bytes())?;
-    // SAFETY: both strings remain valid and NUL-terminated for the call.
-    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
-    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+    sys::rename_exclusive(from, to)
 }
 
 fn move_back(c: &Content, mode: &RestoreMode, cfg: &Config) -> io::Result<PathBuf> {

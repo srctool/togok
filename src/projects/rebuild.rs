@@ -271,7 +271,7 @@ mod tests {
 
     fn prepare(files: &[(&str, &str)]) -> (tempfile::TempDir, Config, PathBuf) {
         let t = tempfile::tempdir().unwrap();
-        let home = t.path().canonicalize().unwrap();
+        let home = crate::util::real(t.path());
         let root = home.join("Projects");
         for (name, content) in files {
             let path = root.join(name);
@@ -377,9 +377,11 @@ mod tests {
 
     #[test]
     fn copy_quoting_path_and_rejecting_row_new() {
-        let s = Suggestion::new(Path::new("/Users/Test/Tim's app $(x)"), "npm ci", t!("package-lock.json"));
-        assert_eq!(s.copy().unwrap(), "cd '/Users/Test/Tim'\"'\"'s app $(x)' && npm ci");
-        assert!(Suggestion { folder: "/a\nb".into(), ..s }.copy().is_none());
+        let folder = if cfg!(windows) { Path::new(r"C:\Users\Test\Tim's app $(x)") } else { Path::new("/Users/Test/Tim's app $(x)") };
+        let s = Suggestion::new(folder, "npm ci", t!("package-lock.json"));
+        let quoted = if cfg!(windows) { "cd 'C:\\Users\\Test\\Tim'\"'\"'s app $(x)' && npm ci" } else { "cd '/Users/Test/Tim'\"'\"'s app $(x)' && npm ci" };
+        assert_eq!(s.copy().unwrap(), quoted);
+        assert!(Suggestion { folder: if cfg!(windows) { "C:\\a\nb".into() } else { "/a\nb".into() }, ..s }.copy().is_none());
     }
 
     #[test]

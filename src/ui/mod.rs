@@ -608,6 +608,8 @@ fn common(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-q", Exit, None),
         KeyBinding::new("cmd-w", Exit, None),
+        KeyBinding::new("ctrl-q", Exit, None),
+        KeyBinding::new("ctrl-w", Exit, None),
         KeyBinding::new("escape", Step, None),
         KeyBinding::new("tab", Next, None),
         KeyBinding::new("shift-tab", Previous, None),

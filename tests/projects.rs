@@ -136,18 +136,24 @@ fn folder_which_not_safe_rejected() {
     let c = r.cfg();
     c.project.set_folder(&[&r.home.join("Documents/GitHub")]).unwrap();
     let before = fs::read(data(&r, "projects.json")).unwrap();
-    std::os::unix::fs::symlink(r.home.join("Library"), r.home.join("pintas")).unwrap();
     fs::create_dir_all(r.home.join("Library/x")).unwrap();
+    symlink(r.home.join("Library"), r.home.join("pintas"));
     for p in ["", "Library", "library/x", "pintas/x", ".config/x", "Applications", "Pictures", ".togok/stash", ".togok-dev", "Kode/../Library"] {
         assert!(c.project.set_folder(&[&r.home.join(p)]).is_err(), "{p}");
     }
-    for p in ["/", "/Applications", "/Volumes", "/Users/Shared/togok-root", "/usr/local", "kode"] {
+    let blocked = if cfg!(windows) {
+        [r"C:\", r"C:\Windows", r"C:\Volumes", r"C:\Users\Shared\togok-root", r"C:\Program Files", "kode"]
+    } else {
+        ["/", "/Applications", "/Volumes", "/Users/Shared/togok-root", "/usr/local", "kode"]
+    };
+    for p in blocked {
         assert!(c.project.set_folder(&[Path::new(p)]).is_err(), "{p}");
     }
     assert_eq!(c.project.current().dev_roots, [r.home.join("Documents/GitHub")]);
     assert_eq!(fs::read(data(&r, "projects.json")).unwrap(), before);
-    c.project.set_folder(&[Path::new("/Volumes/Tidak Terpasang/kode")]).unwrap();
-    assert_eq!(r.cfg().project.current().dev_roots, [Path::new("/Volumes/Tidak Terpasang/kode")]);
+    let unmounted = if cfg!(windows) { r"D:\Tidak Terpasang\kode" } else { "/Volumes/Tidak Terpasang/kode" };
+    c.project.set_folder(&[Path::new(unmounted)]).unwrap();
+    assert_eq!(r.cfg().project.current().dev_roots, [Path::new(unmounted)]);
 }
 
 #[test]
@@ -206,7 +212,7 @@ fn location_overlapping_and_alias_not_duplicating_project() {
     fs::create_dir(&code).unwrap();
     fs::rename(second, code.join("app")).unwrap();
     let alias = r.home.join("pintas");
-    std::os::unix::fs::symlink(&code, &alias).unwrap();
+    symlink(&code, &alias);
     let mut c = r.cfg();
     (c.min_mb, c.age_project_days) = (0, -1);
     for list in [[&child, &code, &r.dev, &alias, &r.dev], [&r.dev, &child, &code, &r.dev, &alias]] {
