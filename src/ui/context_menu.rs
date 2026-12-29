@@ -137,9 +137,68 @@ pub(super) fn show<T>(menu: &[Option<(T, Text)>]) -> futures_channel::oneshot::R
     rx
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub(super) fn show<T>(menu: &[Option<(T, Text)>]) -> futures_channel::oneshot::Receiver<usize> {
+    use windows_popup::track;
+    let (tx, rx) = futures_channel::oneshot::channel::<usize>();
+    if let Some(n) = track(menu) {
+        let _ = tx.send(n);
+    }
+    rx
+}
+
+#[cfg(all(not(target_os = "macos"), not(windows)))]
 pub(super) fn show<T>(_: &[Option<(T, Text)>]) -> futures_channel::oneshot::Receiver<usize> {
     futures_channel::oneshot::channel().1
+}
+
+#[cfg(windows)]
+mod windows_popup {
+    use super::Text;
+
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn CreatePopupMenu() -> isize;
+        fn AppendMenuW(menu: isize, flags: u32, id: usize, text: *const u16) -> i32;
+        fn TrackPopupMenu(menu: isize, flags: u32, x: i32, y: i32, reserved: i32, hwnd: isize, rect: *const u8) -> i32;
+        fn DestroyMenu(menu: isize) -> i32;
+        fn GetCursorPos(point: *mut Point) -> i32;
+        fn GetForegroundWindow() -> isize;
+    }
+
+    pub fn track<T>(menu: &[Option<(T, Text)>]) -> Option<usize> {
+        const MF_STRING: u32 = 0;
+        const MF_SEPARATOR: u32 = 0x800;
+        const TPM_RETURNCMD: u32 = 0x0100;
+        const TPM_LEFTALIGN: u32 = 0;
+        let handle = unsafe { CreatePopupMenu() };
+        if handle == 0 {
+            return None;
+        }
+        for (index, item) in menu.iter().enumerate() {
+            match item {
+                Some((_, title)) => {
+                    let mut wide: Vec<u16> = title.to_string().encode_utf16().chain(Some(0)).collect();
+                    unsafe { AppendMenuW(handle, MF_STRING, index + 1, wide.as_mut_ptr()) };
+                }
+                None => {
+                    unsafe { AppendMenuW(handle, MF_SEPARATOR, 0, std::ptr::null()) };
+                }
+            }
+        }
+        let mut point = Point { x: 0, y: 0 };
+        unsafe { GetCursorPos(&mut point) };
+        let hwnd = unsafe { GetForegroundWindow() };
+        let chosen = unsafe { TrackPopupMenu(handle, TPM_RETURNCMD | TPM_LEFTALIGN, point.x, point.y, 0, hwnd, std::ptr::null()) };
+        unsafe { DestroyMenu(handle) };
+        (chosen > 0).then_some((chosen as usize) - 1)
+    }
 }
 
 #[cfg(test)]

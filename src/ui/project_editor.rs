@@ -57,7 +57,7 @@ impl Editor {
     fn add(&mut self, path: PathBuf) {
         let name = match self.project.dev_roots.as_slice() {
             [root] if path == *root => t!("Projects folder").to_string(),
-            [root] => path.strip_prefix(root).unwrap_or(&path).display().to_string(),
+            [root] => crate::sys::slash(path.strip_prefix(root).unwrap_or(&path)),
             _ => path.display().to_string(),
         };
         let limit = self.project.limit(&path);
@@ -290,12 +290,12 @@ mod tests {
     #[test]
     fn folder_nested_shown_back_and_not_allowed_exit_from_root() {
         let t = tempfile::tempdir().unwrap();
-        let home = t.path().canonicalize().unwrap();
+        let home = crate::util::real(t.path());
         let dev = home.join("Projects");
         let api = dev.join("team/api");
         fs::create_dir_all(&api).unwrap();
         fs::create_dir(dev.join(".git-cache")).unwrap();
-        std::os::unix::fs::symlink(&home, dev.join("outside")).unwrap();
+        crate::sys::symlink(&home, &dev.join("outside")).unwrap();
         let cfg = Config::load_from(&home).unwrap();
         let mut e = Editor::open(cfg.project.current()).unwrap();
         assert_eq!(e.row.len(), 1);

@@ -2,7 +2,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::io::{self, Read};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use crate::sys;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, mpsc};
@@ -70,23 +70,26 @@ pub fn parallel<T: Send, R: Send>(content: Vec<T>, function: impl Fn(T) -> R + S
 pub fn measure(path: &Path) -> (u64, i64) {
     let Ok(cursor) = fs::symlink_metadata(path) else { return (0, 0) };
     if !cursor.is_dir() {
-        return (cursor.blocks() * 512, cursor.mtime());
+        return (sys::allocated(path, &cursor), sys::mtime(&cursor));
     }
-    let (mut total, mut new) = (cursor.blocks() * 512, 0);
+    let (mut total, mut new) = (sys::allocated(path, &cursor), 0);
     let mut already = HashSet::new();
     let mut queue = vec![path.to_path_buf()];
     while let Some(folder) = queue.pop() {
         let Ok(content) = fs::read_dir(&folder) else { continue };
         for e in content.flatten() {
-            let Ok(m) = e.metadata() else { continue };
-            if m.dev() != cursor.dev() || (!m.is_dir() && m.nlink() > 1 && !already.insert(m.ino())) {
+            let Ok(m) = e.path().symlink_metadata() else { continue };
+            let child = e.path();
+            if sys::device(&child, &m) != sys::device(path, &cursor) || (!m.is_dir() && sys::nlink(&child, &m) > 1 && !already.insert(sys::inode(&child, &m))) {
                 continue;
             }
-            total += m.blocks() * 512;
-            if m.is_dir() {
-                queue.push(e.path());
+            total += sys::allocated(&child, &m);
+            if m.file_type().is_symlink() {
+                continue;
+            } else if m.is_dir() {
+                queue.push(child);
             } else if e.file_name() != ".DS_Store" {
-                new = new.max(m.mtime());
+                new = new.max(sys::mtime(&m));
             }
         }
     }
@@ -103,6 +106,7 @@ pub fn walk(root: &Path, mut visit: impl FnMut(&Path, Vec<String>, &[String]) ->
         for e in content.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             match e.file_type() {
+                Ok(t) if t.is_symlink() => files.push(name),
                 Ok(t) if t.is_dir() => dirs.push(name),
                 Ok(_) => files.push(name),
                 Err(_) => {}
@@ -117,24 +121,17 @@ pub fn walk(root: &Path, mut visit: impl FnMut(&Path, Vec<String>, &[String]) ->
 
 
 pub fn delete_permanent(p: &Path) -> io::Result<()> {
-    if !fs::symlink_metadata(p)?.is_dir() {
+    let meta = fs::symlink_metadata(p)?;
+    if meta.file_type().is_symlink() {
+        return fs::remove_file(p).or_else(|_| fs::remove_dir(p));
+    }
+    if !meta.is_dir() {
         return fs::remove_file(p);
     }
     if fs::remove_dir_all(p).is_ok() {
         return Ok(());
     }
-    let open = |f: &Path| {
-        if let Ok(m) = fs::symlink_metadata(f)
-            && m.is_dir()
-        {
-            let _ = fs::set_permissions(f, fs::Permissions::from_mode(m.permissions().mode() | 0o700));
-        }
-    };
-    open(p);
-    walk(p, |root, dirs, _| {
-        dirs.iter().for_each(|d| open(&root.join(d)));
-        dirs
-    });
+    sys::make_tree_writable(p);
     fs::remove_dir_all(p)
 }
 
@@ -184,7 +181,7 @@ pub fn date(ts: i64) -> String {
 }
 
 pub fn date_change(p: &Path) -> String {
-    date(fs::metadata(p).map_or(0, |m| m.mtime()))
+    date(fs::metadata(p).map_or(0, |m| sys::mtime(&m)))
 }
 
 pub fn name(p: &Path) -> String {
@@ -193,7 +190,7 @@ pub fn name(p: &Path) -> String {
 
 
 pub fn at_inside(child: &Path, parent: &Path) -> bool {
-    let small = |p: &Path| p.to_string_lossy().to_lowercase().trim_end_matches('/').to_string();
+    let small = |p: &Path| sys::strip_verbatim(p.to_path_buf()).to_string_lossy().replace('\\', "/").to_lowercase().trim_end_matches('/').to_string();
     let (a, b) = (small(child), small(parent));
     a == b || (a.starts_with(&b) && a.as_bytes().get(b.len()) == Some(&b'/'))
 }
@@ -201,11 +198,11 @@ pub fn at_inside(child: &Path, parent: &Path) -> bool {
 
 pub fn real(p: &Path) -> PathBuf {
     if let Ok(x) = fs::canonicalize(p) {
-        return x;
+        return sys::strip_verbatim(x);
     }
     match (p.parent(), p.file_name()) {
         (Some(parent), Some(n)) => real(parent).join(n),
-        _ => p.to_path_buf(),
+        _ => sys::strip_verbatim(p.to_path_buf()),
     }
 }
 
@@ -215,13 +212,7 @@ pub fn exists_point_two(p: &Path) -> bool {
 
 
 pub fn disk(path: &Path) -> (u64, u64) {
-    let Ok(c) = std::ffi::CString::new(path.to_string_lossy().as_bytes()) else { return (0, 0) };
-    let mut s: libc::statfs = unsafe { std::mem::zeroed() };
-    
-    if unsafe { libc::statfs(c.as_ptr(), &mut s) } != 0 {
-        return (0, 0);
-    }
-    (s.f_blocks * s.f_bsize as u64, s.f_bavail * s.f_bsize as u64)
+    sys::disk(path)
 }
 
 

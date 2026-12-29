@@ -53,6 +53,10 @@ pub fn folder(cfg: &Config) -> PathBuf {
 
 pub fn open(cfg: &Config) -> Box<dyn Trash> {
     let direct = Direct { folder: folder(cfg) };
+    #[cfg(windows)]
+    if cfg.mac_pristine && !direct.folder.exists() {
+        return Box::new(RecycleBin);
+    }
     if cfg.mac_pristine && direct.rejected() { Box::new(ViaFinder::new(ask_finder)) } else { Box::new(direct) }
 }
 
@@ -188,5 +192,86 @@ impl<F: Fn(&str) -> String> Trash for ViaFinder<F> {
         }
         gone.iter().for_each(deleted);
         Ok(leftover.into_iter().map(|b| (b.name, t!("Finder left it in the Trash"))).collect())
+    }
+}
+
+#[cfg(windows)]
+struct RecycleBin;
+
+#[cfg(windows)]
+impl RecycleBin {
+    fn items() -> Vec<(String, PathBuf, PathBuf, Option<u64>)> {
+        let mut items = Vec::new();
+        for volume in crate::sys::volumes() {
+            let root = volume.path.join("$Recycle.Bin");
+            let Ok(users) = fs::read_dir(&root) else { continue };
+            for user in users.flatten() {
+                let Ok(entries) = fs::read_dir(user.path()) else { continue };
+                for entry in entries.flatten() {
+                    let info = entry.path();
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let Some(rest) = name.strip_prefix("$I") else { continue };
+                    let data = user.path().join(format!("$R{rest}"));
+                    if !data.exists() {
+                        continue;
+                    }
+                    let (original, size) = recycle_info(&info).unwrap_or_else(|| (name.clone(), measure(&data).0));
+                    items.push((original, info, data, Some(size)));
+                }
+            }
+        }
+        items
+    }
+}
+
+#[cfg(windows)]
+fn recycle_info(path: &Path) -> Option<(String, u64)> {
+    let bytes = fs::read(path).ok()?;
+    if bytes.len() < 24 {
+        return None;
+    }
+    let version = u64::from_le_bytes(bytes[0..8].try_into().ok()?);
+    let size = u64::from_le_bytes(bytes[8..16].try_into().ok()?);
+    let wide = if version >= 2 && bytes.len() >= 28 {
+        let chars = u32::from_le_bytes(bytes[24..28].try_into().ok()?) as usize;
+        let start = 28;
+        let end = (start + chars * 2).min(bytes.len());
+        &bytes[start..end]
+    } else {
+        &bytes[24..]
+    };
+    let utf16: Vec<u16> = wide.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+    let original = PathBuf::from(String::from_utf16_lossy(&utf16));
+    let name = original.file_name()?.to_string_lossy().into_owned();
+    Some((name, size))
+}
+
+#[cfg(windows)]
+impl Trash for RecycleBin {
+    fn content(&self) -> Result<Vec<TrashItem>, Error> {
+        Ok(sort(Self::items().into_iter().map(|(name, _, _, size)| TrashItem { name, size }).collect()))
+    }
+
+    fn empty(&self, entry: &[TrashItem], deleted: &mut dyn FnMut(&TrashItem)) -> Result<Vec<(String, Text)>, Error> {
+        let current = Self::items();
+        let mut leftover = Vec::new();
+        for item in entry {
+            let matches: Vec<_> = current.iter().filter(|(name, ..)| name == &item.name).collect();
+            if matches.is_empty() {
+                leftover.push((item.name.clone(), t!("not in the Trash")));
+                continue;
+            }
+            let mut failed = None;
+            for (_, info, data, _) in matches {
+                if let Err(e) = delete_permanent(data).and_then(|_| fs::remove_file(info).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })) {
+                    failed = Some(e.to_string());
+                }
+            }
+            match failed {
+                Some(s) => leftover.push((item.name.clone(), s.into())),
+                None => deleted(item),
+            }
+        }
+        Ok(leftover)
     }
 }

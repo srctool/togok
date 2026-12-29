@@ -1,12 +1,15 @@
 
 mod common;
 use common::*;
-use togok::quarantine::{list, relocate};
+use togok::quarantine::relocate;
+#[cfg(unix)]
+use togok::quarantine::list;
 use togok::rules::Category::*;
 use std::fs;
+#[cfg(unix)]
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::fd::FromRawFd;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -17,7 +20,7 @@ fn snapshot(root: &Path) -> Vec<(PathBuf, i64)> {
     togok::util::walk(root, |a, d, f| {
         for x in d.iter().chain(f) {
             let p = a.join(x);
-            v.push((p.clone(), fs::symlink_metadata(&p).unwrap().mtime_nsec()));
+            v.push((p.clone(), togok::sys::mtime_nsec(&fs::symlink_metadata(&p).unwrap())));
         }
         d
     });
@@ -36,6 +39,7 @@ fn plain(r: &Home, args: &[&str]) -> Output {
 }
 
 
+#[cfg(unix)]
 fn terminal(mut c: Command, response: &[(&str, &str)]) -> String {
     let (mut parent, mut child) = (0, 0);
     let zero: *mut u8 = std::ptr::null_mut();
@@ -66,6 +70,7 @@ fn terminal(mut c: Command, response: &[(&str, &str)]) -> String {
 }
 
 #[test]
+#[cfg(unix)]
 fn flow_full_at_terminal() {
     let r = Home::new();
     let (nm, active) = (r.project("lama").join("node_modules"), r.project("github/kerja/api").join("node_modules"));
@@ -115,6 +120,7 @@ fn preview_showing_without_changing() {
 }
 
 #[test]
+#[cfg(unix)]
 fn summary_colored_at_terminal() {
     let r = Home::new();
     relocate(&[item(r.project("lama").join("node_modules"), Dev)], &r.cfg()).unwrap();
@@ -154,7 +160,7 @@ fn history_printing_all_kind_operation() {
 }
 
 #[test]
-#[cfg(not(feature = "production"))]
+#[cfg(all(unix, not(feature = "production")))]
 #[ignore = "requires the packaged universal release"]
 fn packaged_scan_stash_and_restore_beside_dev() {
     let r = Home::new();

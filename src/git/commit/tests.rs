@@ -10,7 +10,7 @@ fn prepare(p: &Path) {
     fs::create_dir_all(p).unwrap();
     run(p, ["init", "-q", "-b", "main"].as_slice());
     for (k, v) in
-        [("user.name", "Tester"), ("user.email", "tester@example.org"), ("commit.gpgSign", "false"), ("core.hooksPath", "/dev/null")]
+        [("user.name", "Tester"), ("user.email", "tester@example.org"), ("commit.gpgSign", "false"), ("core.hooksPath", crate::sys::null_device())]
     {
         run(p, &["config", k, v]);
     }
@@ -18,7 +18,7 @@ fn prepare(p: &Path) {
 
 fn repo() -> (tempfile::TempDir, PathBuf) {
     let t = tempfile::tempdir().unwrap();
-    let p = t.path().canonicalize().unwrap().join("Tim Saya");
+    let p = crate::util::real(t.path()).join("Tim Saya");
     prepare(&p);
     fs::write(p.join("a"), "awal").unwrap();
     run(&p, &["add", "a"]);
@@ -30,7 +30,7 @@ fn install(p: &Path) -> PathBuf {
     let remote = p.parent().unwrap().join("remote.git");
     fs::create_dir(&remote).unwrap();
     run(&remote, &["init", "--bare", "-b", "main"]);
-    run(p, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    run(p, &["remote", "add", "origin", &crate::sys::for_git(&remote)]);
     remote
 }
 
@@ -63,16 +63,17 @@ fn commit_staged_partial_and_file_new_stays_whole() {
 fn change_after_reviewed_rejected_and_path_literal() {
     let (_t, p) = repo();
     fs::write(p.join("a"), "edit").unwrap();
-    fs::write(p.join("pilih*"), "satu").unwrap();
+    let literal = if cfg!(windows) { "pilih[" } else { "pilih*" };
+    fs::write(p.join(literal), "satu").unwrap();
     fs::write(p.join("pilih dua"), "dua").unwrap();
     let r = review(&p, Method::Commit).unwrap();
     fs::write(p.join("a"), "berubah lagi").unwrap();
     assert!(spawn(&r, Task::Create(vec![true, true, true], "gagal".into())).is_err());
     assert_eq!(run(&p, &["log", "-1", "--format=%s"]), "awal");
     let r = review(&p, Method::Commit).unwrap();
-    let select: Vec<_> = r.files.iter().map(|f| f.path == "pilih*").collect();
+    let select: Vec<_> = r.files.iter().map(|f| f.path == literal).collect();
     spawn(&r, task_create(&r, &select)).unwrap();
-    assert_eq!(run(&p, &["diff", "HEAD^", "HEAD", "--name-only"]), "pilih*");
+    assert_eq!(run(&p, &["diff", "HEAD^", "HEAD", "--name-only"]), literal);
     assert_eq!(run(&p, &["status", "--porcelain"]), "M a\n?? \"pilih dua\"");
 }
 
@@ -107,7 +108,7 @@ fn remote_more_new_push_rejected_or_sync_merge_previously() {
         run(&p, &["push", "-u", "origin", "main"]);
         let other = p.parent().unwrap().join("lain");
         prepare(&other);
-        run(&other, &["remote", "add", "origin", remote.to_str().unwrap()]);
+        run(&other, &["remote", "add", "origin", &crate::sys::for_git(&remote)]);
         run(&other, &["pull", "origin", "main"]);
         fs::write(other.join("b"), "remote").unwrap();
         spawn_all(&other, Method::Push).unwrap();
@@ -136,7 +137,7 @@ fn change_target_and_index_cancelling_commit() {
     let preview = review(&p, Method::Push).unwrap();
     run(&p, &["remote", "set-url", "origin", "/tidak/dipakai"]);
     assert!(spawn(&preview, Task::Create(vec![true], "tujuan berubah".into())).is_err());
-    run(&p, &["remote", "set-url", "origin", remote.to_str().unwrap()]);
+    run(&p, &["remote", "set-url", "origin", &crate::sys::for_git(&remote)]);
     fs::write(p.join("a"), "isi lain").unwrap();
     run(&p, &["add", "a"]);
     assert!(spawn(&preview, Task::Create(vec![true], "indeks berubah".into())).is_err());
@@ -148,7 +149,7 @@ fn change_target_and_index_cancelling_commit() {
 #[test]
 fn commit_first_and_branch_target_different() {
     let t = tempfile::tempdir().unwrap();
-    let p = t.path().canonicalize().unwrap().join("baru");
+    let p = crate::util::real(t.path()).join("baru");
     prepare(&p);
     let remote = install(&p);
     run(&p, &["config", "branch.main.remote", "origin"]);
@@ -362,7 +363,7 @@ fn repo_with_remote() -> (tempfile::TempDir, PathBuf, PathBuf) {
     run(&p, &["push", "-u", "origin", "main"]);
     let other = p.parent().unwrap().join("lain");
     prepare(&other);
-    run(&other, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    run(&other, &["remote", "add", "origin", &crate::sys::for_git(&remote)]);
     run(&other, &["pull", "origin", "main"]);
     (t, p, other)
 }

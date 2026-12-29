@@ -21,6 +21,7 @@ pub mod running;
 pub mod safety;
 pub mod scan;
 pub mod settings;
+pub mod sys;
 pub mod state;
 pub mod terminal;
 pub mod trash;

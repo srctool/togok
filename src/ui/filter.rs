@@ -43,7 +43,7 @@ impl Filter {
     }
 
     fn path(&self, path: &Path) -> bool {
-        path.to_string_lossy().to_lowercase().contains(&self.input.query)
+        crate::sys::slash(path).to_lowercase().contains(&self.input.query)
     }
 
     pub(super) fn stash(&self, c: &ContentQuarantine) -> bool {

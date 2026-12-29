@@ -230,7 +230,7 @@ fn problem_project() {
     exists("no remote");
     let remote = r.home.join("remote.git");
     assert!(Command::new("git").args(["init", "-q", "--bare"]).arg(&remote).status().unwrap().success());
-    git(&p, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    git(&p, &["remote", "add", "origin", &togok::sys::for_git(&remote)]);
     exists("unpushed commits: 1");
     git(&p, &["push", "origin", "HEAD:refs/heads/main"]);
     assert_eq!(problem(&p, &c), vec![]);
@@ -312,8 +312,7 @@ fn leftover_at_folder_point() {
         (".local/share/hilang-server", 400), (".local/share/opentui", 400), (".npm/_cacache", 400)] {
         age(&write(r.home.join(n).join("data"), vec![1; 6 * MB]), days);
     }
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(write(r.home.join("bin/alatku"), "x"), fs::Permissions::from_mode(0o755)).unwrap();
+    chmod(write(r.home.join("bin/alatku"), "x"), 0o755);
     let mut c = r.cfg();
     c.leftover_note_mb = 5;
     let h: BTreeMap<_, _> = scan_leftover(&c, &AppInstalled::default()).into_iter().map(|i| (c.short(&i.path), i)).collect();
@@ -369,7 +368,7 @@ fn size_counting_hard_link_once_and_not_following_symlink() {
     let r = Home::new();
     let a = write(r.home.join("x/a"), vec![1; MB]);
     fs::hard_link(&a, r.home.join("x/b")).unwrap();
-    std::os::unix::fs::symlink(write(r.home.join("luar/c"), vec![1; MB]).parent().unwrap(), r.home.join("x/tautan")).unwrap();
+    symlink(write(r.home.join("luar/c"), vec![1; MB]).parent().unwrap(), r.home.join("x/tautan"));
     let u = togok::util::measure(&r.home.join("x")).0;
     assert!((MB as u64..MB as u64 + 65536).contains(&u), "{u}");
 }
@@ -431,11 +430,11 @@ fn cache_app_which_open_rejected() {
     write(data.join("Code Cache/x"), "x");
     let key = write(data.join("SingletonLock"), "x");
     let c = r.cfg();
-    let _open = Proc::new(Command::new("/usr/bin/tail").arg("-f").arg(&key)); 
+    let _open = Proc::new(&mut hold_file(&key)); 
     let h = scan(&c, Junk);
     snapshot_new(); 
     let reason = reason_reject(&h["~/Library/Application Support/Kopi/Code Cache"], &c).unwrap().to_string();
-    assert!(reason.contains("tail (PID"), "{reason}");
+    assert!(reason.contains(if cfg!(windows) { "sleep.exe (PID" } else { "tail (PID" }), "{reason}");
 }
 
 fn install(r: &Home, name: &str, id: &str) {
@@ -525,13 +524,22 @@ fn app_which_open_marked_since_scanned() {
     install(&r, "Kopi", "com.warung.kopi");
     let program = r.home.join("Applications/Kopi.app/Contents/MacOS/Kopi");
     write(&program, "");
-    fs::copy("/bin/sleep", &program).unwrap();
+    install_sleeper(&program);
     for p in ["Library/Caches/com.warung.kopi/x", "Library/Application Support/Kopi/Code Cache/x", "Library/Caches/Homebrew/x"] {
         write(r.home.join(p), "x");
     }
     let c = r.cfg();
     assert!(scan_all(&c, &[Junk, Cache], 0, &|_| {}).iter().all(Item::can));
-    let open = Proc::new(Command::new(&program).arg("30"));
+    let mut open_cmd = if cfg!(windows) {
+        let mut c = Command::new(program.with_extension("exe"));
+        c.args(["--ignored", "--exact", "common::sleep_until_killed", "30"]);
+        c
+    } else {
+        let mut c = Command::new(&program);
+        c.arg("30");
+        c
+    };
+    let open = Proc::new(&mut open_cmd);
     let mut items = scan_all(&c, &[Junk, Cache], 0, &|_| {});
     for i in &items {
         assert_eq!(i.can(), i.path.ends_with("Homebrew"), "{}", i.path.display());
@@ -540,20 +548,24 @@ fn app_which_open_marked_since_scanned() {
     
     assert_eq!(togok::terminal::select("safe,1-3", &items).unwrap().len(), 1);
     
-    let new = r.home.join("Applications/Seduh.app");
-    fs::rename(r.home.join("Applications/Kopi.app"), &new).unwrap();
-    for i in items.iter_mut().filter(|i| !i.path.ends_with("Homebrew")) {
-        i.process = vec![togok::apps::pattern_process(&new)];
+    #[cfg(unix)]
+    {
+        let new = r.home.join("Applications/Seduh.app");
+        fs::rename(r.home.join("Applications/Kopi.app"), &new).unwrap();
+        for i in items.iter_mut().filter(|i| !i.path.ends_with("Homebrew")) {
+            i.process = vec![togok::apps::pattern_process(&new)];
+        }
+        mark_used(&mut items, &c);
+        let use_: Vec<_> = items.iter().filter_map(|i| i.used.as_ref()).map(|s| s.to_string()).collect();
+        assert!(use_.len() == 2 && use_.iter().all(|s| s.starts_with("in use by Seduh (PID")), "{use_:?}");
     }
-    mark_used(&mut items, &c);
-    let use_: Vec<_> = items.iter().filter_map(|i| i.used.as_ref()).map(|s| s.to_string()).collect();
-    assert!(use_.len() == 2 && use_.iter().all(|s| s.starts_with("in use by Seduh (PID")), "{use_:?}");
     drop(open);
     mark_used(&mut items, &c);
     assert!(items.iter().all(Item::can));
 }
 
 #[test]
+#[cfg(unix)]
 fn folder_which_closed_called() {
     use std::os::unix::fs::PermissionsExt;
     let r = Home::new();
@@ -585,8 +597,8 @@ fn flutter_which_used_not_appears() {
     write(r.dev.join("gitlab.tim/lain/app/.fvm/fvm_config.json"), r#"{"flutterSdkVersion": "3.0"}"#);
     let outside = r.home.join("luar");
     write(outside.join(".fvmrc"), r#"{"flutter": "4.0"}"#);
-    write(r.home.join("fvm/projects.json"), format!(r#"{{"projects": ["{}"]}}"#, outside.display()));
-    std::os::unix::fs::symlink(r.home.join("fvm/versions/5.0"), r.home.join("fvm/default")).unwrap();
+    write(r.home.join("fvm/projects.json"), format!(r#"{{"projects": ["{}"]}}"#, togok::sys::for_git(&outside)));
+    symlink(r.home.join("fvm/versions/5.0"), r.home.join("fvm/default"));
     assert_eq!(key(&scan(&r.cfg(), Cache), "~/fvm/versions/"), ["1.0"]);
 }
 

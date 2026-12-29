@@ -6,10 +6,9 @@ use crate::rules::Config;
 use crate::util::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
@@ -124,7 +123,7 @@ impl Recorder {
         if let Some(parent) = p.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let file = OpenOptions::new().create(true).append(true).mode(0o600).open(&p)
+        let file = crate::sys::open_private_append(&p)
             .map_err(|e| io::Error::new(e.kind(), format!("history could not be opened: {e}")))?;
         let id = format!("{:016x}", RandomState::new().hash_one(now()))[..7].to_string();
         Ok(Self { id, time: now(), action, file })

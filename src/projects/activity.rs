@@ -2,7 +2,7 @@
 use crate::{git, rules::Config, util::{parallel, now}};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use crate::sys;
 use std::path::{Path, PathBuf};
 
 pub(crate) const DAYS: i64 = 30;
@@ -73,7 +73,7 @@ pub(crate) fn find(cfg: &Config, list: HashSet<PathBuf>, skip: HashSet<PathBuf>,
                 manifest |= matches!(n, "Cargo.toml" | "package.json" | "Package.swift" | "go.mod" |
                     "pom.xml" | "composer.json" | "pubspec.yaml" | "pyproject.toml");
                 match e.metadata() {
-                    Ok(m) if m.mtime() <= current => latest = latest.max(m.mtime()),
+                    Ok(m) if sys::mtime(&m) <= current => latest = latest.max(sys::mtime(&m)),
                     Ok(_) => {}
                     Err(_) => limited = true,
                 }
@@ -117,13 +117,13 @@ mod tests {
     #[test]
     fn suggestion_from_git_and_source_ignoring_outcome_build_and_folder_protected() {
         let temp = tempfile::tempdir().unwrap();
-        let home = temp.path().canonicalize().unwrap();
+        let home = crate::util::real(temp.path());
         let root = home.join("Development");
         let repo = root.join("team/api");
         fs::create_dir_all(&repo).unwrap();
         for args in [vec!["init", "-q"], vec!["commit", "--allow-empty", "-qm", "awal"]] {
             assert!(Command::new("git").current_dir(&repo)
-                .envs([("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_SYSTEM", "/dev/null")])
+                .envs([("GIT_CONFIG_GLOBAL", crate::sys::null_device()), ("GIT_CONFIG_SYSTEM", crate::sys::null_device())])
                 .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
                 .args(args).status().unwrap().success());
         }
@@ -133,7 +133,7 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, "x").unwrap();
         }
-        std::os::unix::fs::symlink(root.join("local"), root.join("cache/link")).unwrap();
+        crate::sys::symlink(&root.join("local"), &root.join("cache/link")).unwrap();
         let cfg = Config::load_from(&home).unwrap();
         cfg.project.mark(&[(root.join("private"), crate::projects::Mark::Protected)]).unwrap();
         cfg.except.add(&root.join("ignored")).unwrap();

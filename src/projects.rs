@@ -162,7 +162,7 @@ impl Project {
 
     fn text(&self, p: &Path) -> Result<String, Text> {
         let s = match p.strip_prefix(&self.home) {
-            Ok(x) if !x.as_os_str().is_empty() => Path::new("~").join(x),
+            Ok(x) if !x.as_os_str().is_empty() => PathBuf::from(format!("~/{}", crate::sys::slash(x))),
             _ => p.to_path_buf(),
         };
         let s = s.to_str().ok_or_else(|| t!("the folder name cannot be saved: {0}", p.display().to_string()))?;
@@ -198,7 +198,7 @@ fn read(file: &Path) -> Result<Content, String> {
 }
 
 fn parse(home: &Path, s: &str) -> Result<PathBuf, Text> {
-    let p = if s.starts_with('/') { Some(PathBuf::from(s)).filter(|p| !exists_point_two(p)) } else { open(home, s) };
+    let p = if Path::new(s).is_absolute() || s.starts_with('/') { Some(PathBuf::from(s)).filter(|p| !exists_point_two(p)) } else { open(home, s) };
     p.ok_or_else(|| t!("the path must start with ~/ or /: {0}", s))
 }
 
@@ -226,6 +226,13 @@ fn check_selection(home: &Path, pristine: &Path) -> Result<(), Text> {
             let c = c.as_os_str().to_string_lossy();
             !c.starts_with('.') && !["Library", "Applications", "Movies", "Music", "Pictures"].iter().any(|x| c.eq_ignore_ascii_case(x))
         }),
+        Err(_) if cfg!(windows) => {
+            let drive = |p: &Path| p.components().next().and_then(|c| match c {
+                Component::Prefix(prefix) => Some(prefix.as_os_str().to_string_lossy().to_ascii_uppercase()),
+                _ => None,
+            });
+            matches!((drive(home), drive(pristine)), (Some(a), Some(b)) if a != b)
+        }
         Err(_) => pristine.strip_prefix("/Volumes").is_ok_and(|x| matches!(x.components().next(), Some(Component::Normal(_)))),
     };
     if valid { Ok(()) } else { Err(t!("choose a projects folder in your home folder or on another disk, outside app data and media folders")) }

@@ -15,7 +15,7 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 
 const HELP: &str = "\
-Cleaner for your projects folder and macOS caches. Without options: open the menu.
+Cleaner for your projects folder and app caches. Without options: open the menu.
 
 Usage: togok [ACTION] [OPTIONS]
 
@@ -132,14 +132,14 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
 
 pub fn main(args: Vec<String>) -> i32 {
     
-    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    crate::sys::ignore_sigpipe();
     let failed = |code: i32, s: &str| {
         eprintln!("togok: {s}");
         code
     };
     
-    if unsafe { libc::geteuid() } == 0 {
-        return failed(1, "do not run this with sudo.");
+    if crate::sys::privileged() {
+        return failed(1, if cfg!(windows) { "do not run this as Administrator." } else { "do not run this with sudo." });
     }
     if args == ["--version"] {
         println!("{} {} ({}, ~/{})", crate::channel::NAME, env!("CARGO_PKG_VERSION"), crate::channel::BUNDLE_ID, crate::channel::DATA_DIR);

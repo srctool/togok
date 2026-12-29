@@ -56,7 +56,7 @@ impl Input {
         self.text.replace_range(r, &text);
         self.move_(i + text.len(), false);
         let q = self.text.trim();
-        self.query = q.strip_prefix("~/").map_or_else(|| q.to_lowercase(), |p| format!("{}/{p}", home.display()).to_lowercase());
+        self.query = q.strip_prefix("~/").or_else(|| q.strip_prefix("~\\")).map_or_else(|| q.replace('\\', "/").to_lowercase(), |p| format!("{}/{p}", crate::sys::slash(home)).to_lowercase());
         i
     }
 }

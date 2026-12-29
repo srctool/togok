@@ -436,15 +436,19 @@ mod test {
     fn finder_showing_which_still_exists() {
         let at = |a: &AppEntry| for_finder(a).map(|x| x.display().to_string());
         let data = |x: &str, u| (PathBuf::from(x), u);
-        let mut a = AppEntry { path: "/Applications/A.app".into(), data: vec![data("/h/kecil", 1), data("/h/besar", 9)], ..Default::default() };
-        assert_eq!(at(&a).as_deref(), Some("/Applications/A.app"));
+        let app = if cfg!(windows) { r"C:\Applications\A.app" } else { "/Applications/A.app" };
+        let small = if cfg!(windows) { r"C:\h\kecil" } else { "/h/kecil" };
+        let big = if cfg!(windows) { r"C:\h\besar" } else { "/h/besar" };
+        let leftover = if cfg!(windows) { r"C:\Library\A" } else { "/Library/A" };
+        let mut a = AppEntry { path: app.into(), data: vec![data(small, 1), data(big, 9)], ..Default::default() };
+        assert_eq!(at(&a).as_deref(), Some(app));
         a.leftover = true;
-        assert_eq!(at(&a).as_deref(), Some("/h/besar"));
+        assert_eq!(at(&a).as_deref(), Some(big));
         
         let content = |x: &str| ContentRoot { path: x.into(), kind: "x".to_string().into(), size: 0, method: Method::Move };
         a.data.clear();
-        a.root = vec![LeftoverRoot { content: vec![content("com.a (ID)"), content("/Library/A")], ..Default::default() }];
-        assert_eq!(at(&a).as_deref(), Some("/Library/A"));
+        a.root = vec![LeftoverRoot { content: vec![content("com.a (ID)"), content(leftover)], ..Default::default() }];
+        assert_eq!(at(&a).as_deref(), Some(leftover));
         a.root.clear();
         assert_eq!(at(&a), None);
     }

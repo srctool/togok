@@ -20,16 +20,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Add Windows and Linux here once Togok runs on them.
           - platform: macOS
             # Switch both jobs together if one hosted runner pool is saturated.
             runner: ${{ vars.TOGOK_MACOS_RUNNER == 'macos-26' && 'macos-26' || 'macos-26-intel' }}
+          - platform: Windows
+            runner: windows-latest
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
       - name: Install the Rust version from Cargo.toml
+        shell: bash
         run: |
           rust=$(sed -n 's/^rust-version = "\([^"]*\)".*/\1/p' Cargo.toml)
           rustup toolchain install "$rust" --profile minimal
@@ -43,4 +45,6 @@ jobs:
           key: test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
 
       - run: cargo test --locked
+        shell: bash
       - run: cargo test --locked --features production --test channel
+        shell: bash

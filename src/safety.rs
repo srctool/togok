@@ -9,14 +9,15 @@ use crate::scan::{Item, value_artifact};
 use crate::t;
 use crate::util::*;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use crate::sys;
 use std::path::{Path, PathBuf};
 
 
 const SECRET: &[&str] = &[
     ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".Trash", ".togok", ".togok-dev", ".claude",
     ".codex", ".zsh_sessions", ".oh-my-zsh", ".cups", ".git", "Desktop", "Documents", "Downloads", "Movies", "Music",
-    "Pictures", "Public", "Applications", "Library/Keychains", "Library/Mail", "Library/Messages",
+    "Pictures", "Public", "Applications", "AppData/Roaming/Microsoft/Credentials", "AppData/Roaming/Microsoft/Protect",
+    "AppData/Local/Microsoft/Credentials", "Library/Keychains", "Library/Mail", "Library/Messages",
     "Library/Mobile Documents", "Library/CloudStorage", "Library/Calendars", "Library/Contacts", "Library/Accounts",
     "Library/Cookies", "Library/Safari", "Library/Photos", "Library/Preferences", "Library/Group Containers/group.com.apple.notes",
     "Library/Application Support/AddressBook", "Library/Application Support/MobileSync",
@@ -35,7 +36,9 @@ const CONTAINER: &[&str] = &[
     "Library/HTTPStorages", "Library/WebKit", "Library/Logs", "Library/LaunchAgents", "Library/Developer",
     "Library/Developer/Xcode", "Library/Developer/Xcode/DerivedData", "Library/Developer/Xcode/Archives",
     "Library/Developer/CoreSimulator", "Library/Android", "Library/Android/sdk", "Library/Android/sdk/system-images",
-    "Library/Android/sdk/ndk", ".config", ".local", ".local/share", ".cache", ".android", ".gradle", ".cocoapods",
+    "Library/Android/sdk/ndk", "AppData", "AppData/Local", "AppData/Roaming", "AppData/LocalLow",
+    "AppData/Local/Android", "AppData/Local/Android/Sdk", "AppData/Local/Android/Sdk/system-images",
+    "AppData/Local/Android/Sdk/ndk", ".config", ".local", ".local/share", ".cache", ".android", ".gradle", ".cocoapods",
     ".m2", ".cargo", ".rustup", ".nvm", ".pyenv", ".vscode", ".cursor",
 ];
 
@@ -46,7 +49,12 @@ const NOT_LEFTOVER: &[&str] = &[".pub-cache", ".dartServer"];
 
 
 pub fn forbidden(home: &Path, p: &Path) -> Option<&'static str> {
-    let star = |s: &str| s.contains(['*', '?', '[']);
+    let star = |s: &str| {
+        let text = s;
+        #[cfg(windows)]
+        let text = text.strip_prefix(r"\\?\").or_else(|| text.strip_prefix("//?/")).unwrap_or(text);
+        text.contains(['*', '?', '['])
+    };
     let stays: PathBuf = p.components().take_while(|c| !star(&c.as_os_str().to_string_lossy())).collect();
     let patterned = stays.components().count() < p.components().count();
     if at_inside(home, &stays) {
@@ -133,7 +141,7 @@ pub fn reason_reject(item: &Item, cfg: &Config) -> Option<Text> {
         }
     }
     
-    if meta.uid() != unsafe { libc::getuid() } {
+    if !sys::owned_by_me(p, &meta) {
         return reject("not owned by you (needs root)");
     }
     for l in &project.protected {
@@ -215,8 +223,15 @@ pub fn mark_used<'a>(items: impl IntoIterator<Item = &'a mut Item>, cfg: &Config
 
 
 pub fn folder_data(p: &Path, cfg: &Config) -> Option<PathBuf> {
-    let parent = cfg.home.join("Library/Application Support");
-    Some(parent.join(p.strip_prefix(&parent).ok()?.components().next()?))
+    let parents = if cfg!(windows) {
+        ["AppData/Roaming", "AppData/Local", "Library/Application Support"]
+    } else {
+        ["Library/Application Support", "Library/Application Support", "Library/Application Support"]
+    };
+    parents.into_iter().find_map(|parent| {
+        let parent = cfg.home.join(parent);
+        Some(parent.join(p.strip_prefix(&parent).ok()?.components().next()?))
+    })
 }
 
 fn from_extra(p: &Path, cfg: &Config) -> bool {

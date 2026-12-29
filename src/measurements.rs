@@ -4,10 +4,9 @@ use crate::scan::Item;
 use crate::util::now;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -101,7 +100,7 @@ pub fn store(cfg: &Config, new: Option<Summary>) -> io::Result<Vec<Summary>> {
     let path = file(cfg);
     fs::create_dir_all(path.parent().unwrap())?;
     let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), chrono::Utc::now().timestamp_micros()));
-    let mut handle = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+    let mut handle = crate::sys::open_private_new(&tmp)?;
     let result = (|| -> io::Result<()> {
         handle.write_all(&serde_json::to_vec(&scans)?)?;
         fs::rename(&tmp, path)
@@ -115,8 +114,6 @@ pub fn store(cfg: &Config, new: Option<Summary>) -> io::Result<Vec<Summary>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
-
     #[test]
     fn private_retention_clear_and_disabled_are_independent_of_history() {
         let dir = tempfile::tempdir().unwrap();
@@ -128,7 +125,11 @@ mod tests {
             store(&cfg, Some(Summary { time, ..Default::default() })).unwrap();
         }
         assert_eq!(read(&cfg).unwrap().iter().map(|s| s.time).collect::<Vec<_>>(), [3, 4]);
-        assert_eq!(file(&cfg).metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(file(&cfg).metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        }
         clear(&cfg).unwrap();
         assert!(read(&cfg).unwrap().is_empty());
         cfg.settings.set_measurement_limit(0).unwrap();

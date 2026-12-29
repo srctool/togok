@@ -2,8 +2,8 @@
 mod common;
 use common::*;
 use std::cell::RefCell;
+#[cfg(unix)]
 use std::fs::{self, Permissions};
-use std::os::unix::fs::{PermissionsExt, symlink};
 use std::time::Duration;
 use togok::history::{self, Kind};
 use togok::quarantine::relocate;
@@ -29,8 +29,8 @@ fn only_which_already_seen_which_deleted() {
     write(t.join(".DS_Store"), "x");
     write(t.join("kecil.txt"), "x");
     write(t.join("folder/besar"), vec![1; 2 * MB]);
-    fs::set_permissions(t.join("folder"), Permissions::from_mode(0o500)).unwrap();
-    symlink(important.parent().unwrap(), t.join("tautan")).unwrap();
+    chmod(t.join("folder"), 0o500);
+    symlink(important.parent().unwrap(), t.join("tautan"));
     let s = Direct { folder: t.clone() };
     let content = s.content().unwrap();
     assert_eq!((content.len(), content[0].name.as_str()), (3, "folder"));
@@ -53,12 +53,13 @@ fn name_which_exit_from_trash_rejected() {
     assert_eq!((gone.len(), leftover.len()), (0, name.len()));
     assert!(outside.exists() && t.join("a/b").exists());
     
-    symlink(r.home.join(".Trash/a"), r.home.join("palsu")).unwrap();
+    symlink(r.home.join(".Trash/a"), r.home.join("palsu"));
     assert_eq!(empty(&Direct { folder: r.home.join("palsu") }, &[entry("b")]).0.len(), 0);
     assert!(t.join("a/b").exists());
 }
 
 #[test]
+#[cfg(unix)]
 fn trash_which_pending_exists_or_forbidden() {
     let r = Home::new();
     let s = Direct { folder: r.home.join(".Trash") };

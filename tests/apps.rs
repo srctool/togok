@@ -8,7 +8,6 @@ use togok::rules::{Config, Category::App};
 use togok::safety::reason_reject;
 use togok::state::Hub;
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -101,12 +100,12 @@ fn data_shared_owned_command_and_secret_withheld() {
         write(r.home.join("bin/kosong"), "");
         match target {
             Some(t) => { 
-                fs::set_permissions(&t, fs::Permissions::from_mode(0o755)).unwrap();
-                symlink(t, p).unwrap();
+                chmod(&t, 0o755);
+                let _ = togok::sys::symlink(&t, &p);
             }
             None => {
                 write(&p, "x");
-                fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+                chmod(&p, 0o755);
             }
         }
     }
@@ -184,10 +183,12 @@ fn app_which_running_not_touched_same_once() {
     let r = Home::new();
     let app = install(&r, "Kopi.app", "com.contoh.Kopi", "Kopi");
     content(&r, &["Library/Application Support/Kopi"]);
-    let program = app.join("Contents/MacOS/tidur");
+    let program = app.join(if cfg!(windows) { "Contents/MacOS/tidur.exe" } else { "Contents/MacOS/tidur" });
     fs::copy(std::env::current_exe().unwrap(), &program).unwrap(); 
     let c = r.cfg();
-    let mut run = Proc::new(Command::new(&program).args(["--ignored", "--exact", "sleep"]));
+    let mut run_cmd = Command::new(&program);
+    run_cmd.args(["--ignored", "--exact", "sleep"]);
+    let mut run = Proc::new(&mut run_cmd);
     assert!(run.0.try_wait().unwrap().is_none(), "program uji tidak berjalan");
     let h = detach("Kopi", &find(&c, "Kopi").items(), &c).unwrap();
     assert!(h.move_.is_empty() && h.skipped.len() == 1, "{:?}", h.skipped);
@@ -350,7 +351,7 @@ fn related_files_show_kind_reason_and_total() {
     assert_eq!(reason("Library/Logs/Kopi").as_deref(), Some("named after the app"));
     assert_eq!(reason("Library/Preferences/com.contoh.Kopi.plist").as_deref(), Some("named after the bundle ID"));
     assert_eq!(reason("Library/LaunchAgents/com.contoh.Kopi.plist").as_deref(), Some("named after the bundle ID"));
-    let mut a = find(&c, "Kopi");
+    let a = find(&c, "Kopi");
     assert_eq!(a.moving_total(), a.size + a.data.iter().map(|d| d.1).sum::<u64>());
 }
 

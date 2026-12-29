@@ -9,8 +9,6 @@ use togok::rules::Config;
 use togok::safety::reason_reject;
 use togok::state::Hub;
 use togok::t;
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 fn install(r: &Home, name: &str, id: &str) -> PathBuf {
@@ -103,7 +101,7 @@ fn note_installation_determining_for_vendor_which_still_exists() {
 fn owned_command_project_active_and_exclude_left() {
     let r = Home::new();
     let p = write(r.home.join("bin/vercel"), "x");
-    fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
+    chmod(p, 0o755);
     data(&r, &["Application Support/com.vercel.cli/a", "Containers/com.aku.kerja.staging/a", "Containers/com.toko.kasir/a", "Caches/com.toko.kasir/a"]);
     let c = r.cfg();
     c.except.add(&r.home.join("Library/Containers/com.toko.kasir")).unwrap();
@@ -180,7 +178,7 @@ fn folder_which_named_by_app_join_found() {
     let r = Home::new();
     install(&r, "Kopi Susu", "com.contoh.KopiSusu");
     install(&r, "Lain", "com.github.lain");
-    fs::set_permissions(write(r.home.join("bin/alatku"), "x"), fs::Permissions::from_mode(0o755)).unwrap();
+    chmod(write(r.home.join("bin/alatku"), "x"), 0o755);
     let electron = |n: &str| ["Local Storage/a", "Preferences", "Cookies", "Cache/a", "Code Cache/a"].map(|x| format!("Application Support/{n}/{x}"));
     for n in ["balenaEtcher", "GitHub Desktop", "Kopi Susu", "alatku", "Electron"] {
         data(&r, &electron(n).each_ref().map(|x| x.as_str()));
@@ -242,11 +240,13 @@ fn one_command_for_all_leftover_which_chosen() {
     ];
     let x = leftovers::command(two.iter().flat_map(|r| &r.content)).unwrap();
     let w = format!("{}/Library", togok::channel::ROOT_DIR);
+    let caches = if cfg!(windows) { format!("'{w}/Caches'") } else { format!("{w}/Caches") };
+    let agents = if cfg!(windows) { format!("'{w}/LaunchDaemons'") } else { format!("{w}/LaunchDaemons") };
     assert_eq!(x, format!("sudo launchctl bootout system /Library/LaunchDaemons/com.a.d.plist; \
-        sudo mkdir -p '{w}/Application Support' {w}/Caches {w}/LaunchDaemons && \
+        sudo mkdir -p '{w}/Application Support' {caches} {agents} && \
         sudo mv -n '/Library/Application Support/Sama' '{w}/Application Support' && \
-        sudo mv -n /Library/Caches/Sama '/Library/Caches/It'\"'\"'s' {w}/Caches && \
-        sudo mv -n /Library/LaunchDaemons/com.a.d.plist {w}/LaunchDaemons && \
+        sudo mv -n /Library/Caches/Sama '/Library/Caches/It'\"'\"'s' {caches} && \
+        sudo mv -n /Library/LaunchDaemons/com.a.d.plist {agents} && \
         sudo rm /usr/local/bin/putus"));
     assert_eq!(leftovers::command(&root("C", &[("/Library/Security/x.bundle", Method::Not)]).content), None);
 }

@@ -1,6 +1,3 @@
-use crate::util::disk;
-use std::ffi::{CStr, c_char, c_int, c_void};
-use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
@@ -19,38 +16,7 @@ impl Volume {
 }
 
 pub fn volumes() -> Vec<Volume> {
-    type Add = extern "C" fn(*mut c_void, *const c_char, *const c_char, c_int);
-    unsafe extern "C" {
-        fn togok_volumes(context: *mut c_void, add: Add);
-    }
-    extern "C" fn add(context: *mut c_void, path: *const c_char, name: *const c_char, internal: c_int) {
-        if path.is_null() || name.is_null() {
-            return;
-        }
-        // SAFETY: the synchronous callback borrows the caller's vector exclusively.
-        // Foundation owns both strings until this callback returns.
-        let (list, path, name) =
-            unsafe { (&mut *context.cast::<Vec<Volume>>(), CStr::from_ptr(path), CStr::from_ptr(name)) };
-        let path = PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes()));
-        let (total, available) = disk(&path);
-        list.push(Volume {
-            name: name.to_string_lossy().into_owned(),
-            path,
-            internal: (internal >= 0).then_some(internal != 0),
-            total,
-            available,
-        });
-    }
-    let mut list = Vec::<Volume>::new();
-    // SAFETY: the callback never escapes togok_volumes.
-    unsafe { togok_volumes((&mut list as *mut Vec<Volume>).cast(), add) };
-    if !list.iter().any(|v| v.path == std::path::Path::new("/")) {
-        let path = PathBuf::from("/");
-        let (total, available) = disk(&path);
-        list.push(Volume { name: crate::t!("Startup Disk").to_string(), path, internal: None, total, available });
-    }
-    list.sort_by_key(|v| (v.path.as_os_str() != "/", v.internal != Some(true), v.name.to_lowercase()));
-    list
+    crate::sys::volumes()
 }
 
 #[cfg(test)]
@@ -58,7 +24,11 @@ mod tests {
     #[test]
     fn mounted_system_disk_has_capacity() {
         let volumes = super::volumes();
-        let system = volumes.iter().find(|v| v.path == std::path::Path::new("/")).unwrap();
+        let system = if cfg!(windows) {
+            volumes.iter().find(|v| v.internal == Some(true)).or(volumes.first()).unwrap()
+        } else {
+            volumes.iter().find(|v| v.path == std::path::Path::new("/")).unwrap()
+        };
         assert!(!system.name.is_empty());
         assert!(system.total > 0 && system.used() + system.available == system.total);
     }
@@ -67,7 +37,7 @@ mod tests {
 use std::collections::HashMap;
 use std::fs;
 use std::io;
-use std::os::unix::fs::MetadataExt;
+use crate::sys;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -107,8 +77,9 @@ fn inspect_with(
         return Err(io::Error::from(io::ErrorKind::NotADirectory));
     }
     let mut listing = Listing::default();
-    let data_device =
-        (root == Path::new("/")).then(|| fs::metadata("/System/Volumes/Data").ok().map(|m| m.dev())).flatten();
+    let data_device = (cfg!(target_os = "macos") && root == Path::new("/"))
+        .then(|| fs::metadata("/System/Volumes/Data").ok().map(|m| sys::device(Path::new("/System/Volumes/Data"), &m)))
+        .flatten();
     let mut seen = std::collections::HashSet::new();
     for child in read(root)? {
         let Ok(child) = child else {
@@ -127,15 +98,18 @@ fn inspect_with(
                 entry.unavailable |= path == entry.path;
                 continue;
             };
-            if meta.dev() != root_meta.dev() && Some(meta.dev()) != data_device
+            if sys::device(&path, &meta) != sys::device(root, &root_meta) && Some(sys::device(&path, &meta)) != data_device
                 || path == Path::new("/System/Volumes")
                 || path == Path::new("/Volumes")
+                || path.file_name().is_some_and(|n| n == "System Volume Information" || n == "$Recycle.Bin")
             {
                 entry.missing += 1;
                 entry.skipped |= path == entry.path;
                 continue;
             }
-            if meta.is_dir() {
+            if meta.file_type().is_symlink() {
+                continue;
+            } else if meta.is_dir() {
                 if path == entry.path {
                     entry.directory = true;
                 }
@@ -155,9 +129,9 @@ fn inspect_with(
                 }
             } else if meta.is_file() {
                 entry.logical = entry.logical.saturating_add(meta.len());
-                let bytes = meta.blocks().saturating_mul(512);
-                if meta.nlink() > 1 {
-                    let key = (meta.dev(), meta.ino());
+                let bytes = sys::allocated(&path, &meta);
+                if sys::nlink(&path, &meta) > 1 {
+                    let key = (sys::device(&path, &meta), sys::inode(&path, &meta));
                     let count = links.entry(key).or_insert(0u64);
                     *count += 1;
                     if *count == 1 {
@@ -167,7 +141,7 @@ fn inspect_with(
                             listing.physical = listing.physical.saturating_add(bytes);
                         }
                     }
-                    if *count == meta.nlink() {
+                    if *count == sys::nlink(&path, &meta) {
                         entry.reclaimable = entry.reclaimable.saturating_add(bytes);
                         entry.shared = entry.shared.saturating_sub(bytes);
                     }
@@ -217,7 +191,8 @@ mod scan_tests {
         fs::create_dir(root.join("project")).unwrap();
         let original = root.join("project/a");
         fs::write(&original, vec![5; 16384]).unwrap();
-        let bytes = original.metadata().unwrap().blocks() * 512;
+        let meta = original.metadata().unwrap();
+        let bytes = sys::allocated(&original, &meta);
         fs::hard_link(&original, root.join("project/b")).unwrap();
         let scan = || inspect(root, &AtomicBool::new(false)).unwrap();
         let list = scan();
@@ -237,7 +212,8 @@ mod scan_tests {
         fs::File::create(&path).unwrap().set_len(1 << 24).unwrap();
         let entry = inspect(temp.path(), &AtomicBool::new(false)).unwrap().entries.pop().unwrap();
         assert_eq!(entry.logical, 1 << 24);
-        assert_eq!(entry.bytes, path.metadata().unwrap().blocks() * 512);
+        let meta = path.metadata().unwrap();
+        assert_eq!(entry.bytes, sys::allocated(&path, &meta));
     }
 
     #[test]
@@ -247,7 +223,7 @@ mod scan_tests {
         fs::create_dir_all(root.join("deep/dir")).unwrap();
         fs::write(root.join("deep/dir/file"), vec![7; 100_000]).unwrap();
         fs::write(root.join("small"), b"x").unwrap();
-        std::os::unix::fs::symlink(root, root.join("loop")).unwrap();
+        sys::symlink(root, &root.join("loop")).unwrap();
         let stop = AtomicBool::new(false);
         let list = inspect(root, &stop).unwrap();
         assert_eq!(list.entries.len(), 3);

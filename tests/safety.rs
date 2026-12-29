@@ -4,9 +4,7 @@ use togok::rules::{Config, Category, Category::*, Level};
 use togok::running::{matches_open, snapshot_new, parse_lsof};
 use togok::safety::*;
 use std::fs;
-use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn reject(p: impl Into<PathBuf>, k: Category, c: &Config) -> Option<String> {
     reason_reject(&item(p, k), c).map(|t| t.to_string())
@@ -75,7 +73,7 @@ fn symlink_rejected() {
     let r = Home::new();
     let pristine = r.project("github/kerja/api").join("node_modules");
     fs::create_dir(r.dev.join("lama")).unwrap();
-    symlink(pristine, r.dev.join("lama/node_modules")).unwrap();
+    symlink(pristine, r.dev.join("lama/node_modules"));
     rejected(r.dev.join("lama/node_modules"), Dev, &r.cfg(), "symlink");
 }
 
@@ -83,7 +81,7 @@ fn symlink_rejected() {
 fn via_parent_symlink_to_folder_protected_rejected() {
     let r = Home::new();
     r.project("github/kerja/api");
-    symlink(r.dev.join("github/kerja"), r.dev.join("alias")).unwrap();
+    symlink(r.dev.join("github/kerja"), r.dev.join("alias"));
     rejected(r.dev.join("alias/api/node_modules"), Dev, &r.cfg(), "protected folder");
 }
 
@@ -113,8 +111,14 @@ fn process_running_blocking() {
     let c = r.cfg();
     let mut i = item(&p, Cache);
     assert_eq!(reason_reject(&i, &c), None);
-    let _s = Proc::new(Command::new("/bin/sleep").arg("31.4"));
-    for (pattern, hit) in [("sleep 31.4", true), ("=sleep", true), ("=slee", false)] {
+    let _s = Proc::new(&mut sleeper("31.4"));
+    let patterns = if cfg!(windows) {
+        [("sleep_until_killed 31.4", true), ("=sleep", true), ("=slee", false)]
+    } else {
+        [("sleep 31.4", true), ("=sleep", true), ("=slee", false)]
+    };
+    snapshot_new();
+    for (pattern, hit) in patterns {
         i.process = vec![pattern.into()];
         assert_eq!(reason_reject(&i, &c).is_some_and(|s| s.to_string().contains("in use by")), hit, "{pattern}");
     }
@@ -161,7 +165,9 @@ fn folder_point_only_for_leftover() {
 fn file_open_blocking_leftover() {
     let r = Home::new();
     let f = write(r.home.join(".hilang/data"), "x");
-    let _s = Proc::new(Command::new("/usr/bin/tail").arg("-f").arg(f).current_dir("/"));
+    let mut hold = hold_file(&f);
+    hold.current_dir(if cfg!(windows) { r"C:\" } else { "/" });
+    let _s = Proc::new(&mut hold);
     snapshot_new();
     rejected(r.home.join(".hilang"), Leftover, &r.cfg(), "a process is working");
 }
@@ -170,7 +176,9 @@ fn file_open_blocking_leftover() {
 fn process_at_folder_blocking() {
     let r = Home::new();
     let p = r.project("lama");
-    let _s = Proc::new(Command::new("/bin/sleep").arg("30").current_dir(&p));
+    let mut sleep = sleeper("30");
+    sleep.current_dir(&p);
+    let _s = Proc::new(&mut sleep);
     snapshot_new();
     rejected(p.join("node_modules"), Dev, &r.cfg(), "a process is working");
 }

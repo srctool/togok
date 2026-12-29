@@ -8,7 +8,7 @@ use crate::t;
 use crate::util::*;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use crate::sys;
 use std::path::{Path, PathBuf};
 
 pub const PREFIX: [&str; 22] = [
@@ -35,15 +35,35 @@ pub fn subfolder(root: &Path) -> Vec<PathBuf> {
 pub fn bundle_at(root: &Path) -> Vec<PathBuf> {
     let app = |p: &Path| p.extension().is_some_and(|x| x == "app");
     let content = |p: &Path| fs::read_dir(p).map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
-    content(root).into_iter().flat_map(|p| if app(&p) { vec![p] } else { content(&p).into_iter().filter(|x| app(x)).collect() }).collect()
+    let mut found: Vec<PathBuf> = content(root).into_iter().flat_map(|p| if app(&p) { vec![p] } else { content(&p).into_iter().filter(|x| app(x)).collect() }).collect();
+    #[cfg(windows)]
+    {
+        found.extend(content(root).into_iter().filter(|p| {
+            p.is_dir()
+                && p.file_name().is_none_or(|n| !n.to_string_lossy().starts_with('.'))
+                && p.extension().is_none_or(|x| x != "app")
+        }));
+    }
+    found
 }
 
 
 pub fn info_bundle(p: &Path) -> Option<(String, Vec<String>)> {
-    let v = plist::Value::from_file(p.join("Contents/Info.plist")).ok()?;
-    let d = v.as_dictionary()?;
-    let take = |k: &str| d.get(k).and_then(|x| x.as_string()).filter(|s| !s.is_empty()).map(String::from);
-    Some((take("CFBundleIdentifier")?, ["CFBundleName", "CFBundleDisplayName"].into_iter().filter_map(take).collect()))
+    if let Ok(v) = plist::Value::from_file(p.join("Contents/Info.plist"))
+        && let Some(d) = v.as_dictionary()
+    {
+        let take = |k: &str| d.get(k).and_then(|x| x.as_string()).filter(|s| !s.is_empty()).map(String::from);
+        if let Some(id) = take("CFBundleIdentifier") {
+            return Some((id, ["CFBundleName", "CFBundleDisplayName"].into_iter().filter_map(take).collect()));
+        }
+    }
+    #[cfg(windows)]
+    {
+        let title = p.file_name()?.to_string_lossy().into_owned();
+        return Some((title.to_lowercase(), vec![title]));
+    }
+    #[cfg(not(windows))]
+    None
 }
 
 #[derive(Default)]
@@ -124,7 +144,7 @@ fn command_installed(cfg: &Config) -> HashSet<String> {
 
 
 pub fn command_with_location(cfg: &Config) -> Vec<(String, PathBuf)> {
-    let can = |p: &Path| fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    let can = |p: &Path| sys::is_command(p);
     let content = cfg.path_command.iter().filter_map(|f| fs::read_dir(f).ok()).flat_map(|d| d.flatten());
     content.filter(|e| can(&e.path())).map(|e| (norm(&e.file_name().to_string_lossy()), real(&e.path()))).collect()
 }
@@ -286,6 +306,10 @@ pub fn letter_big(s: &str) -> String {
 
 
 pub fn scan_root(apps: &AppInstalled, gone: &[String], except: &Except) -> Vec<LeftoverRoot> {
+    if cfg!(not(target_os = "macos")) {
+        let _ = (apps, gone, except);
+        return vec![];
+    }
     let mut all: Vec<(String, LeftoverRoot)> = Vec::new();
     
     let mut found: Vec<(String, PathBuf, Text, Method)> = Vec::new();

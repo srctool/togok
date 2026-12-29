@@ -1,6 +1,6 @@
 
 mod common;
-use common::{Home, write};
+use common::{Home, symlink, write};
 use std::fs;
 use std::process::Command;
 use togok::{channel, history, quarantine, rules::Config, update::Source};
@@ -47,7 +47,7 @@ fn profile_separate_from_config_until_stash() {
 fn profile_which_point_to_place_same_rejected() {
     let r = Home::new();
     let other = if channel::PRODUCTION { ".togok-dev" } else { ".togok" };
-    std::os::unix::fs::symlink(r.home.join(channel::DATA_DIR), r.home.join(other)).unwrap();
+    symlink(r.home.join(channel::DATA_DIR), r.home.join(other));
     assert!(Config::load_from(&r.home).is_err());
 }
 

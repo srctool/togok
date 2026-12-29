@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 use togok::rules::Config;
+#[cfg(unix)]
 use togok::state::{Hub, Phase};
 use togok::update::{Release, Source, Version};
 
@@ -69,6 +70,8 @@ struct Test {
     address: String,
 }
 
+#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(windows, allow(dead_code))]
 impl Test {
     
     fn new() -> Self {
@@ -164,6 +167,7 @@ fn order_version() {
 }
 
 #[test]
+#[cfg(unix)]
 fn only_version_which_more_new_offered() {
     let u = Test::new();
     let at = format!("{}/releases/download", u.address);
@@ -178,6 +182,7 @@ fn only_version_which_more_new_offered() {
 }
 
 #[test]
+#[cfg(unix)]
 fn response_which_wrong_explained() {
     let mut u = Test::new();
     let reason = |u: &Test| u.source.find().unwrap_err().to_string();
@@ -205,6 +210,7 @@ fn response_which_wrong_explained() {
 }
 
 #[test]
+#[cfg(unix)]
 fn from_check_until_installed() {
     let u = Test::new();
     let other = write(u.r.home.join("Applications/Lain.app/isi"), "x");
@@ -231,6 +237,7 @@ fn from_check_until_installed() {
 }
 
 #[test]
+#[cfg(unix)]
 fn download_which_broken_rejected() {
     let u = Test::new();
     let zip = "/releases/download/v0.2.0/Togok-0.2.0-macos-universal.zip";
@@ -248,6 +255,7 @@ fn download_which_broken_rejected() {
 }
 
 #[test]
+#[cfg(unix)]
 fn app_which_not_matches_rejected() {
     let u = Test::new();
     for (b, reason) in [
@@ -268,6 +276,7 @@ fn app_which_not_matches_rejected() {
 }
 
 #[test]
+#[cfg(unix)]
 fn download_checked_again_before_swapped() {
     let u = Test::new();
     u.publish_shape(GOOD);
@@ -281,6 +290,7 @@ fn download_checked_again_before_swapped() {
 }
 
 #[test]
+#[cfg(unix)]
 fn which_not_can_replaced_given_know_before_downloading() {
     use std::os::unix::fs::PermissionsExt;
     let mut u = Test::new();

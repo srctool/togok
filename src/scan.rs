@@ -10,7 +10,7 @@ use crate::t;
 use crate::util::*;
 use std::cell::LazyCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::os::unix::fs::MetadataExt;
+use crate::sys;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -157,7 +157,7 @@ impl Activity {
     fn record(&mut self, folder: &Path, files: &[String]) {
         let latest = files.iter().filter(|n| !matches!(n.as_str(), ".DS_Store" | ".git"))
             .filter_map(|n| fs::symlink_metadata(folder.join(n)).ok())
-            .filter(|m| m.is_file()).map(|m| m.mtime()).max();
+            .filter(|m| m.is_file()).map(|m| sys::mtime(&m)).max();
         if let Some(ts) = latest { self.0.push((folder.to_path_buf(), ts)); }
     }
 
@@ -320,7 +320,7 @@ fn scan_project(cfg: &Config, repo: &[PathBuf]) -> Vec<Item> {
             if problem.is_empty() { continue; }
             let reason = Text::merge(problem, " · ");
             let relative = x.strip_prefix(r).unwrap_or(x);
-            m.push(if x == r { reason } else { t!("{0}: {1}", relative.display().to_string(), reason) });
+            m.push(if x == r { reason } else { t!("{0}: {1}", crate::sys::slash(relative), reason) });
         }
         let at_risk = !m.is_empty();
         i.reason = if at_risk {
@@ -357,9 +357,10 @@ fn image_avd(cfg: &Config) -> HashSet<String> {
 fn ndk_needed(cfg: &Config) -> HashSet<String> {
     let tail = "packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt";
     let mut file = cfg.find(&format!("~/fvm/versions/*/{tail}"));
+    #[cfg(not(windows))]
     file.push(Path::new("/opt/homebrew/share/flutter").join(tail));
     for f in &cfg.path_command {
-        if let Ok(pristine) = fs::canonicalize(f.join("flutter"))
+        if let Ok(pristine) = f.join("flutter").canonicalize().map(crate::sys::strip_verbatim)
             && let Some(sdk) = pristine.parent().and_then(Path::parent)
         {
             file.push(sdk.join(tail));
@@ -437,6 +438,7 @@ fn scan_location(cfg: &Config, category: Category, owner: &AllOwner) -> Vec<Item
                 },
                 Some(Check::Avd) => {
                     let tail = p.to_string_lossy().to_lowercase();
+                    let tail = tail.replace('\\', "/");
                     let tail = tail.split_once("/sdk/").map_or("", |x| x.1).to_string() + "/";
                     if avd.iter().any(|x| format!("{x}/").starts_with(&tail)) {
                         continue;

@@ -45,8 +45,15 @@ pub(super) fn install(cx: &mut App) {
         KeyBinding::new("cmd-a", SelectAll, None),
         KeyBinding::new("cmd-enter", ShowAtFinder, None),
         KeyBinding::new("cmd-z", Revert, None),
+        KeyBinding::new("ctrl-,", OpenSettings, None),
+        KeyBinding::new("ctrl-r", ScanAgain, None),
+        KeyBinding::new("ctrl-f", Find, None),
+        KeyBinding::new("ctrl-a", SelectAll, None),
+        KeyBinding::new("ctrl-enter", ShowAtFinder, None),
+        KeyBinding::new("ctrl-z", Revert, None),
     ]);
     cx.bind_keys((0..MENU.len()).map(|n| KeyBinding::new(&format!("cmd-{}", (n + 1) % 10), ToPage(n), None)));
+    cx.bind_keys((0..MENU.len()).map(|n| KeyBinding::new(&format!("ctrl-{}", (n + 1) % 10), ToPage(n), None)));
     cx.set_menus(list());
     #[cfg(all(target_os = "macos", not(test)))]
     {

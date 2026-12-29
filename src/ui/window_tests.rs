@@ -29,7 +29,7 @@ impl Test {
 
     fn profile(prepare: impl FnOnce(&std::path::Path)) -> Self {
         let t = tempfile::tempdir().unwrap();
-        let home = fs::canonicalize(t.path()).unwrap();
+        let home = crate::util::real(t.path());
         prepare(&home);
         let mut cfg = Config::load_from(&home).unwrap();
         assert!(!cfg.mac_pristine);
@@ -967,7 +967,7 @@ fn commit_at_detail_waiting_confirm_and_not_choosing_file_new() {
         String::from_utf8(outcome.stdout).unwrap().trim().to_string()
     };
     git(&["init", "-q", "-b", "main"]);
-    for (key, value) in [("user.name", "Tester"), ("user.email", "tester@example.org"), ("commit.gpgSign", "false"), ("core.hooksPath", "/dev/null")] {
+    for (key, value) in [("user.name", "Tester"), ("user.email", "tester@example.org"), ("commit.gpgSign", "false"), ("core.hooksPath", crate::sys::null_device())] {
         git(&["config", key, value]);
     }
     fs::write(repo.join("a.txt"),"awal").unwrap();
@@ -1026,7 +1026,7 @@ fn sync_conflict_show_file_then_continue_and_push() {
     };
     let git = |args: &[&str]| run(&repo, args);
     let adjust = |dir: &std::path::Path| {
-        for (key, value) in [("user.name", "Tester"), ("user.email", "tester@example.org"), ("commit.gpgSign", "false"), ("core.hooksPath", "/dev/null")] {
+        for (key, value) in [("user.name", "Tester"), ("user.email", "tester@example.org"), ("commit.gpgSign", "false"), ("core.hooksPath", crate::sys::null_device())] {
             run(dir, &["config", key, value]);
         }
     };
@@ -1038,10 +1038,10 @@ fn sync_conflict_show_file_then_continue_and_push() {
     let remote = u.home.join("Development/uji-remote.git");
     fs::create_dir(&remote).unwrap();
     run(&remote, &["init", "-q", "--bare", "-b", "main"]);
-    git(&["remote", "add", "origin", remote.to_str().unwrap()]);
+    git(&["remote", "add", "origin", &crate::sys::for_git(&remote)]);
     git(&["push", "-q", "-u", "origin", "main"]);
     let other = u.home.join("Development/uji-lain");
-    run(&u.home.join("Development"), &["clone", "-q", remote.to_str().unwrap(), other.to_str().unwrap()]);
+    run(&u.home.join("Development"), &["clone", "-q", &crate::sys::for_git(&remote), &crate::sys::for_git(&other)]);
     adjust(&other);
     fs::write(other.join("a.txt"), "remote").unwrap();
     run(&other, &["commit", "-qam", "remote"]);
@@ -1105,7 +1105,7 @@ fn sync_conflict_cancel_and_offer_when_opened_again() {
     };
     let git = |args: &[&str]| run(&repo, args);
     let adjust = |dir: &std::path::Path| {
-        for (key, value) in [("user.name", "Tester"), ("user.email", "tester@example.org"), ("commit.gpgSign", "false"), ("core.hooksPath", "/dev/null")] {
+        for (key, value) in [("user.name", "Tester"), ("user.email", "tester@example.org"), ("commit.gpgSign", "false"), ("core.hooksPath", crate::sys::null_device())] {
             run(dir, &["config", key, value]);
         }
     };
@@ -1117,10 +1117,10 @@ fn sync_conflict_cancel_and_offer_when_opened_again() {
     let remote = u.home.join("Development/uji-remote.git");
     fs::create_dir(&remote).unwrap();
     run(&remote, &["init", "-q", "--bare", "-b", "main"]);
-    git(&["remote", "add", "origin", remote.to_str().unwrap()]);
+    git(&["remote", "add", "origin", &crate::sys::for_git(&remote)]);
     git(&["push", "-q", "-u", "origin", "main"]);
     let other = u.home.join("Development/uji-lain");
-    run(&u.home.join("Development"), &["clone", "-q", remote.to_str().unwrap(), other.to_str().unwrap()]);
+    run(&u.home.join("Development"), &["clone", "-q", &crate::sys::for_git(&remote), &crate::sys::for_git(&other)]);
     adjust(&other);
     fs::write(other.join("a.txt"), "remote").unwrap();
     run(&other, &["commit", "-qam", "remote"]);

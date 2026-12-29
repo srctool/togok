@@ -104,7 +104,7 @@ impl AppWindow {
             None => t!("Shared caches & SDKs").to_string(),
             Some(p) if project.dev_roots.len() > 1 => self.hub.cfg.short(p),
             Some(p) if p == &project.dev_roots[0] => name(p),
-            Some(p) => p.strip_prefix(&project.dev_roots[0]).unwrap_or(p).display().to_string(),
+            Some(p) => crate::sys::slash(p.strip_prefix(&project.dev_roots[0]).unwrap_or(p)),
         }
     }
 
