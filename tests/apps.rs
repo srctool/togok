@@ -417,6 +417,23 @@ fn data_app_deleted_can_excluded_then_returned() {
     assert_eq!((app().data[0].0.clone(), app().withheld.len()), (data, 0));
 }
 
+#[cfg(windows)]
+#[test]
+fn icon_taken_from_windows_exe() {
+    let r = Home::new();
+    let folder = r.home.join("Applications/Notepad");
+    fs::create_dir_all(&folder).unwrap();
+    let root = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
+    let source = [root.join("explorer.exe"), root.join("System32/notepad.exe")].into_iter().find(|p| p.is_file()).expect("exe Windows dengan ikon");
+    fs::copy(&source, folder.join("Notepad.exe")).unwrap();
+    let icon = app(&r.cfg()).into_iter().find(|a| a.name == "Notepad").unwrap().icon.expect("ikon Windows");
+    assert!(icon.starts_with(b"\x89PNG\r\n\x1a\n"), "ikon harus PNG");
+    assert!(icon.len() > 64);
+    let width = u32::from_be_bytes(icon[16..20].try_into().unwrap());
+    let height = u32::from_be_bytes(icon[20..24].try_into().unwrap());
+    assert!(width >= 16 && height >= 16, "{width}x{height}");
+}
+
 #[test]
 fn icon_taken_from_icns() {
     let r = Home::new();
@@ -451,6 +468,173 @@ fn icon_taken_from_icns() {
     }
 }
 
+#[cfg(windows)]
+fn install_win(r: &Home, name: &str) -> PathBuf {
+    let p = r.home.join("Applications").join(name);
+    write(p.join(format!("{name}.exe")), "x");
+    p
+}
+
+#[cfg(windows)]
+fn shortcut(link: &Path, target: &Path) {
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    togok::sys::write_shortcut(link, target).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn shortcut_roundtrip_reads_the_target() {
+    let r = Home::new();
+    let app = install_win(&r, "Gitok");
+    let link = r.home.join("Desktop/Gitok.lnk");
+    shortcut(&link, &app.join("Gitok.exe"));
+    let target = togok::sys::shortcut_target(&link).expect("target");
+    assert_eq!(togok::util::real(&target), togok::util::real(&app.join("Gitok.exe")));
+}
+
+#[cfg(windows)]
+#[test]
+fn uninstall_nested_registered_windows_app() {
+    let r = Home::new();
+    let name = format!("TogokNest{}", std::process::id());
+    let app = r.home.join("Applications/Vendor/Product").join(&name);
+    write(app.join(format!("{name}.exe")), "x");
+    let key = ProbeKey::create(&app, &name);
+    let c = r.cfg();
+    assert!(togok::apps::bundle_valid(&app, &c));
+    let listed = find(&c, &name);
+    assert_eq!(listed.path, app);
+    assert!(listed.key.is_none(), "{:?}", listed.key);
+    for i in listed.items() {
+        assert_eq!(reason_reject(&i, &c), None, "{}", i.path.display());
+    }
+    let hub = Hub::new(c);
+    hub.load_app(true);
+    wait(&hub);
+    assert!(hub.detach(vec![app.clone()]));
+    wait(&hub);
+    assert!(!app.exists());
+    assert!(!ProbeKey::exists(&key.uninstall));
+    let all = hub.view().quarantine.iter().map(|c| c.content.quarantine.clone()).collect();
+    hub.restore(all);
+    wait(&hub);
+    assert!(app.join(format!("{name}.exe")).exists());
+    assert!(ProbeKey::exists(&key.uninstall));
+}
+
+#[cfg(windows)]
+#[test]
+fn uninstall_takes_appdata_and_shortcuts() {
+    let r = Home::new();
+    let app = install_win(&r, "Gitok");
+    let exe = app.join("Gitok.exe");
+    content(&r, &["AppData/Roaming/Gitok", "AppData/Local/Gitok", "AppData/Local/Programs/Other"]);
+    let desk = r.home.join("Desktop/Gitok.lnk");
+    let start = r.home.join("AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Gitok.lnk");
+    let pin = r.home.join("AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Gitok.lnk");
+    let other = r.home.join("Desktop/Notes.lnk");
+    let elsewhere = write(r.home.join("Applications/Notes/Notes.exe"), "x");
+    shortcut(&desk, &exe);
+    shortcut(&start, &exe);
+    shortcut(&pin, &exe);
+    shortcut(&other, &elsewhere);
+    let advertised = r.home.join("Desktop/Gitok Advertised.lnk");
+    let icon = write(r.home.join("AppData/Roaming/Microsoft/Installer/icon.ico"), "x");
+    togok::sys::write_shortcut_workdir(&advertised, &icon, Some(&app)).unwrap();
+    let c = r.cfg();
+    let a = find(&c, "Gitok");
+    let taken: Vec<_> = a.data.iter().map(|d| d.0.clone()).collect();
+    assert!(taken.contains(&r.home.join("AppData/Roaming/Gitok")), "{taken:?}");
+    assert!(taken.contains(&r.home.join("AppData/Local/Gitok")), "{taken:?}");
+    assert!(taken.contains(&desk) && taken.contains(&start) && taken.contains(&pin) && taken.contains(&advertised), "{taken:?}");
+    assert!(!taken.contains(&other) && !taken.contains(&r.home.join("AppData/Local/Programs")), "{taken:?}");
+    for i in a.items() {
+        assert_eq!(reason_reject(&i, &c), None, "{}", i.path.display());
+    }
+    let hub = Hub::new(c);
+    hub.load_app(true);
+    wait(&hub);
+    assert!(hub.detach(vec![app.clone()]));
+    wait(&hub);
+    assert!(!app.exists() && !desk.exists() && !start.exists() && !pin.exists() && !advertised.exists());
+    assert!(!r.home.join("AppData/Roaming/Gitok").exists() && !r.home.join("AppData/Local/Gitok").exists());
+    assert!(other.exists() && elsewhere.exists());
+    let all = hub.view().quarantine.iter().map(|c| c.content.quarantine.clone()).collect();
+    hub.restore(all);
+    wait(&hub);
+    assert!(exe.exists() && desk.exists() && start.exists() && pin.exists() && advertised.exists());
+    assert!(r.home.join("AppData/Roaming/Gitok/a").exists() && other.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn clean_data_leaves_windows_shortcuts_in_place() {
+    let r = Home::new();
+    let app = install_win(&r, "Gitok");
+    let desk = r.home.join("Desktop/Gitok.lnk");
+    shortcut(&desk, &app.join("Gitok.exe"));
+    content(&r, &["AppData/Roaming/Gitok"]);
+    let hub = Hub::new(r.cfg());
+    hub.load_app(true);
+    wait(&hub);
+    assert!(hub.clean_data(app.clone()));
+    wait(&hub);
+    assert!(app.exists() && desk.exists() && r.home.join("AppData/Roaming/Gitok").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn locked_stash_needs_administrator_until_access_is_reset() {
+    if togok::sys::privileged() {
+        return;
+    }
+    let r = Home::new();
+    let folder = r.home.join("locked");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("a"), "x").unwrap();
+    assert!(!togok::sys::stash_needs_privilege(&folder));
+    let user = std::env::var("USERNAME").unwrap();
+    assert!(togok::sys::command("icacls").arg(&folder).arg("/deny").arg(format!("{user}:(OI)(CI)(D)")).status().unwrap().success());
+    assert!(togok::sys::stash_needs_privilege(&folder));
+    togok::sys::adopt_stash(&folder);
+    assert!(!togok::sys::stash_needs_privilege(&folder));
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn uninstall_needs_privilege_only_for_protected_apps() {
+    let r = Home::new();
+    let local = r.home.join("Applications/Gitok");
+    fs::create_dir_all(&local).unwrap();
+    assert!(!togok::sys::uninstall_needs_privilege(&local));
+    #[cfg(windows)]
+    if !togok::sys::privileged() {
+        let protected = PathBuf::from(std::env::var_os("ProgramFiles").expect("ProgramFiles")).join("CPUID");
+        assert!(togok::sys::uninstall_needs_privilege(&protected));
+    }
+}
+
+#[test]
+fn app_move_blocked_matches_the_os() {
+    let blocked = togok::sys::app_move_blocked().to_string();
+    let protected = togok::sys::protected_app_data().to_string();
+    let locked = togok::sys::locked_app_data().to_string();
+    if cfg!(windows) {
+        assert!(blocked.starts_with("blocked by Windows"), "{blocked}");
+        assert!(protected.starts_with("protected by Windows"), "{protected}");
+        assert_eq!(locked, "protected by Windows; remove it in Explorer");
+        assert!(!blocked.contains("macOS") && !blocked.contains("App Management"), "{blocked}");
+    } else if cfg!(target_os = "macos") {
+        assert!(blocked.contains("App Management"), "{blocked}");
+        assert_eq!(protected, "protected by macOS; delete it yourself in Finder");
+        assert_eq!(locked, "protected by macOS; remove it in Finder");
+    } else {
+        assert!(blocked.starts_with("blocked by Linux"), "{blocked}");
+        assert!(protected.starts_with("protected by Linux"), "{protected}");
+        assert!(locked.starts_with("protected by Linux"), "{locked}");
+    }
+}
+
 #[test]
 fn second_version_togok_not_offered_for_deleted() {
     let r = Home::new();
@@ -460,4 +644,115 @@ fn second_version_togok_not_offered_for_deleted() {
         assert!(!togok::apps::bundle_valid(&app, &c));
     }
     assert!(app(&c).is_empty());
+}
+
+#[cfg(windows)]
+struct ProbeKey {
+    uninstall: String,
+    paths: String,
+}
+
+#[cfg(windows)]
+impl ProbeKey {
+    fn create(app: &Path, name: &str) -> Self {
+        let uninstall = format!(r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{name}");
+        let paths = format!(r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{name}.exe");
+        let reg = |args: &[&str]| {
+            let ok = togok::sys::command(r"C:\Windows\System32\reg.exe").args(args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap().success();
+            assert!(ok, "{args:?}");
+        };
+        let location = app.to_string_lossy().into_owned();
+        let exe = app.join(format!("{name}.exe")).to_string_lossy().into_owned();
+        reg(&["add", &uninstall, "/v", "DisplayName", "/d", name, "/f"]);
+        reg(&["add", &uninstall, "/v", "InstallLocation", "/d", &location, "/f"]);
+        reg(&["add", &uninstall, "/v", "UninstallString", "/d", &exe, "/f"]);
+        reg(&["add", &paths, "/ve", "/d", &exe, "/f"]);
+        Self { uninstall, paths }
+    }
+
+    fn exists(key: &str) -> bool {
+        togok::sys::command(r"C:\Windows\System32\reg.exe").args(["query", key]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap().success()
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ProbeKey {
+    fn drop(&mut self) {
+        let _ = togok::sys::command(r"C:\Windows\System32\reg.exe").args(["delete", &self.uninstall, "/f"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        let _ = togok::sys::command(r"C:\Windows\System32\reg.exe").args(["delete", &self.paths, "/f"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn uninstall_rechecks_folder_ownership_after_discovery() {
+    let r = Home::new();
+    let name = format!("TogokShared{}", std::process::id());
+    let dir = install_win(&r, &name);
+    let first = ProbeKey::create(&dir, &name);
+    let hub = Hub::new(r.cfg());
+    hub.load_app(true);
+    wait(&hub);
+    assert!(hub.view().app.iter().flatten().any(|a| a.path == dir && a.measured));
+    let second = ProbeKey::create(&dir, &format!("{name}Other"));
+    assert!(hub.detach(vec![dir.clone()]));
+    wait(&hub);
+    assert!(dir.exists() && ProbeKey::exists(&first.uninstall) && ProbeKey::exists(&second.uninstall));
+    let state = hub.view();
+    assert!(state.outcome.as_ref().unwrap().1.failed.is_some());
+    let rows = state.app.as_ref().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|a| a.unverified && a.items().is_empty() && a.total() == 0));
+}
+
+#[cfg(windows)]
+#[test]
+fn uninstall_takes_registry_and_restore_brings_it_back() {
+    let r = Home::new();
+    let name = format!("TogokProbe{}", std::process::id());
+    let app = install_win(&r, &name);
+    let key = ProbeKey::create(&app, &name);
+    let real_gitok = r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Gitok_is1";
+    let gitok_before = ProbeKey::exists(real_gitok);
+    let c = r.cfg();
+    let listed = find(&c, &name);
+    assert!(listed.registry.iter().any(|k| k.contains(&name)), "{:?}", listed.registry);
+    let hub = Hub::new(c);
+    hub.load_app(true);
+    wait(&hub);
+    assert!(hub.detach(vec![app.clone()]));
+    wait(&hub);
+    assert!(!app.exists());
+    assert!(!ProbeKey::exists(&key.uninstall) && !ProbeKey::exists(&key.paths));
+    assert_eq!(ProbeKey::exists(real_gitok), gitok_before);
+    let all = hub.view().quarantine.iter().map(|c| c.content.quarantine.clone()).collect();
+    hub.restore(all);
+    wait(&hub);
+    assert!(app.join(format!("{name}.exe")).exists());
+    assert!(ProbeKey::exists(&key.uninstall) && ProbeKey::exists(&key.paths));
+}
+
+#[cfg(windows)]
+#[test]
+fn removed_windows_app_lists_leftover_files_and_registry() {
+    let r = Home::new();
+    let name = format!("TogokLeft{}", std::process::id());
+    let app = install_win(&r, &name);
+    let key = ProbeKey::create(&app, &name);
+    content(&r, &[&format!("AppData/Roaming/{name}")]);
+    let desk = r.home.join("Desktop").join(format!("{name}.lnk"));
+    shortcut(&desk, &app.join(format!("{name}.exe")));
+    fs::remove_dir_all(&app).unwrap();
+    let gone = togok::removed_apps::gone(&r.cfg(), &[]);
+    let left = gone.iter().find(|a| a.name == name || a.path == app).unwrap_or_else(|| panic!("leftover {name} missing: {:?}", gone.iter().map(|a| &a.name).collect::<Vec<_>>()));
+    assert!(left.data.iter().any(|(p, _)| p == &desk), "{:?}", left.data);
+    assert!(left.data.iter().any(|(p, _)| p.ends_with(&name)), "{:?}", left.data);
+    assert!(left.registry.iter().any(|k| k.contains(&name)), "{:?}", left.registry);
+    let hub = Hub::new(r.cfg());
+    hub.load_app(true);
+    wait(&hub);
+    assert!(hub.detach(vec![left.path.clone()]));
+    wait(&hub);
+    assert!(!desk.exists() && !r.home.join("AppData/Roaming").join(&name).exists());
+    assert!(!ProbeKey::exists(&key.uninstall));
 }

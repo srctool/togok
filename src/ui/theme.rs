@@ -19,6 +19,10 @@ impl AssetSource for Icon {
             "root" => include_bytes!("../../assets/menu/root.svg"),
             "settings" => include_bytes!("../../assets/menu/settings.svg"),
             "chevron" => include_bytes!("../../assets/menu/chevron.svg"),
+            "window-minimize" => include_bytes!("../../assets/window/minimize.svg"),
+            "window-maximize" => include_bytes!("../../assets/window/maximize.svg"),
+            "window-restore" => include_bytes!("../../assets/window/restore.svg"),
+            "window-close" => include_bytes!("../../assets/window/close.svg"),
             _ => return Ok(None),
         };
         Ok(Some(content.into()))

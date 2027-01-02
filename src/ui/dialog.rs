@@ -17,6 +17,9 @@ pub(super) enum Dialog {
     
     AppRunning(String, String, PathBuf, Option<String>, Option<(usize, String)>),
     
+    NeedsPrivilege(String, PathBuf),
+    NeedsPrivilegeStash(Vec<PathBuf>, bool),
+    
     StashLeftover(Vec<PathBuf>),
 }
 
@@ -83,8 +86,21 @@ impl AppWindow {
     fn approve(&mut self, d: Dialog, cx: &mut Context<Self>) {
         match d {
             Dialog::Commit => {} 
-            Dialog::RestoreStash(review) => self.start(|p| p.restore_reviewed(review.items, review.mode), cx),
-            Dialog::DeleteStash(x) => self.start(|p| p.delete(x), cx),
+            Dialog::RestoreStash(review) => {
+                let paths: Vec<_> = review.items.iter().map(|c| c.content.quarantine.clone()).collect();
+                if review.items.iter().any(|c| crate::sys::stash_needs_privilege(&c.content.quarantine) || crate::sys::uninstall_needs_privilege(&c.content.origin)) {
+                    self.open_dialog(Dialog::NeedsPrivilegeStash(paths, true), cx);
+                } else {
+                    self.start(|p| p.restore_reviewed(review.items, review.mode), cx);
+                }
+            }
+            Dialog::DeleteStash(x) => {
+                if x.iter().any(|path| crate::sys::stash_needs_privilege(path)) {
+                    self.open_dialog(Dialog::NeedsPrivilegeStash(x, false), cx);
+                } else {
+                    self.start(|p| p.delete(x), cx);
+                }
+            }
             Dialog::EmptyTrash(x) => self.start(|p| p.empty_trash(x), cx),
             Dialog::TrimMeasurements(limit) => {
                 self.notification = self.hub.manage_measurements(limit).err().map(Message::from);
@@ -94,11 +110,19 @@ impl AppWindow {
             Dialog::CommandCopied(_) | Dialog::ScanFirst(_) => cx.notify(),
             Dialog::NeedsRoot(_, x) => self.copy_command(x, cx),
             Dialog::AppRunning(_, id, path, _, root) => {
-                self.start(|p| p.quit_and_detach(id, path), cx);
-                if let Some((count, command)) = root {
-                    self.open_dialog(Dialog::NeedsRoot(count, command), cx);
+                if crate::sys::uninstall_needs_privilege(&path) {
+                    crate::running::quit_app(&id, &path);
+                    let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                    self.open_dialog(Dialog::NeedsPrivilege(name, path), cx);
+                } else {
+                    self.start(|p| p.quit_and_detach(id, path), cx);
+                    if let Some((count, command)) = root {
+                        self.open_dialog(Dialog::NeedsRoot(count, command), cx);
+                    }
                 }
             }
+            Dialog::NeedsPrivilege(_, path) => self.approve_privilege(serde_json::json!({ "paths": [path] }), cx),
+            Dialog::NeedsPrivilegeStash(paths, restore) => self.approve_privilege(serde_json::json!({ "action": if restore { "restore" } else { "delete" }, "paths": paths }), cx),
             Dialog::StashLeftover(paths) => self.tidy_leftover(paths, cx),
         }
     }
@@ -125,6 +149,8 @@ impl AppWindow {
             Dialog::CommandCopied(x) => self.dialog_command(p, x),
             Dialog::NeedsRoot(n, x) => self.dialog_needs_root(p, *n, x),
             Dialog::AppRunning(name, _, _, brew, _) => self.dialog_app_running(p, name, brew.as_deref()),
+            Dialog::NeedsPrivilege(name, path) => self.dialog_needs_privilege(p, name, path),
+            Dialog::NeedsPrivilegeStash(_, restore) => self.dialog_needs_privilege_stash(p, *restore),
             Dialog::StashLeftover(paths) => self.dialog_leftover(p, paths),
         };
         let card = div().when(open, |d| d.occlude()).w(px(380.)).flex().flex_col().gap_3().p_4().rounded_xl().bg(p.card).border_1().border_color(p.line).shadow_lg()

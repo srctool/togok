@@ -31,6 +31,7 @@ pub fn find(cfg: &Config) -> Vec<Item> {
         i.size = size;
         i.impact.data = true;
         i.ignore(cfg);
+        i.stamp();
         i
     })
 }

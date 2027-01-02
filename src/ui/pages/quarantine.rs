@@ -121,12 +121,14 @@ impl AppWindow {
                     let preview = a.clone();
                     let locked = busy || c.content.deleted_partial;
                     let checked = if self.select_quarantine.contains(&a) { "✓" } else { "" };
-                    list = list.child(
-                        components::hint(components::row_thin(p, ElementId::Path(a.as_path().into())), {
+                    let focused = self.stash_focus.as_ref() == Some(&a);
+                    let row = components::hint(components::row_thin(p, ElementId::Path(a.as_path().into())), {
                             let origin = self.hub.cfg.short(&c.content.origin);
                             if c.content.at_risk && !c.content.reason.is_empty() { t!("{0}\n{1}", origin, &c.content.reason) } else { origin.into() }
                         }).when(!single, |d| d.pl(px(34.)))
+                            .when(focused, |d| d.bg(p.highlight))
                             .menu_path(&a, false, cx)
+                            .when(focused, |d| d.debug_selector(|| "stash-focus".into()))
                             .on_click(cx.listener(move |s, ev: &ClickEvent, _, cx| {
                                 if !open { return; }
                                 selection::select(&mut s.select_quarantine, &mut s.anchor.stash, &order, &a, ev.modifiers());
@@ -154,8 +156,17 @@ impl AppWindow {
                                                 s.review_restore(hit, cx);
                                             }))
                                     }),
-                            ),
-                    );
+                            );
+                    list = if focused {
+                        let scroll = self.scroll.clone();
+                        list.child(div().on_children_prepainted(move |area, _, _| {
+                            if let Some(b) = area.first() {
+                                scroll.reveal(b.top(), b.bottom());
+                            }
+                        }).child(row))
+                    } else {
+                        list.child(row)
+                    };
                 }
                 if open || moving {
                     d = d.child(motion::fold(fold, open, moving, Some(self.scroll.clone()), list));

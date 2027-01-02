@@ -58,7 +58,7 @@ impl AppWindow {
         (list, Some(bar))
     }
 
-    pub(in crate::ui) fn operation(&self, p: &Palette, n: usize, cx: &Context<Self>) -> Div {
+    pub(in crate::ui) fn operation(&self, p: &Palette, n: usize, cx: &mut Context<Self>) -> Div {
         let k = self.hub.view();
         let Some(t) = k.history.get(n) else { return components::empty(p, t!("Nothing here.")) };
         let (text, color) = components::diff(p, t.action, t.size());
@@ -83,18 +83,24 @@ impl AppWindow {
             if count > 0 && idx == count {
                 d = d.child(components::title_part(p.dim, t!("Other items").to_string()));
             }
+            let remaining = t.action.saved().then(|| crate::history::remaining(b, k.quarantine.iter().filter_map(|c| {
+                Some((c.session.file_name()?.to_str()?, c.content.quarantine.as_path(), c.content.origin.as_path()))
+            }))).flatten();
+            let follow = t.action.saved().then(|| crate::history::afterwards(&k.history, n, b)).flatten();
+            let restored_elsewhere = follow == Some(crate::history::Follow::Restored)
+                && crate::history::restored_to(&k.history, n, b).is_some_and(|dest| dest != b.path);
             let fate = if t.action.saved() {
-                match crate::history::afterwards(&k.history, n, b) {
-                    Some(crate::history::Follow::Restored) => Some(t!("Restored")),
+                match follow {
+                    Some(crate::history::Follow::Restored) => Some(match crate::history::restored_to(&k.history, n, b) {
+                        Some(dest) if dest != b.path => t!("Restored to {0}", self.hub.cfg.short(&dest)),
+                        _ => t!("Restored"),
+                    }),
                     Some(crate::history::Follow::Deleted) => Some(t!("Deleted")),
                     Some(crate::history::Follow::Unconfirmed) => Some(t!("Unconfirmed")),
-                    None => k.quarantine.iter().any(|c| match (&b.session, &b.item) {
-                        (Some(session), Some(item)) => c.session.file_name().and_then(|x| x.to_str()) == Some(session.as_str())
-                            && c.content.quarantine == *item,
-                        _ => c.content.origin == b.path,
-                    }).then(|| t!("In Stash")),
+                    None => remaining.map(|_| t!("In Stash")),
                 }
             } else { None };
+            let show = remaining.filter(|_| follow.is_none()).map(std::path::Path::to_path_buf);
             d = d.child(
                 div().id(("history-item", idx)).tab_index(0).focus_ring(p, |s| s.bg(p.highlight))
                     .flex().items_center().gap_3().px_3().py(px(4.)).border_t_1().border_color(p.line)
@@ -106,11 +112,34 @@ impl AppWindow {
                             .when_some(b.restored_from.as_ref(), |d, from| d.child(div().note().child(t!("From {0}", self.hub.cfg.short(from)).to_string())))
                             .child(div().note().child(if b.reason.is_empty() { b.kind.clone() } else { t!("{0} · {1}", &b.kind, &b.reason).to_string() })),
                     )
-                    .children(fate.map(|x| div().flex_none().note().text_color(p.dim).child(x.to_string())))
+                    .children(fate.map(|x| {
+                        let unconfirmed = follow == Some(crate::history::Follow::Unconfirmed);
+                        div().id(("history-fate", idx)).flex_none().note().text_color(p.dim)
+                            .debug_selector(move || if restored_elsewhere { "restored-to".into() } else if unconfirmed { "history-unconfirmed".into() } else { "history-fate".into() })
+                            .child(x.to_string())
+                    }))
+                    .children(show.map(|path| {
+                        components::button(p, ("show-in-stash", idx), t!("Show in Stash"), true)
+                            .debug_selector(move || format!("show-in-stash-{n}-{idx}"))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                cx.stop_propagation();
+                                s.show_in_stash(path.clone(), cx);
+                            }))
+                    }))
                     .child(components::size(b.size)),
             );
         }
         d
+    }
+
+    fn show_in_stash(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(item) = self.hub.view().quarantine.iter().find(|c| c.content.quarantine == path).cloned() else { return };
+        if self.filter_stash.active() && !self.filter_stash.stash(&item) {
+            self.filter_stash = Default::default();
+        }
+        self.open.insert((item.session, item.kind.to_string()));
+        self.stash_focus = Some(path);
+        self.open(Screen::Quarantine, cx);
     }
 
     pub(in crate::ui) fn dialog_history(&self) -> ContentDialog {

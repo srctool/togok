@@ -5,7 +5,7 @@
 
 
 use crate::apps::*;
-use crate::leftovers::{self, PREFIX, AppInstalled, Method, LeftoverRoot, COMMON, norm, command_with_location, subfolder};
+use crate::leftovers::{self, PREFIX, AppInstalled, Method, LeftoverRoot, COMMON, norm, subfolder};
 use crate::rules::Config;
 use crate::t;
 use crate::util::*;
@@ -30,6 +30,8 @@ struct Past {
 struct Removed {
     name: String,
     id: String,
+    #[serde(default)]
+    path: PathBuf,
 }
 
 fn record_file(cfg: &Config) -> PathBuf {
@@ -40,17 +42,27 @@ fn recorded_raw(cfg: &Config) -> Vec<Removed> {
     std::fs::read(record_file(cfg)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+#[cfg(windows)]
+pub(crate) fn recorded_paths(cfg: &Config) -> Vec<PathBuf> {
+    recorded_raw(cfg).into_iter().filter(|x| !x.id.contains('.') && crate::registry::local_path(&x.path)).map(|x| x.path).collect()
+}
+
 /// Ingat identitas aplikasi yang sudah tidak terpasang supaya sisa datanya tetap dikenali saat dipindai ulang.
 pub fn record(cfg: &Config, name: &str, id: &str) {
+    record_at(cfg, name, id, Path::new(""));
+}
+
+pub fn record_at(cfg: &Config, name: &str, id: &str, path: &Path) {
     let id = id.to_lowercase();
-    if name.is_empty() || id.split('.').count() < 3 || id_protected(&id) {
+    let windows = cfg!(windows) && !id.contains('.');
+    if name.is_empty() || id_protected(&id) || (!windows && id.split('.').count() < 3) || (windows && id.len() < 2) {
         return;
     }
     let mut all = recorded_raw(cfg);
     if all.iter().any(|x| x.id == id) {
         return;
     }
-    all.push(Removed { name: name.to_string(), id });
+    all.push(Removed { name: name.to_string(), id, path: path.to_path_buf() });
     let file = record_file(cfg);
     let Some(folder) = file.parent() else { return };
     if std::fs::create_dir_all(folder).is_err() {
@@ -146,8 +158,8 @@ fn add_named(a: &mut AppEntry, p: &Path, cfg: &Config) {
 }
 
 
-fn group(cfg: &Config, apps: &AppInstalled, past: &[Past]) -> Vec<AppEntry> {
-    let command: HashSet<String> = command_with_location(cfg).into_iter().map(|x| x.0).collect();
+fn group(cfg: &Config, apps: &AppInstalled, past: &[Past], inputs: &Inputs) -> Vec<AppEntry> {
+    let command: HashSet<String> = inputs.commands.iter().map(|x| x.0.clone()).collect();
     let active: Vec<String> = cfg.project.current().active.iter().map(|p| norm(&name(p))).filter(|n| n.len() >= 5).collect();
     let rule = &cfg.rule;
     let already_handled = leftovers::already_handled(cfg);
@@ -155,10 +167,10 @@ fn group(cfg: &Config, apps: &AppInstalled, past: &[Past]) -> Vec<AppEntry> {
     let not = |id: &str| rule.leftover.not_leftover.iter().any(|b| id == b || id.starts_with(&format!("{b}.")));
 
     let mut found: BTreeMap<String, (Vec<String>, Vec<PathBuf>)> = BTreeMap::new();
-    for folder in folder_id(cfg) {
-        let with_name = WITH_NAME.iter().any(|d| folder == cfg.home.join(d));
-        for p in content(&folder) {
-            let full = name(&p);
+    for (folder, files) in &inputs.files {
+        let with_name = WITH_NAME.iter().any(|d| *folder == cfg.home.join(d));
+        for p in files {
+            let full = name(p);
             let pristine = label(&full);
             let id = pristine.to_lowercase();
             let b: Vec<&str> = id.split('.').collect();
@@ -178,11 +190,11 @@ fn group(cfg: &Config, apps: &AppInstalled, past: &[Past]) -> Vec<AppEntry> {
             }
             let k = found.entry(key).or_default();
             k.0.push(pristine.to_string());
-            k.1.push(p);
+            k.1.push(p.clone());
         }
     }
 
-    let mut named = named(cfg);
+    let mut named = inputs.named.clone();
     let point = subfolder(&cfg.home).into_iter().filter(|p| name(p).starts_with('.') && !command.contains(&norm(&name(p))));
     named.extend(subfolder(&cfg.home.join(PREFERENCES)).into_iter().chain(point).map(|p| (p.clone(), norm(&name(&p)))));
     let mut outcome: Vec<AppEntry> = Vec::new();
@@ -241,31 +253,44 @@ fn group(cfg: &Config, apps: &AppInstalled, past: &[Past]) -> Vec<AppEntry> {
 
 
 fn leftover(cfg: &Config, name: String, key: &str, id: String) -> AppEntry {
-    AppEntry { name, path: cfg.folder_app[0].join(format!("{key}.app")), id, leftover: true, ..Default::default() }
+    let root = cfg.folder_app.first().cloned().unwrap_or_else(|| cfg.home.join("Applications"));
+    AppEntry { name, path: root.join(format!("{key}.app")), id, leftover: true, ..Default::default() }
 }
 
 
 pub fn root(cfg: &Config) -> Vec<LeftoverRoot> {
-    if !cfg.mac_pristine {
+    if !cfg.mac_pristine || !cfg!(target_os = "macos") {
         return vec![];
     }
-    let apps = AppInstalled::new(&cfg.folder_app);
+    let scan = discover(cfg);
+    let mut apps = AppInstalled::default();
+    for app in &scan.installed { apps.add_app(app); }
     let past = past_installed(cfg, &apps);
-    let all = group(cfg, &apps, &past).into_iter().map(|a| (a.name, a.id)).chain(past.into_iter().map(|x| (x.name, x.id)));
+    root_for(cfg, &apps, &past, &group(cfg, &apps, &past, &Inputs::read(cfg, &scan)))
+}
+
+fn root_for(cfg: &Config, apps: &AppInstalled, past: &[Past], rows: &[AppEntry]) -> Vec<LeftoverRoot> {
+    if !cfg.mac_pristine || !cfg!(target_os = "macos") { return vec![]; }
+    let all = rows.iter().map(|a| (&a.name, &a.id)).chain(past.iter().map(|x| (&x.name, &x.id)));
     
     let mut name: Vec<String> = all.flat_map(|(n, id)| [norm(&n), norm(vendor_prefix(&id))]).collect();
     name.retain(|n| n.len() >= 5 && !COMMON.contains(&n.as_str()) && !apps.known(n));
     name.sort();
     name.dedup();
-    leftovers::scan_root(&apps, &name, &cfg.except)
+    leftovers::scan_root(apps, &name, &cfg.except)
 }
 
 
 
 pub fn gone(cfg: &Config, root: &[LeftoverRoot]) -> Vec<AppEntry> {
-    let apps = AppInstalled::new(&cfg.folder_app);
-    let past = past_installed(cfg, &apps);
-    let mut outcome = group(cfg, &apps, &past);
+    let (all, _) = discover(cfg).enrich(cfg, true, Some(root));
+    all.into_iter().filter(|a| a.leftover).collect()
+}
+
+pub(crate) fn from_inputs(cfg: &Config, root: Option<&[LeftoverRoot]>, apps: &AppInstalled, inputs: &Inputs) -> (Vec<AppEntry>, Vec<LeftoverRoot>) {
+    let past = past_installed(cfg, apps);
+    let mut outcome = group(cfg, apps, &past, inputs);
+    let root = root.map(<[_]>::to_vec).unwrap_or_else(|| root_for(cfg, apps, &past, &outcome));
     
     for r in root.iter().filter(|r| r.content.iter().any(|i| i.method != Method::Delete)) {
         let n = norm(&r.name);
@@ -280,5 +305,5 @@ pub fn gone(cfg: &Config, root: &[LeftoverRoot]) -> Vec<AppEntry> {
         outcome[x].root.push(r.clone());
     }
     outcome.sort_by_key(|a| a.name.to_lowercase());
-    outcome
+    (outcome, root)
 }

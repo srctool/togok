@@ -86,7 +86,8 @@ impl Filter {
     pub(super) fn app(&self, a: &AppEntry) -> bool {
         let q = &self.input.query;
         self.matches(a.warning().next().is_some(), a.needs_root())
-            && (q.is_empty() || a.name.to_lowercase().contains(q) || self.path(&a.path)
+            && (q.is_empty() || a.name.to_lowercase().contains(q) || (!a.unverified && self.path(&a.path))
+                || a.publisher.to_lowercase().contains(q) || a.version.to_lowercase().contains(q)
                 || a.data.iter().any(|(p, _)| self.path(p))
                 || a.review.iter().any(|(p, _, _)| self.path(p))
                 || a.withheld.iter().any(|(p, _)| self.path(p))
@@ -124,7 +125,7 @@ impl Filter {
     }
 
     pub(super) fn sort_app(&self, row: &mut [&AppEntry]) {
-        self.sort(row, |a| (&a.path, &a.name, &a.opened, a.measured.then(|| a.total())));
+        self.sort(row, |a| (&a.path, &a.name, if a.opened.is_empty() { &a.install_date } else { &a.opened }, a.display_size()));
     }
 }
 
@@ -265,8 +266,8 @@ mod tests {
     #[test]
     fn searching_app_covering_data_and_status() {
         let mut f = Filter::default();
-        let a = AppEntry { name: "Tést".into(), path: "/Applications/T.app".into(), data: vec![("/home/Library/Cache".into(), 3)], ..Default::default() };
-        for q in ["tést", "applications/t", "library/cache"] {
+        let a = AppEntry { name: "Tést".into(), publisher: "Acme".into(), version: "1.2.3".into(), path: "/Applications/T.app".into(), data: vec![("/home/Library/Cache".into(), 3)], ..Default::default() };
+        for q in ["tést", "applications/t", "library/cache", "acme", "1.2.3"] {
             f.input.query = q.into();
             assert!(f.app(&a));
         }
@@ -274,6 +275,20 @@ mod tests {
         assert!(!f.app(&a));
         f.status = Status::Review;
         assert!(f.app(&AppEntry { note: Some(t!("Review")), ..a }));
+    }
+
+    #[test]
+    fn estimates_are_only_used_until_measured() {
+        let mut f = Filter::default();
+        f.column = Column::Size;
+        let mut a = AppEntry { estimated: Some(50), ..Default::default() };
+        let b = AppEntry { size: 30, measured: true, ..Default::default() };
+        let mut list = [&b, &a];
+        f.sort_app(&mut list);
+        assert_eq!(list.map(|a| a.display_size()), [Some(50), Some(30)]);
+        assert_eq!(a.moving_total(), 0);
+        a.measured = true;
+        assert_eq!(a.display_size(), Some(0));
     }
 
     #[test]

@@ -67,6 +67,141 @@ pub fn mtime(meta: &Metadata) -> i64 {
     meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64)
 }
 
+pub fn atime(meta: &Metadata) -> i64 {
+    meta.accessed().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or_else(|| mtime(meta), |d| d.as_secs() as i64)
+}
+
+pub fn hide_console() {
+    #[cfg(all(windows, not(test)))]
+    windows::hide_console();
+}
+
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    no_window(&mut cmd);
+    cmd
+}
+
+pub fn no_window(cmd: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
+
+pub fn show_app_icon() {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        let png: &[u8] = if crate::channel::PRODUCTION {
+            include_bytes!("../docs/images/icon.png")
+        } else {
+            include_bytes!("../docs/images/icon-dev.png")
+        };
+        unsafe extern "C" {
+            fn togok_set_dock_icon(bytes: *const u8, len: usize);
+        }
+        // SAFETY: the bytes stay alive for the call, and AppKit copies them into an NSImage.
+        unsafe { togok_set_dock_icon(png.as_ptr(), png.len()) };
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    linux_desktop_icon();
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn linux_desktop_icon() {
+    let Ok(home) = home_dir() else { return };
+    let Ok(exe) = std::env::current_exe() else { return };
+    let png: &[u8] = if crate::channel::PRODUCTION {
+        include_bytes!("../docs/images/icon.png")
+    } else {
+        include_bytes!("../docs/images/icon-dev.png")
+    };
+    let id = crate::channel::BUNDLE_ID;
+    let icon = home.join(".local/share/icons").join(format!("{id}.png"));
+    let desktop = home.join(".local/share/applications").join(format!("{id}.desktop"));
+    let exec = exe.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName={}\nExec=\"{exec}\" --ui\nIcon={}\nStartupWMClass={id}\nTerminal=false\nCategories=Utility;\n",
+        crate::channel::NAME,
+        icon.display(),
+    );
+    let _ = fs::create_dir_all(icon.parent().unwrap());
+    let _ = fs::create_dir_all(desktop.parent().unwrap());
+    if fs::read(&icon).ok().as_deref() != Some(png) {
+        let _ = fs::write(&icon, png);
+    }
+    if fs::read_to_string(&desktop).ok().as_deref() != Some(entry.as_str()) {
+        let _ = fs::write(&desktop, entry);
+    }
+}
+
+pub fn os_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "Windows"
+    } else if cfg!(target_os = "macos") {
+        "macOS"
+    } else if cfg!(target_os = "linux") {
+        "Linux"
+    } else {
+        std::env::consts::OS
+    }
+}
+
+pub fn app_move_blocked() -> crate::language::Text {
+    #[cfg(windows)]
+    {
+        if privileged() {
+            crate::t!("blocked by Windows; close the app, then try again")
+        } else {
+            crate::t!("blocked by Windows; close the app and run {0} as administrator, then try again", crate::channel::NAME)
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::t!("blocked by macOS; allow {0} in System Settings > Privacy & Security > App Management, then try again", crate::channel::NAME)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        crate::t!("blocked by Linux; check that you can write to the app folder, then try again")
+    }
+}
+
+pub fn protected_app_data() -> crate::language::Text {
+    #[cfg(windows)]
+    {
+        crate::t!("protected by Windows; close the app, then try again")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::t!("protected by macOS; delete it yourself in Finder")
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        crate::t!("protected by Linux; close the app or remove it in your file manager")
+    }
+}
+
+pub fn locked_app_data() -> crate::language::Text {
+    #[cfg(windows)]
+    {
+        crate::t!("protected by Windows; remove it in Explorer")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::t!("protected by macOS; remove it in Finder")
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        crate::t!("protected by Linux; remove it in your file manager")
+    }
+}
+
 pub fn mtime_nsec(meta: &Metadata) -> i64 {
     meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.subsec_nanos() as i64)
 }
@@ -197,6 +332,80 @@ pub fn privileged() -> bool {
     {
         false
     }
+}
+
+pub fn uninstall_needs_privilege(path: &Path) -> bool {
+    if privileged() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        ["ProgramFiles", "ProgramFiles(x86)"].into_iter().filter_map(std::env::var_os).any(|root| under(path, Path::new(&root)))
+    }
+    #[cfg(not(windows))]
+    {
+        fs::symlink_metadata(path).ok().is_some_and(|meta| !owned_by_me(path, &meta))
+    }
+}
+
+pub fn stash_needs_privilege(path: &Path) -> bool {
+    cfg!(windows) && !privileged() && path.exists() && !can_delete_tree(path)
+}
+
+pub fn adopt_stash(path: &Path) {
+    #[cfg(windows)]
+    if path.exists() {
+        let _ = command("icacls").arg(path).args(["/reset", "/T", "/C", "/Q"]).status();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+    }
+}
+
+fn can_delete_tree(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        if !windows::can_delete(path) {
+            return false;
+        }
+        let Ok(meta) = fs::symlink_metadata(path) else { return false };
+        if meta.is_dir() && !meta.file_type().is_symlink() {
+            let Ok(entries) = fs::read_dir(path) else { return false };
+            return entries.flatten().all(|entry| can_delete_tree(&entry.path()));
+        }
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        true
+    }
+}
+
+pub fn elevate_job_path(home: &Path) -> PathBuf {
+    home.join(crate::channel::DATA_DIR).join("elevate-job.json")
+}
+
+pub fn elevate_result_path(home: &Path) -> PathBuf {
+    home.join(crate::channel::DATA_DIR).join("elevate-result.json")
+}
+
+pub fn run_elevated_job() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        windows::run_elevated_job()
+    }
+    #[cfg(not(windows))]
+    {
+        Err("administrator uninstall is only used on Windows".into())
+    }
+}
+
+fn under(path: &Path, root: &Path) -> bool {
+    let small = |p: &Path| p.to_string_lossy().replace('\\', "/").to_lowercase().trim_end_matches('/').to_string();
+    let (child, parent) = (small(path), small(root));
+    child == parent || child.starts_with(&format!("{parent}/"))
 }
 
 pub fn ignore_sigpipe() {
@@ -398,7 +607,7 @@ pub fn symlink(src: &Path, dst: &Path) -> io::Result<()> {
         let src = strip_verbatim(src.to_path_buf());
         let dst_text = dst.to_string_lossy().replace('/', "\\");
         let src_text = src.to_string_lossy().replace('/', "\\");
-        let status = std::process::Command::new("cmd")
+        let status = command("cmd")
             .args(["/D", "/C", "mklink", "/J", &dst_text, &src_text])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -467,7 +676,7 @@ pub fn preview_file(path: &Path) -> io::Result<()> {
     }
     #[cfg(windows)]
     {
-        std::process::Command::new("cmd").args(["/C", "start", "", &path.to_string_lossy()]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status()?;
+        command("cmd").args(["/C", "start", "", &path.to_string_lossy()]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status()?;
         Ok(())
     }
     #[cfg(not(any(target_os = "macos", windows)))]
@@ -484,7 +693,7 @@ pub fn open_text(path: &Path) -> bool {
     }
     #[cfg(windows)]
     {
-        std::process::Command::new("cmd").args(["/C", "start", "", &path.to_string_lossy()]).status().is_ok_and(|s| s.success())
+        command("cmd").args(["/C", "start", "", &path.to_string_lossy()]).status().is_ok_and(|s| s.success())
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
@@ -493,7 +702,18 @@ pub fn open_text(path: &Path) -> bool {
 }
 
 pub fn file_manager_name() -> &'static str {
-    if cfg!(windows) { "Explorer" } else { "Finder" }
+    if cfg!(windows) {
+        "Explorer"
+    } else if cfg!(target_os = "macos") {
+        "Finder"
+    } else {
+        "Files"
+    }
+}
+
+#[cfg(windows)]
+pub fn restore_window() {
+    windows::restore_window()
 }
 
 pub fn null_device() -> &'static str {
@@ -563,6 +783,9 @@ mod windows {
         fn CreateFileW(name: *const u16, access: u32, share: u32, security: *mut u8, disposition: u32, flags: u32, template: isize) -> isize;
         fn GetFileInformationByHandle(handle: isize, info: *mut ByHandleFileInformation) -> i32;
         fn CloseHandle(handle: isize) -> i32;
+        fn WaitForSingleObject(handle: isize, millis: u32) -> u32;
+        fn GetExitCodeProcess(handle: isize, code: *mut u32) -> i32;
+        fn GetLastError() -> u32;
         fn MoveFileW(from: *const u16, to: *const u16) -> i32;
         fn GetLogicalDriveStringsW(len: u32, buffer: *mut u16) -> u32;
         fn GetDriveTypeW(root: *const u16) -> u32;
@@ -573,6 +796,8 @@ mod windows {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
         fn QueryFullProcessImageNameW(process: isize, flags: u32, name: *mut u16, size: *mut u32) -> i32;
         fn GetCurrentProcess() -> isize;
+        #[cfg_attr(test, allow(dead_code))]
+        fn FreeConsole() -> i32;
         fn DuplicateHandle(source_process: isize, source: isize, target_process: isize, target: *mut isize, access: u32, inherit: i32, options: u32) -> i32;
         fn GetFileType(handle: isize) -> u32;
         fn GetFinalPathNameByHandleW(handle: isize, path: *mut u16, len: u32, flags: u32) -> u32;
@@ -654,6 +879,27 @@ mod windows {
         } else {
             Err(err)
         }
+    }
+
+    pub fn can_delete(path: &Path) -> bool {
+        const DELETE: u32 = 0x0001_0000;
+        let wide = wide(path);
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                DELETE,
+                FILE_SHARE_ALL,
+                std::ptr::null_mut(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                0,
+            )
+        };
+        if handle == INVALID_HANDLE {
+            return false;
+        }
+        unsafe { CloseHandle(handle) };
+        true
     }
 
     pub fn elevated() -> bool {
@@ -763,7 +1009,7 @@ mod windows {
     pub fn quit_matching(pattern: &str) {
         for (pid, path) in processes() {
             if path.to_string_lossy().contains(pattern) {
-                let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string()]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+                let _ = super::command("taskkill").args(["/PID", &pid.to_string()]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
             }
         }
     }
@@ -1032,6 +1278,489 @@ mod windows {
         }
         roots
     }
+
+    pub fn app_icon(path: &Path) -> Option<Vec<u8>> {
+        let (width, height, rgba) = app_pixels(path)?;
+        png_rgba(width, height, &rgba)
+    }
+
+    pub fn app_pixels(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
+        let _com = ComScope::enter();
+        let source = icon_source(path);
+        let icon = shell_icon(&source).or_else(|| (source != path).then(|| shell_icon(path)).flatten())?;
+        let pixels = icon_pixels(icon);
+        unsafe { DestroyIcon(icon) };
+        pixels
+    }
+
+    fn icon_source(path: &Path) -> PathBuf {
+        if path.is_file() {
+            return path.to_path_buf();
+        }
+        let want = path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        let mut best: Option<(u8, u64, PathBuf)> = None;
+        collect_icon_files(path, &want, &mut best);
+        best.map(|(_, _, p)| p).unwrap_or_else(|| path.to_path_buf())
+    }
+
+    fn collect_icon_files(dir: &Path, want: &str, best: &mut Option<(u8, u64, PathBuf)>) {
+        let Ok(entries) = fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else { continue };
+            if !kind.is_file() {
+                continue;
+            }
+            let name = path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+            if !matches!(ext.as_str(), "exe" | "ico" | "lnk") {
+                continue;
+            }
+            if ["unins", "setup", "update", "crash", "helper"].iter().any(|skip| name.contains(skip)) {
+                continue;
+            }
+            let stem = path.file_stem().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            let rank = if stem == *want || name == *want { 3 } else if !want.is_empty() && (stem.contains(want) || want.contains(&stem)) { 2 } else { 1 };
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            if best.as_ref().is_none_or(|(old_rank, old_size, _)| (rank, size) > (*old_rank, *old_size)) {
+                *best = Some((rank, size, path));
+            }
+        }
+    }
+
+    fn shell_icon(path: &Path) -> Option<isize> {
+        let mut info = ShFileInfoW { icon: 0, icon_index: 0, attributes: 0, display: [0; 260], type_name: [0; 80] };
+        let wide = wide(path);
+        let ok = unsafe { SHGetFileInfoW(wide.as_ptr(), 0, &mut info, std::mem::size_of::<ShFileInfoW>() as u32, 0x0000_0100) };
+        (ok != 0 && info.icon != 0).then_some(info.icon)
+    }
+
+    fn icon_pixels(icon: isize) -> Option<(u32, u32, Vec<u8>)> {
+        let mut info = IconInfo { icon: 0, x: 0, y: 0, mask: 0, color: 0 };
+        if unsafe { GetIconInfo(icon, &mut info) } == 0 {
+            return None;
+        }
+        let bitmap = if info.color != 0 { info.color } else { info.mask };
+        let mut object = Bitmap { kind: 0, width: 0, height: 0, width_bytes: 0, planes: 0, bits_pixel: 0, bits: std::ptr::null_mut() };
+        let read = unsafe { GetObjectW(bitmap, std::mem::size_of::<Bitmap>() as i32, &mut object as *mut _ as *mut u8) };
+        let width = object.width.max(0) as u32;
+        let mut height = object.height.max(0) as u32;
+        if info.color == 0 && height >= 2 && height % 2 == 0 {
+            height /= 2;
+        }
+        let pixels = if read != 0 && width > 0 && height > 0 { icon_rgba(bitmap, info.mask, width, height, info.color != 0) } else { None };
+        if info.color != 0 { unsafe { DeleteObject(info.color) }; }
+        if info.mask != 0 { unsafe { DeleteObject(info.mask) }; }
+        pixels.map(|rgba| (width, height, rgba))
+    }
+
+    fn icon_rgba(color: isize, mask: isize, width: u32, height: u32, has_color: bool) -> Option<Vec<u8>> {
+        let dc = unsafe { CreateCompatibleDC(0) };
+        if dc == 0 {
+            return None;
+        }
+        let mut header = BitmapInfoHeader {
+            size: 40, width: width as i32, height: -(height as i32), planes: 1, bit_count: 32,
+            compression: 0, size_image: 0, x_ppm: 0, y_ppm: 0, colors_used: 0, colors_important: 0,
+        };
+        let mut bgra = vec![0u8; (width * height * 4) as usize];
+        let color_ok = unsafe { GetDIBits(dc, color, 0, height, bgra.as_mut_ptr(), &mut header, 0) } != 0;
+        header.height = -(height as i32);
+        header.bit_count = 32;
+        header.compression = 0;
+        let mut mask_bits = vec![0u8; (width * height * 4) as usize];
+        let mask_ok = mask != 0 && unsafe { GetDIBits(dc, mask, 0, height, mask_bits.as_mut_ptr(), &mut header, 0) } != 0;
+        unsafe { DeleteDC(dc) };
+        if !color_ok {
+            return None;
+        }
+        let mut rgba = vec![0u8; bgra.len()];
+        let mut opaque = false;
+        for i in 0..(width * height) as usize {
+            let (b, g, r, a) = (bgra[i * 4], bgra[i * 4 + 1], bgra[i * 4 + 2], bgra[i * 4 + 3]);
+            let masked = mask_ok && mask_bits[i * 4] == 0 && mask_bits[i * 4 + 1] == 0 && mask_bits[i * 4 + 2] == 0;
+            let alpha = if !has_color { if masked { 255 } else { 0 } } else if a != 0 { opaque = true; a } else { 0 };
+            rgba[i * 4] = r;
+            rgba[i * 4 + 1] = g;
+            rgba[i * 4 + 2] = b;
+            rgba[i * 4 + 3] = alpha;
+        }
+        if has_color && !opaque {
+            for i in 0..(width * height) as usize {
+                let masked = mask_ok && mask_bits[i * 4] == 0 && mask_bits[i * 4 + 1] == 0 && mask_bits[i * 4 + 2] == 0;
+                rgba[i * 4 + 3] = if mask_ok { if masked { 255 } else { 0 } } else { 255 };
+            }
+        }
+        Some(rgba)
+    }
+
+    fn png_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+        if rgba.len() != (width * height * 4) as usize {
+            return None;
+        }
+        let mut raw = Vec::with_capacity(((width * 4 + 1) * height) as usize);
+        for y in 0..height as usize {
+            raw.push(0);
+            let start = y * width as usize * 4;
+            raw.extend_from_slice(&rgba[start..start + width as usize * 4]);
+        }
+        let mut zlib = vec![0x78, 0x01];
+        let mut offset = 0;
+        while offset < raw.len() {
+            let end = (offset + 65535).min(raw.len());
+            let last = end == raw.len();
+            let len = (end - offset) as u16;
+            zlib.push(if last { 1 } else { 0 });
+            zlib.extend_from_slice(&len.to_le_bytes());
+            zlib.extend_from_slice(&(!len).to_le_bytes());
+            zlib.extend_from_slice(&raw[offset..end]);
+            offset = end;
+        }
+        zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&width.to_be_bytes());
+        ihdr.extend_from_slice(&height.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        chunk(&mut png, b"IHDR", &ihdr);
+        chunk(&mut png, b"IDAT", &zlib);
+        chunk(&mut png, b"IEND", &[]);
+        Some(png)
+    }
+
+    fn chunk(png: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        png.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        png.extend_from_slice(kind);
+        png.extend_from_slice(data);
+        let mut crc = 0xffff_ffffu32;
+        for byte in kind.iter().chain(data) {
+            crc ^= *byte as u32;
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { 0xedb8_8320 ^ (crc >> 1) } else { crc >> 1 };
+            }
+        }
+        png.extend_from_slice(&(!crc).to_be_bytes());
+    }
+
+    fn adler32(data: &[u8]) -> u32 {
+        let (mut a, mut b) = (1u32, 0u32);
+        for byte in data {
+            a = (a + *byte as u32) % 65521;
+            b = (b + a) % 65521;
+        }
+        (b << 16) | a
+    }
+
+    #[repr(C)]
+    struct ShFileInfoW {
+        icon: isize,
+        icon_index: i32,
+        attributes: u32,
+        display: [u16; 260],
+        type_name: [u16; 80],
+    }
+
+    #[repr(C)]
+    struct IconInfo {
+        icon: i32,
+        x: u32,
+        y: u32,
+        mask: isize,
+        color: isize,
+    }
+
+    #[repr(C)]
+    struct Bitmap {
+        kind: i32,
+        width: i32,
+        height: i32,
+        width_bytes: i32,
+        planes: u16,
+        bits_pixel: u16,
+        bits: *mut u8,
+    }
+
+    #[repr(C)]
+    struct BitmapInfoHeader {
+        size: u32,
+        width: i32,
+        height: i32,
+        planes: u16,
+        bit_count: u16,
+        compression: u32,
+        size_image: u32,
+        x_ppm: i32,
+        y_ppm: i32,
+        colors_used: u32,
+        colors_important: u32,
+    }
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHGetFileInfoW(path: *const u16, attributes: u32, info: *mut ShFileInfoW, size: u32, flags: u32) -> usize;
+        fn ShellExecuteExW(info: *mut ShellExecuteInfoW) -> i32;
+    }
+
+    #[repr(C)]
+    struct ShellExecuteInfoW {
+        cb_size: u32,
+        f_mask: u32,
+        hwnd: isize,
+        lp_verb: *const u16,
+        lp_file: *const u16,
+        lp_parameters: *const u16,
+        lp_directory: *const u16,
+        n_show: i32,
+        h_inst_app: isize,
+        lp_id_list: *mut std::ffi::c_void,
+        lp_class: *const u16,
+        hkey_class: isize,
+        dw_hot_key: u32,
+        h_icon: isize,
+        h_process: isize,
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetIconInfo(icon: isize, info: *mut IconInfo) -> i32;
+        fn DestroyIcon(icon: isize) -> i32;
+        fn GetActiveWindow() -> isize;
+        fn GetForegroundWindow() -> isize;
+        fn GetWindowThreadProcessId(window: isize, process: *mut u32) -> u32;
+        fn ShowWindowAsync(window: isize, command: i32) -> i32;
+    }
+
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn hide_console() {
+        unsafe { FreeConsole() };
+    }
+
+    pub fn restore_window() {
+        let mut window = unsafe { GetActiveWindow() };
+        if window == 0 {
+            window = unsafe { GetForegroundWindow() };
+        }
+        if window == 0 {
+            return;
+        }
+        let mut process = 0;
+        unsafe { GetWindowThreadProcessId(window, &mut process) };
+        if process == std::process::id() {
+            unsafe { ShowWindowAsync(window, 1) };
+        }
+    }
+
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn GetObjectW(object: isize, size: i32, out: *mut u8) -> i32;
+        fn DeleteObject(object: isize) -> i32;
+        fn CreateCompatibleDC(dc: isize) -> isize;
+        fn DeleteDC(dc: isize) -> i32;
+        fn GetDIBits(dc: isize, bitmap: isize, start: u32, lines: u32, bits: *mut u8, info: *mut BitmapInfoHeader, usage: u32) -> i32;
+    }
+
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn CoInitializeEx(reserved: *mut u8, flags: u32) -> i32;
+        fn CoUninitialize();
+        fn CoCreateInstance(clsid: *const Guid, outer: *mut u8, context: u32, iid: *const Guid, out: *mut *mut u8) -> i32;
+    }
+
+    #[repr(C)]
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    const CLSID_SHELL_LINK: Guid = Guid { data1: 0x0002_1401, data2: 0, data3: 0, data4: [0xC0, 0, 0, 0, 0, 0, 0, 0x46] };
+    const IID_ISHELL_LINK_W: Guid = Guid { data1: 0x0002_14F9, data2: 0, data3: 0, data4: [0xC0, 0, 0, 0, 0, 0, 0, 0x46] };
+    const IID_IPERSIST_FILE: Guid = Guid { data1: 0x0000_010B, data2: 0, data3: 0, data4: [0xC0, 0, 0, 0, 0, 0, 0, 0x46] };
+    const CLSCTX_INPROC_SERVER: u32 = 1;
+
+    unsafe fn com_method(this: *mut u8, index: usize) -> *const usize {
+        unsafe { (*(this as *const *const *const usize)).add(index) as *const usize }
+    }
+
+    unsafe fn release(this: *mut u8) {
+        if this.is_null() {
+            return;
+        }
+        let release: unsafe extern "system" fn(*mut u8) -> u32 = unsafe { std::mem::transmute(*com_method(this, 2)) };
+        unsafe { release(this) };
+    }
+
+    fn shell_link() -> Option<*mut u8> {
+        let mut link = std::ptr::null_mut();
+        let created = unsafe { CoCreateInstance(&CLSID_SHELL_LINK, std::ptr::null_mut(), CLSCTX_INPROC_SERVER, &IID_ISHELL_LINK_W, &mut link) };
+        (created >= 0 && !link.is_null()).then_some(link)
+    }
+
+    fn persist_file(link: *mut u8) -> Option<*mut u8> {
+        let query: unsafe extern "system" fn(*mut u8, *const Guid, *mut *mut u8) -> i32 = unsafe { std::mem::transmute(*com_method(link, 0)) };
+        let mut file = std::ptr::null_mut();
+        let queried = unsafe { query(link, &IID_IPERSIST_FILE, &mut file) };
+        (queried >= 0 && !file.is_null()).then_some(file)
+    }
+
+    pub fn shortcut_target(path: &Path) -> Option<PathBuf> {
+        shortcut_info(path).0
+    }
+
+    pub(crate) struct ComScope(bool);
+    impl ComScope {
+        pub(crate) fn enter() -> Self {
+            Self(unsafe { CoInitializeEx(std::ptr::null_mut(), 0x2) } >= 0)
+        }
+    }
+    impl Drop for ComScope {
+        fn drop(&mut self) {
+            if self.0 { unsafe { CoUninitialize() }; }
+        }
+    }
+
+    pub fn shortcut_info(path: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+        let _com = ComScope::enter();
+        let Some(link) = shell_link() else { return (None, None) };
+        let Some(file) = persist_file(link) else {
+            unsafe { release(link) };
+            return (None, None);
+        };
+        let load: unsafe extern "system" fn(*mut u8, *const u16, u32) -> i32 = unsafe { std::mem::transmute(*com_method(file, 5)) };
+        let loaded = unsafe { load(file, wide(path).as_ptr(), 0) };
+        let mut target = None;
+        let mut workdir = None;
+        if loaded >= 0 {
+            let get_path: unsafe extern "system" fn(*mut u8, *mut u16, i32, *mut u8, u32) -> i32 = unsafe { std::mem::transmute(*com_method(link, 3)) };
+            let mut buffer = [0u16; 32768];
+            if unsafe { get_path(link, buffer.as_mut_ptr(), buffer.len() as i32, std::ptr::null_mut(), 0) } >= 0 {
+                target = wide_path(&buffer);
+            }
+            let get_dir: unsafe extern "system" fn(*mut u8, *mut u16, i32) -> i32 = unsafe { std::mem::transmute(*com_method(link, 8)) };
+            let mut dir = [0u16; 32768];
+            if unsafe { get_dir(link, dir.as_mut_ptr(), dir.len() as i32) } >= 0 {
+                workdir = wide_path(&dir);
+            }
+        }
+        unsafe {
+            release(file);
+            release(link);
+        }
+        (target, workdir)
+    }
+
+    fn wide_path(buffer: &[u16]) -> Option<PathBuf> {
+        let len = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
+        (len > 0).then(|| PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len])))
+    }
+
+    pub fn run_elevated_job() -> Result<(), String> {
+        const SEE_MASK_NOCLOSEPROCESS: u32 = 0x0000_0040;
+        const SEE_MASK_NOASYNC: u32 = 0x0000_0100;
+        const SW_HIDE: i32 = 0;
+        const INFINITE: u32 = 0xFFFF_FFFF;
+        const ERROR_CANCELLED: u32 = 1223;
+        unsafe { CoInitializeEx(std::ptr::null_mut(), 0x2) };
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let directory = exe.parent().unwrap_or(Path::new("."));
+        let verb = wide_text("runas");
+        let file = wide(&exe);
+        let parameters = wide_text("--elevate-job");
+        let directory = wide(directory);
+        let mut info = ShellExecuteInfoW {
+            cb_size: std::mem::size_of::<ShellExecuteInfoW>() as u32,
+            f_mask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+            hwnd: unsafe { GetForegroundWindow() },
+            lp_verb: verb.as_ptr(),
+            lp_file: file.as_ptr(),
+            lp_parameters: parameters.as_ptr(),
+            lp_directory: directory.as_ptr(),
+            n_show: SW_HIDE,
+            h_inst_app: 0,
+            lp_id_list: std::ptr::null_mut(),
+            lp_class: std::ptr::null(),
+            hkey_class: 0,
+            dw_hot_key: 0,
+            h_icon: 0,
+            h_process: 0,
+        };
+        let started = unsafe { ShellExecuteExW(&mut info) };
+        if started == 0 {
+            let error = unsafe { GetLastError() };
+            return Err(if error == 5 || error == ERROR_CANCELLED {
+                "Administrator permission was not granted".into()
+            } else {
+                "Windows did not start the administrator uninstall".into()
+            });
+        }
+        if info.h_process == 0 {
+            return Err("Windows did not start the administrator uninstall".into());
+        }
+        unsafe { WaitForSingleObject(info.h_process, INFINITE) };
+        let mut code = 1u32;
+        let read = unsafe { GetExitCodeProcess(info.h_process, &mut code) };
+        unsafe { CloseHandle(info.h_process) };
+        if read == 0 {
+            return Err("Windows did not finish the administrator uninstall".into());
+        }
+        if let Ok(home) = super::home_dir() {
+            let result = super::elevate_result_path(&home);
+            if let Ok(bytes) = std::fs::read(&result) {
+                let _ = std::fs::remove_file(&result);
+                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    if value.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                        return Ok(());
+                    }
+                    if let Some(error) = value.get("error").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                        return Err(error.to_string());
+                    }
+                }
+            }
+        }
+        if code == 0 {
+            Ok(())
+        } else {
+            Err("The administrator uninstall did not finish".into())
+        }
+    }
+
+    fn wide_text(text: &str) -> Vec<u16> {
+        std::ffi::OsStr::new(text).encode_wide().chain(Some(0)).collect()
+    }
+
+    pub fn write_shortcut(link_path: &Path, target: &Path) -> io::Result<()> {
+        write_shortcut_workdir(link_path, target, target.parent())
+    }
+
+    pub fn write_shortcut_workdir(link_path: &Path, target: &Path, workdir: Option<&Path>) -> io::Result<()> {
+        let _com = ComScope::enter();
+        let link = shell_link().ok_or_else(|| io::Error::other("shortcut could not be created"))?;
+        let set_path: unsafe extern "system" fn(*mut u8, *const u16) -> i32 = unsafe { std::mem::transmute(*com_method(link, 20)) };
+        let set = unsafe { set_path(link, wide(target).as_ptr()) };
+        if set >= 0
+            && let Some(dir) = workdir
+        {
+            let set_dir: unsafe extern "system" fn(*mut u8, *const u16) -> i32 = unsafe { std::mem::transmute(*com_method(link, 9)) };
+            let _ = unsafe { set_dir(link, wide(dir).as_ptr()) };
+        }
+        let file = persist_file(link);
+        let saved = if set >= 0 {
+            file.map(|file| {
+                let save: unsafe extern "system" fn(*mut u8, *const u16, i32) -> i32 = unsafe { std::mem::transmute(*com_method(file, 6)) };
+                unsafe { save(file, wide(link_path).as_ptr(), 1) }
+            }).unwrap_or(-1)
+        } else {
+            set
+        };
+        unsafe {
+            if let Some(file) = file {
+                release(file);
+            }
+            release(link);
+        }
+        if saved >= 0 { Ok(()) } else { Err(io::Error::other("shortcut could not be saved")) }
+    }
 }
 
 #[cfg(windows)]
@@ -1062,4 +1791,32 @@ pub fn installed_apps() -> Vec<(PathBuf, String, String)> {
 #[cfg(windows)]
 pub fn program_roots() -> Vec<PathBuf> {
     windows::program_roots()
+}
+
+#[cfg(windows)]
+pub(crate) use windows::{ComScope, app_pixels};
+
+#[cfg(windows)]
+pub fn app_icon(path: &Path) -> Option<Vec<u8>> {
+    windows::app_icon(path)
+}
+
+#[cfg(windows)]
+pub fn shortcut_target(path: &Path) -> Option<PathBuf> {
+    windows::shortcut_target(path)
+}
+
+#[cfg(windows)]
+pub fn shortcut_info(path: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+    windows::shortcut_info(path)
+}
+
+#[cfg(windows)]
+pub fn write_shortcut(link: &Path, target: &Path) -> io::Result<()> {
+    windows::write_shortcut(link, target)
+}
+
+#[cfg(windows)]
+pub fn write_shortcut_workdir(link: &Path, target: &Path, workdir: Option<&Path>) -> io::Result<()> {
+    windows::write_shortcut_workdir(link, target, workdir)
 }

@@ -1,0 +1,46 @@
+# Linux user caches. Browser profiles and cookies stay in ~/.config and ~/.mozilla.
+[[location]]
+path = "~/.cache/thumbnails"
+category = "system"
+level = "safe"
+reason = "thumbnail cache, rebuilt as you browse files"
+
+[[location]]
+path = "~/.cache/google-chrome/*/Cache"
+level = "safe"
+reason = "Chrome web cache, downloaded again as you browse"
+processes = ["chrome", "google-chrome"]
+
+[[location]]
+path = "~/.cache/google-chrome/*/Code Cache"
+level = "safe"
+reason = "Chrome compiled code cache, rebuilt as you browse"
+processes = ["chrome", "google-chrome"]
+
+[[location]]
+path = "~/.cache/chromium/*/Cache"
+level = "safe"
+reason = "Chromium web cache, downloaded again as you browse"
+processes = ["chromium"]
+
+[[location]]
+path = "~/.cache/BraveSoftware/Brave-Browser/*/Cache"
+level = "safe"
+reason = "Brave web cache, downloaded again as you browse"
+processes = ["brave"]
+
+[[location]]
+path = "~/.cache/mozilla/firefox/*/cache2"
+level = "safe"
+reason = "Firefox web cache, downloaded again as you browse"
+processes = ["firefox"]
+
+[[location]]
+path = "~/.cache/*"
+category = "system"
+level = "review"
+reason = "user cache, rebuilt when the app needs it"
+
+[[note]]
+path = "~/.mozilla/firefox"
+reason = "Firefox profile with cookies and history. Clear browsing data in Firefox, not this folder"

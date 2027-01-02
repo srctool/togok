@@ -206,3 +206,40 @@ pub fn afterwards(all: &[Operation], n: usize, row: &Row) -> Option<Follow> {
     let followup = all.iter().skip(n + 1).find(|t| t.content.iter().any(|b| b.restored_from.as_deref().unwrap_or(&b.path) == row.path))?;
     fate(followup.action)
 }
+
+// Destination of a later Restore, when the saved row can be matched to that Restore.
+pub fn restored_to(all: &[Operation], n: usize, row: &Row) -> Option<PathBuf> {
+    if afterwards(all, n, row) != Some(Follow::Restored) {
+        return None;
+    }
+    if let (Some(session), Some(item)) = (&row.session, &row.item) {
+        return all.iter().skip(n + 1).find_map(|t| {
+            t.content.iter()
+                .find(|b| b.action == Kind::Restore && b.session.as_deref() == Some(session.as_str()) && b.item.as_deref() == Some(item.as_path()))
+                .map(|b| b.path.clone())
+        });
+    }
+    all.iter().skip(n + 1).find_map(|t| {
+        t.content.iter()
+            .find(|b| b.action == Kind::Restore && b.restored_from.as_deref().unwrap_or(&b.path) == row.path)
+            .map(|b| b.path.clone())
+    })
+}
+
+// Quarantine path of the still-stashed version, only when that version can be identified uniquely.
+// `items` yields (session name, quarantine path, origin path).
+pub fn remaining<'a>(row: &Row, items: impl IntoIterator<Item = (&'a str, &'a Path, &'a Path)>) -> Option<&'a Path> {
+    if let (Some(session), Some(item)) = (&row.session, &row.item) {
+        return items.into_iter().find(|(s, q, _)| *s == session.as_str() && *q == item.as_path()).map(|(_, q, _)| q);
+    }
+    let mut found = None;
+    for (_, quarantine, origin) in items {
+        if origin == &row.path {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(quarantine);
+        }
+    }
+    found
+}

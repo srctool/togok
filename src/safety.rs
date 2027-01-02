@@ -25,7 +25,7 @@ const SECRET: &[&str] = &[
 ];
 
 
-const CACHE_AT_SECRET: &[&str] = &["Movies/CapCut/User Data/Cache"];
+const CACHE_AT_SECRET: &[&str] = &["Movies/CapCut/User Data/Cache", "Library/Containers/com.apple.mail/Data/Library/Mail Downloads"];
 
 
 const PROJECT_APP: &[&str] = &["Movies/CapCut/User Data/Projects"];
@@ -119,15 +119,17 @@ pub fn reason_reject(item: &Item, cfg: &Config) -> Option<Text> {
     
     let bundle = item.category == Category::App && apps::bundle_valid(&pristine, cfg);
     let file = item.category == Category::Big && big_files::location_valid(&pristine, cfg);
-    let special = bundle || file || (item.category == Category::App && apps::preferences_valid(p, cfg));
+    let system = item.category == Category::System && crate::system::location_valid(&pristine, cfg);
+    let special = bundle || file || system || (item.category == Category::App && (apps::preferences_valid(p, cfg) || apps::launcher_valid(p, cfg)));
     if !at_dev && !special && let Some(s) = forbidden(&cfg.home, &pristine) {
         return reject(s);
     }
     let location_valid = match item.category {
         Category::Dev | Category::Active | Category::Project => at_dev,
         Category::Leftover => crate::leftovers::location_valid(p, cfg),
-        Category::App => special || (at_inside(&pristine, &cfg.home) && apps::data_valid(p, cfg)),
+        Category::App => special || ((at_inside(&pristine, &cfg.home) || apps::program_data_valid(p, cfg)) && apps::data_valid(p, cfg)),
         Category::Big => file,
+        Category::System => system || cfg.location_for(p, Category::System).is_some(),
         
         k => !at_dev && at_inside(&pristine, &cfg.home) && cfg.location_for(p, k).is_some_and(|l| l.check != Some(Check::AppInstalled) || apps::cache_valid(p, cfg)),
     };
@@ -203,7 +205,7 @@ fn user(item: &Item, cfg: &Config, running: &dyn Fn(&[String]) -> Option<String>
         _ => p.clone(),
     };
     let file_opened = match item.category {
-        Category::Cache | Category::Leftover | Category::Junk | Category::Big => true,
+        Category::Cache | Category::Leftover | Category::Junk | Category::Big | Category::System => true,
         Category::App => !apps::bundle_valid(&real(p), cfg),
         _ => false,
     };

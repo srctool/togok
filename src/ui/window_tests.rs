@@ -253,6 +253,31 @@ fn span_stash_passing_group_collapsed() {
     assert_eq!(select(&u), ["a", "c"]);
 }
 
+#[cfg(windows)]
+#[test]
+fn apps_load_only_visible_icons_and_clear_them_on_refresh() {
+    let mut u = Test::new();
+    let icon = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("explorer.exe");
+    let rows: Vec<_> = (0..100).map(|i| AppEntry {
+        name: format!("App {i:03}"), path: u.home.join(format!("App{i:03}")),
+        display_icon: Some(icon.clone()), estimated: Some(1024), ..Default::default()
+    }).collect();
+    let first = rows[0].path.clone();
+    let last = rows[99].path.clone();
+    u.state(|k| k.app = Some(rows));
+    u.open(Screen::AppEntry);
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    u.cx.run_until_parked();
+    assert!(u.read(|s| s.icon.get(0, &first).is_some()));
+    assert!(u.read(|s| s.icon.get(0, &last).is_none()));
+    u.state(|k| {
+        k.app_generation += 1;
+        k.app.as_mut().unwrap()[0].display_icon = None;
+        k.app.as_mut().unwrap()[0].unverified = true;
+    });
+    assert!(u.read(|s| s.icon.get(1, &first).is_none()));
+}
+
 #[test]
 fn span_apps_only_at_tab_removed() {
     let mut u = Test::new();
@@ -361,6 +386,35 @@ fn select_all_only_adding_item_safe_which_appears() {
     assert!(u.read(|s| s.notification.is_some()));
     u.open(Screen::History);
     assert!(!u.available(&menu::SelectAll));
+}
+
+#[test]
+fn page_select_all_and_deselect_stay_on_the_open_list() {
+    let mut u = Test::new();
+    use Category::{Cache, Junk};
+    u.items(&[
+        (1, Junk, Level::Safe, "log-a", 50, ""),
+        (2, Junk, Level::Review, "log-b", 9, ""),
+        (3, Junk, Level::Safe, "log-c", 5, ""),
+        (4, Cache, Level::Safe, "cache", 8, ""),
+    ]);
+    assert_eq!(u.chosen(), [1, 3, 4]);
+    u.open(Screen::Detail(2));
+    assert!(u.cx.debug_bounds("select-page").is_some());
+    assert!(u.cx.debug_bounds("deselect-page").is_some());
+    u.click_button("deselect-page");
+    assert_eq!(u.chosen(), [4]);
+    u.click_button("select-page");
+    assert_eq!(u.chosen(), [1, 3, 4]);
+    u.click("baris:log-b", Modifiers::default());
+    assert_eq!(u.chosen(), [1, 2, 3, 4]);
+    u.click_button("deselect-page");
+    assert_eq!(u.chosen(), [4]);
+    u.open(Screen::Main);
+    u.click_button("deselect-page");
+    assert!(u.chosen().is_empty());
+    u.click_button("select-page");
+    assert_eq!(u.chosen(), [1, 3, 4]);
 }
 
 #[test]
@@ -1211,6 +1265,74 @@ fn uninstall_running_app_asks_quit_first() {
     let _ = run.kill();
     let _ = run.wait();
 }
+
+#[cfg(windows)]
+#[test]
+fn uninstall_program_files_asks_to_continue_as_administrator() {
+    if crate::sys::privileged() {
+        return;
+    }
+    let mut u = Test::new();
+    let root = PathBuf::from(std::env::var_os("ProgramFiles").expect("ProgramFiles"));
+    let app = root.join("CPUID");
+    let entry = AppEntry { name: "CPUID".into(), path: app.clone(), id: "cpuid".into(), measured: true, ..Default::default() };
+    u.state(|k| k.app = Some(vec![entry]));
+    u.change(|s, cx| s.tidy_app(vec![app.clone()], cx));
+    assert!(u.read(|s| matches!(&s.dialog, Some(Dialog::NeedsPrivilege(name, path)) if name == "CPUID" && path == &app)));
+    assert!(u.read(|s| s.hub.view().job.is_none()));
+    let b = u.cx.debug_bounds("cancel").unwrap();
+    u.cx.simulate_click(b.center(), Modifiers::default());
+    u.cx.run_until_parked();
+    assert!(u.read(|s| s.dialog.is_none()));
+}
+
+#[cfg(windows)]
+#[test]
+fn stash_delete_asks_to_continue_as_administrator_when_locked() {
+    if crate::sys::privileged() {
+        return;
+    }
+    let mut u = Test::new();
+    u.stash(&[("locked", "A")]);
+    let path = u.read(|s| s.hub.view().quarantine[0].content.quarantine.clone());
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "x").unwrap();
+    let user = std::env::var("USERNAME").unwrap();
+    assert!(crate::sys::command("icacls").arg(&path).arg("/deny").arg(format!("{user}:(D)")).status().unwrap().success());
+    u.open(Screen::Quarantine);
+    u.click("baris:locked", CMD);
+    let b = u.cx.debug_bounds("stash-delete").unwrap();
+    u.cx.simulate_click(b.center(), Modifiers::default());
+    u.click_button("lanjut");
+    assert!(u.read(|s| matches!(&s.dialog, Some(Dialog::NeedsPrivilegeStash(paths, false)) if paths == &vec![path.clone()])));
+    let b = u.cx.debug_bounds("cancel").unwrap();
+    u.cx.simulate_click(b.center(), Modifiers::default());
+    u.cx.run_until_parked();
+    assert!(u.read(|s| s.dialog.is_none()));
+    assert!(path.exists());
+    let _ = crate::sys::command("icacls").arg(&path).arg("/remove:d").arg(&user).status();
+}
+
+#[cfg(windows)]
+#[test]
+fn uninstall_user_app_with_machine_registry_does_not_restart() {
+    let mut u = Test::new();
+    let app = u.home.join("Applications/Gitok");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(app.join("Gitok.exe"), "x").unwrap();
+    let entry = AppEntry {
+        name: "Gitok".into(),
+        path: app.clone(),
+        id: "gitok".into(),
+        measured: true,
+        registry: vec![r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Gitok_is1".into()],
+        ..Default::default()
+    };
+    u.state(|k| k.app = Some(vec![entry]));
+    u.change(|s, cx| s.tidy_app(vec![app.clone()], cx));
+    assert!(u.read(|s| s.dialog.is_none()));
+    assert!(u.read(|s| s.hub.view().job.is_some() || s.hub.view().outcome.is_some()));
+}
 #[test]
 fn stash_leftover_asks_separately_then_cancel_keeps_files() {
     let mut u = Test::new();
@@ -1613,4 +1735,172 @@ fn about_opens_from_settings_and_returns_without_opening_links() {
     }
     u.press("escape");
     assert_eq!(u.read(|s| s.screen), Screen::Settings);
+}
+
+#[test]
+fn finished_scan_shows_how_long_it_took() {
+    let mut u = Test::new();
+    assert!(u.read(|s| s.hub.view().already_scan && s.hub.view().scan_took.is_some()));
+    assert_eq!(u.read(|s| s.screen), Screen::Main);
+    assert!(u.cx.debug_bounds("scan-duration").is_some());
+    u.open(Screen::Big);
+    u.wait();
+    assert!(u.read(|s| s.hub.view().big_took.is_some()));
+    assert!(u.cx.debug_bounds("big-duration").is_some());
+}
+
+#[test]
+fn window_buttons_follow_the_platform_titlebar() {
+    let mut u = Test::new();
+    let shown = cfg!(windows);
+    assert_eq!(u.cx.debug_bounds("window-minimize").is_some(), shown);
+    assert_eq!(u.cx.debug_bounds("window-maximize").is_some(), shown);
+    assert_eq!(u.cx.debug_bounds("window-close").is_some(), shown);
+}
+
+fn stash_paths(hub: &Hub, paths: &[PathBuf]) -> PathBuf {
+    let items: Vec<_> = paths.iter().map(|path| {
+        let mut item = Item::new(Category::Dev, path.clone(), Level::Safe, "uji");
+        item.size = 1;
+        item
+    }).collect();
+    let moved = crate::quarantine::relocate(&items, &hub.cfg).unwrap();
+    assert!(moved.skipped.is_empty(), "{:?}", moved.skipped);
+    hub.reload();
+    moved.session.unwrap()
+}
+
+fn strip_history_identity(cfg: &Config) {
+    let path = crate::history::file(cfg);
+    let text = fs::read_to_string(&path).unwrap();
+    let out = text.lines().filter(|line| !line.is_empty()).map(|line| {
+        let mut value: serde_json::Value = serde_json::from_str(line).unwrap();
+        if let Some(object) = value.as_object_mut() {
+            object.remove("session");
+            object.remove("item");
+        }
+        serde_json::to_string(&value).unwrap()
+    }).collect::<Vec<_>>().join("\n");
+    fs::write(path, out + "\n").unwrap();
+}
+
+#[test]
+fn history_show_in_stash_opens_the_remaining_version() {
+    let mut u = Test::new();
+    let hub = u.read(|s| s.hub.clone());
+    let kopi = u.home.join("Development/kopi/target");
+    let lain = u.home.join("Development/lain/target");
+    fs::create_dir_all(u.home.join("Development/kopi")).unwrap();
+    fs::create_dir_all(u.home.join("Development/lain")).unwrap();
+    fs::write(u.home.join("Development/kopi/Cargo.toml"), "[package]\nname = \"kopi\"\n").unwrap();
+    fs::write(u.home.join("Development/lain/Cargo.toml"), "[package]\nname = \"lain\"\n").unwrap();
+    fs::create_dir_all(kopi.join("v1")).unwrap();
+    fs::write(kopi.join("v1/a"), "first").unwrap();
+    let first_session = stash_paths(&hub, &[kopi.clone()]);
+    fs::create_dir_all(kopi.join("v2")).unwrap();
+    fs::write(kopi.join("v2/a"), "second").unwrap();
+    fs::create_dir_all(&lain).unwrap();
+    fs::write(lain.join("b"), "other").unwrap();
+    let second_session = stash_paths(&hub, &[kopi.clone(), lain.clone()]);
+    let first = hub.view().quarantine.iter().find(|c| c.session == first_session).cloned().unwrap();
+    let rescue = u.home.join("Rescue");
+    fs::create_dir_all(&rescue).unwrap();
+    assert!(hub.restore_reviewed(vec![first], crate::quarantine::RestoreMode::Folder(rescue.clone())));
+    u.wait();
+    hub.reload();
+    u.change(|s, cx| s.sync(cx));
+
+    let remaining: Vec<_> = hub.view().quarantine.iter().map(|c| c.content.origin.clone()).collect();
+    assert_eq!(remaining.len(), 2);
+    assert!(remaining.contains(&kopi) && remaining.contains(&lain));
+    assert!(rescue.join("target/v1/a").exists());
+    assert_eq!(fs::read_to_string(rescue.join("target/v1/a")).unwrap(), "first");
+    let second = hub.view().quarantine.iter().find(|c| c.session == second_session && c.content.origin == kopi).unwrap().content.quarantine.clone();
+    let other = hub.view().quarantine.iter().find(|c| c.content.origin == lain).unwrap().content.quarantine.clone();
+
+    u.open(Screen::History);
+    u.press("cmd-f");
+    u.cx.simulate_input("development/kopi/target");
+    u.press("enter");
+    let old = u.history_entries();
+    assert!(old.contains(&0) && old.contains(&1) && old.contains(&2), "{old:?}");
+    u.click_button("reset-filter");
+    u.press("cmd-f");
+    u.cx.simulate_input("rescue/target");
+    u.press("enter");
+    assert_eq!(u.history_entries(), [2]);
+    u.click_button("reset-filter");
+
+    u.click_button("history-entry-0");
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    assert!(u.cx.debug_bounds("restored-to").is_some());
+    assert_eq!(u.read(|s| s.screen), Screen::Operation(0));
+    u.press("escape");
+
+    u.change(|s, _| { s.select_quarantine.insert(other.clone()); });
+    let kopi_idx = hub.view().history[1].content.iter().position(|b| b.path == kopi).unwrap();
+    u.click_button("history-entry-1");
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    if kopi_idx == 0 {
+        assert!(u.cx.debug_bounds("show-in-stash-1-0").is_some());
+        u.click_button("show-in-stash-1-0");
+    } else {
+        assert!(u.cx.debug_bounds("show-in-stash-1-1").is_some());
+        u.click_button("show-in-stash-1-1");
+    }
+    u.wait();
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    assert_eq!(u.read(|s| s.screen), Screen::Quarantine);
+    assert_eq!(u.read(|s| s.stash_focus.clone()), Some(second.clone()));
+    assert!(u.cx.debug_bounds("stash-focus").is_some());
+    assert_eq!(u.read(|s| s.select_quarantine.clone()), HashSet::from([other.clone()]));
+    assert!(!u.read(|s| s.select_quarantine.contains(&second)));
+    assert!(u.read(|s| s.open.iter().any(|(session, _)| session == &second_session)));
+    assert_eq!(hub.view().quarantine.iter().filter(|c| c.content.origin == kopi).count(), 1);
+
+    strip_history_identity(&hub.cfg);
+    hub.reload();
+    u.change(|s, cx| s.sync(cx));
+    let history = hub.view().history.clone();
+    assert_eq!(crate::history::afterwards(&history, 0, &history[0].content[0]), Some(crate::history::Follow::Unconfirmed));
+    assert_eq!(crate::history::afterwards(&history, 1, history[1].content.iter().find(|b| b.path == kopi).unwrap()), Some(crate::history::Follow::Unconfirmed));
+    u.open(Screen::History);
+    u.click_button("history-entry-0");
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    assert_eq!(u.read(|s| s.screen), Screen::Operation(0));
+    assert!(u.cx.debug_bounds("history-unconfirmed").is_some());
+    assert!(u.cx.debug_bounds("show-in-stash-0-0").is_none());
+    u.press("escape");
+    u.click_button("history-entry-1");
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    assert_eq!(u.read(|s| s.screen), Screen::Operation(1));
+    let lain_idx = history[1].content.iter().position(|b| b.path == lain).unwrap();
+    if lain_idx == 0 {
+        assert!(u.cx.debug_bounds("show-in-stash-1-0").is_some());
+    } else {
+        assert!(u.cx.debug_bounds("show-in-stash-1-1").is_some());
+    }
+    u.open(Screen::Quarantine);
+    assert!(u.read(|s| s.stash_focus.is_none()));
+
+    let unique = u.home.join("Development/kopi/node_modules");
+    fs::write(u.home.join("Development/kopi/package.json"), "{}").unwrap();
+    fs::write(u.home.join("Development/kopi/package-lock.json"), "{}").unwrap();
+    fs::create_dir_all(&unique).unwrap();
+    fs::write(unique.join("c"), "unique").unwrap();
+    stash_paths(&hub, std::slice::from_ref(&unique));
+    strip_history_identity(&hub.cfg);
+    hub.reload();
+    u.change(|s, cx| s.sync(cx));
+    let unique_item = hub.view().quarantine.iter().find(|c| c.content.origin == unique).unwrap().content.quarantine.clone();
+    let unique_entry = hub.view().history.iter().position(|t| t.action == Kind::Stash && t.content.iter().any(|b| b.path == unique)).unwrap();
+    u.open(Screen::Operation(unique_entry));
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    assert!(unique_entry == 3, "{unique_entry}");
+    assert!(u.cx.debug_bounds("show-in-stash-3-0").is_some());
+    u.click_button("show-in-stash-3-0");
+    u.wait();
+    u.cx.update(|w, cx| w.draw(cx).clear());
+    assert_eq!(u.read(|s| s.stash_focus.clone()), Some(unique_item));
+    assert!(u.read(|s| !s.select_quarantine.contains(s.stash_focus.as_ref().unwrap())));
 }

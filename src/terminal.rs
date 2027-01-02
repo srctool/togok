@@ -8,10 +8,12 @@ use crate::quarantine::{self, Content, kind_content};
 use crate::removed_apps;
 use crate::rules::{Config, Category, Level, at_bundle};
 use crate::scan::{Item, discard_child, scan_all};
-use crate::state::item;
+use crate::state::{Hub, item};
 use crate::util::*;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, IsTerminal, Write};
+use std::time::Instant;
 use std::path::PathBuf;
 
 const HELP: &str = "\
@@ -37,7 +39,7 @@ Actions:
 
 Options for --scan and --clean:
   --category NAME    limit to a category, can be repeated:
-                     dev, active, xcode, android, cache, junk, leftover, project, note
+                     dev, active, xcode, android, cache, junk, leftover, project, system, note
   --min-size MB      minimum size
   --include-active   include build folders of active projects
   --json             JSON output (--scan only)
@@ -138,8 +140,24 @@ pub fn main(args: Vec<String>) -> i32 {
         code
     };
     
-    if crate::sys::privileged() {
+    let opening_ui = args.as_slice() == ["--ui"]
+        || (args.is_empty() && at_bundle() && !std::io::stdin().is_terminal());
+    let elevate_job = args.as_slice() == ["--elevate-job"];
+    if crate::sys::privileged() && !(cfg!(windows) && (opening_ui || elevate_job)) {
         return failed(1, if cfg!(windows) { "do not run this as Administrator." } else { "do not run this with sudo." });
+    }
+    if elevate_job {
+        crate::sys::hide_console();
+        return match run_elevate_job() {
+            Ok(()) => 0,
+            Err(e) => {
+                write_elevate_result(false, &e);
+                failed(1, &e)
+            }
+        };
+    }
+    if opening_ui {
+        crate::sys::hide_console();
     }
     if args == ["--version"] {
         println!("{} {} ({}, ~/{})", crate::channel::NAME, env!("CARGO_PKG_VERSION"), crate::channel::BUNDLE_ID, crate::channel::DATA_DIR);
@@ -155,6 +173,9 @@ pub fn main(args: Vec<String>) -> i32 {
     }
     if o.action == Command::Menu && at_bundle() && !std::io::stdin().is_terminal() {
         o.action = Command::Ui; 
+    }
+    if o.action == Command::Ui {
+        crate::sys::hide_console();
     }
     let load = || Config::load().and_then(|c| quarantine::relocate_folder_old(&c).map(|_| c).map_err(|e| format!("could not move the old stash folder: {e}")));
     let cfg = match load() {
@@ -172,6 +193,51 @@ pub fn main(args: Vec<String>) -> i32 {
         Ok(()) => 0,
         Err(e) => failed(1, &e),
     }
+}
+
+#[derive(Serialize, Deserialize)]
+struct ElevateJob {
+    #[serde(default)]
+    action: String,
+    paths: Vec<PathBuf>,
+}
+
+fn run_elevate_job() -> Result<(), String> {
+    if !cfg!(windows) || !crate::sys::privileged() {
+        return Err("administrator uninstall needs an elevated Windows process".into());
+    }
+    let cfg = Config::load()?;
+    let job_path = crate::sys::elevate_job_path(&cfg.home);
+    let job: ElevateJob = serde_json::from_slice(&std::fs::read(&job_path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&job_path);
+    if job.paths.is_empty() || job.paths.iter().any(|p| !p.is_absolute()) {
+        return Err("administrator uninstall job is invalid".into());
+    }
+    quarantine::relocate_folder_old(&cfg).map_err(|e| e.to_string())?;
+    let hub = Hub::new(cfg);
+    let outcome = match job.action.as_str() {
+        "" | "uninstall" => hub.detach_blocking(job.paths),
+        "delete" => hub.delete_blocking(job.paths)?,
+        "restore" => hub.restore_blocking(job.paths)?,
+        _ => return Err("administrator uninstall job is invalid".into()),
+    };
+    if let Some(failed) = outcome.failed {
+        return Err(failed.to_string());
+    }
+    if outcome.count == 0 {
+        let reason = outcome.via.first().map(|(_, s)| s.to_string())
+            .or_else(|| outcome.failed_items.first().map(|(_, s)| s.to_string()))
+            .unwrap_or_else(|| "nothing was moved".into());
+        return Err(reason);
+    }
+    write_elevate_result(true, "");
+    Ok(())
+}
+
+fn write_elevate_result(ok: bool, error: &str) {
+    let Ok(home) = crate::sys::home_dir() else { return };
+    let path = crate::sys::elevate_result_path(&home);
+    let _ = std::fs::write(path, serde_json::json!({ "ok": ok, "error": error }).to_string());
 }
 
 fn spawn(cfg: &Config, o: &Options) -> Result<(), String> {
@@ -306,6 +372,7 @@ fn scan(cfg: &Config, o: &Options) -> Result<Vec<Item>, String> {
     if o.active && !category.contains(&Category::Active) {
         category.push(Category::Active);
     }
+    let started = Instant::now();
     let items = scan_all(cfg, &category, o.min.unwrap_or(cfg.min_mb), &|t| info(&t.to_string()));
     info("");
     if o.json {
@@ -323,6 +390,7 @@ fn scan(cfg: &Config, o: &Options) -> Result<Vec<Item>, String> {
         summary_candidate(&items, "SUMMARY: candidates");
         note_except(cfg);
         without_config(cfg);
+        println!("\nScan finished in {}.", duration_ui(started.elapsed()));
     }
     Ok(items)
 }
@@ -505,11 +573,13 @@ fn quarantine_action(cfg: &Config, delete: bool) -> Result<(), String> {
 
 fn apps(cfg: &Config) -> Result<(), String> {
     info("Measuring apps");
-    let all = apps::list(cfg).into_iter().chain(removed_apps::gone(cfg, &removed_apps::root(cfg))).collect();
-    let mut all = parallel(all, |mut a: AppEntry| {
-        a.measure();
-        a
-    });
+    let start = Instant::now();
+    let scan = apps::discover(cfg);
+    apps::timing("initial list", start, scan.installed.len());
+    let (apps, _) = scan.enrich(cfg, true, None);
+    let measured = std::sync::Mutex::new(Vec::with_capacity(apps.len()));
+    apps::Priority::default().measure(apps, |a| measured.lock().unwrap().push(a));
+    let mut all = measured.into_inner().unwrap();
     info("");
     all.sort_by_key(|a| std::cmp::Reverse(a.total()));
     let (gone, exists): (Vec<_>, Vec<_>) = all.into_iter().partition(|a| a.leftover);
@@ -523,6 +593,7 @@ fn apps(cfg: &Config) -> Result<(), String> {
 }
 
 fn big(cfg: &Config) {
+    let started = Instant::now();
     info("Looking for big files");
     let mut all = big_files::find(cfg);
     info("");
@@ -532,6 +603,7 @@ fn big(cfg: &Config) {
     }
     let total = human(all.iter().map(|i| i.size).sum());
     println!("\n{} of {} MB or more, {total}. Change the size in Settings.", item(all.len()), cfg.settings.min_big_mb());
+    println!("Search finished in {}.", duration_ui(started.elapsed()));
 }
 
 fn print_app(cfg: &Config, a: &AppEntry) {
@@ -540,8 +612,9 @@ fn print_app(cfg: &Config, a: &AppEntry) {
         (d, true) => format!("{}, changed {d}", a.id),
         (d, false) => format!("opened {d}"),
     };
-    println!("{} {}  {}", color(&format!("{:>7}", human(a.total())), BOLD), color(&a.name, BOLD), color(&when, DIM));
-    if !a.leftover {
+    let size = if a.measured { human(a.total()) } else { a.estimated.map(|n| format!("~{}", human(n))).unwrap_or_else(|| "—".into()) };
+    println!("{} {}  {}", color(&format!("{size:>7}"), BOLD), color(&a.name, BOLD), color(&when, DIM));
+    if !a.leftover && !a.unverified {
         println!("         {:>7}  {}", human(a.size), cfg.short(&a.path));
     }
     for (p, u) in &a.data {
@@ -552,6 +625,9 @@ fn print_app(cfg: &Config, a: &AppEntry) {
     }
     for (p, s) in &a.withheld {
         println!("            {}", color(&format!("kept  {} ({s})", cfg.short(p)), DIM));
+    }
+    for key in &a.registry {
+        println!("            {}", color(&format!("registry  {key}"), DIM));
     }
     for i in a.content_root() {
         println!("         {:>7}  {}", human(i.size), color(&format!("{} ({}, see --root)", i.path, i.kind), YELLOW));
@@ -648,7 +724,9 @@ fn menu(cfg: &Config) -> Result<(), String> {
             "8" => &["--log"],
             "7" => {
                 let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-                std::process::Command::new(exe).arg("--ui").spawn().map_err(|e| e.to_string())?;
+                let mut cmd = crate::sys::command(exe);
+                cmd.arg("--ui");
+                cmd.spawn().map_err(|e| e.to_string())?;
                 return Ok(());
             }
             _ => continue,

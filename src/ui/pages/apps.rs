@@ -14,6 +14,7 @@ fn brew_cask(note: Option<&Text>) -> Option<String> {
 }
 
 fn for_finder(a: &AppEntry) -> Option<PathBuf> {
+    if a.unverified { return None; }
     if !a.leftover {
         return Some(a.path.clone());
     }
@@ -45,13 +46,15 @@ impl AppWindow {
         };
         let mut list: Vec<&AppEntry> = all.iter().filter(|a| a.leftover == self.view_leftover && self.filter_app.app(a)).collect();
         self.filter_app.sort_app(&mut list);
-        let order: Arc<[PathBuf]> = list.iter().filter(|a| a.leftover && a.can_settled()).map(|a| a.path.clone()).collect();
+        let order: Arc<[PathBuf]> = list.iter().filter(|a| a.leftover && a.measured && a.can_settled()).map(|a| a.path.clone()).collect();
         let except = self.hub.cfg.except.list();
         let total = size_ui(list.iter().map(|a| a.total()).sum());
         let brief = if measuring {
             self.progress(p, "mengukur", t!("Measuring…"))
         } else if self.filter_app.active() {
             div().child(t!("{0} matching apps · {1}", list.len(), total).to_string())
+        } else if !self.view_leftover && cfg!(windows) {
+            div().child(t!("{0} measured, excluding estimates.", total).to_string())
         } else if self.view_leftover {
             div().child(t!("{0} left behind by apps that are no longer on this Mac. Nothing is selected for you.", total).to_string())
         } else {
@@ -86,7 +89,9 @@ impl AppWindow {
             });
         }
         let mut content = div().flex().flex_col();
+        let mut rows = Vec::with_capacity(list.len());
         for (n, a) in list.into_iter().enumerate() {
+            rows.push(Some(crate::ui::app_icons::IconRequest::new(a)));
             let open = self.app_open.as_ref() == Some(&a.path);
             let moving = self.collapsed.contains_key(&fold(&a.path));
             let (path, checkmark) = (a.path.clone(), a.path.clone());
@@ -95,13 +100,15 @@ impl AppWindow {
                 (_, true) => Some(t!("changed {0}", &a.opened)),
                 (_, false) => Some(t!("opened {0}", &a.opened)),
             };
-            let image = match self.icon.get(&a.path) {
+            let image = match self.icon.get(k.app_generation, &a.path) {
                 Some(g) => img(g.clone()).size(px(18.)).into_any_element(),
                 None => svg().path("apps").size(px(ICON)).text_color(p.dim).into_any_element(),
             };
             let mark = if self.select_leftover.contains(&a.path) { "✓" } else { "" };
             
-            let (owned, aliases) = if !a.leftover {
+            let (owned, aliases) = if a.unverified {
+                (vec![], a.name.clone())
+            } else if !a.leftover {
                 (vec![a.path.clone()], a.name.clone())
             } else {
                 let system = a.content_root().map(|i| PathBuf::from(&i.path)).filter(|x| x.is_absolute());
@@ -111,7 +118,7 @@ impl AppWindow {
                 }
                 (owned, t!("Data of {0}", &a.name).to_string())
             };
-            let can = a.leftover && a.can_settled();
+            let can = a.leftover && a.measured && a.can_settled();
             let row = order.clone();
             let moved = job == Some(Job::Detach) && self.detached.contains(&a.path);
             content = content.child(
@@ -138,20 +145,27 @@ impl AppWindow {
                     })
                     .child(div().flex_none().size(px(18.)).flex().items_center().justify_center().child(image))
                     .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(a.name.clone()))
+                    .when(!a.version.is_empty(), |d| d.child(div().truncate().max_w(px(110.)).note().text_color(p.dim).child(a.version.clone())))
+                    .when(!a.publisher.is_empty(), |d| d.child(div().truncate().max_w(px(145.)).note().text_color(p.dim).child(a.publisher.clone())))
                     .when(!owned.is_empty(), |d| d.child(Self::exclude_this(p, ("except-app", n), aliases, owned, &except, cx)))
                     .when(a.warning().next().is_some(), |d| d.child(components::status(p.yellow, t!("Review"))))
                     .when(!a.warning().next().is_some() && a.needs_review(), |d| d.child(components::status(p.yellow, t!("Review"))))
                     .when(a.needs_root(), |d| d.child(components::status(p.yellow, t!("Needs root"))))
                     .children(when.map(|t| div().flex_none().note().text_color(p.dim).child(t.to_string())))
-                    .child(if a.measured { components::size(a.total()) } else { self.size_followup(p, ("app-followup", n)) })
+                    .child(if a.measured { components::size(a.total()).into_any_element() }
+                        else if let Some(size) = a.estimated { div().note().text_color(p.dim).child(format!("≈ {}", size_ui(size))).into_any_element() }
+                        else if a.unverified { div().text_color(p.dim).child("—").into_any_element() }
+                        else { self.size_followup(p, ("app-followup", n)).into_any_element() })
                     .child(if moved { self.player(p, ("dipindah", n)) } else { components::arrow(p, open).into_any_element() }),
             );
             if open || moving {
+                rows.push(None);
                 let inside = self.content_app(p, n, a, (busy, moved), &except, cx);
                 content = content.child(motion::fold(fold(&a.path), open, moving, Some(self.scroll.clone()), inside));
             }
         }
         
+        let content = self.prioritize_apps(k.app_generation, rows, cx, content);
         let target = if self.view_leftover { 1. } else { 0. };
         d.child(motion::moving("tab", None, [target], motion::FAST, move |[t]| content.relative().left(px(24. * (target - t))).opacity(1. - (target - t).abs())))
     }
@@ -186,8 +200,12 @@ impl AppWindow {
         };
         let short = |x: &PathBuf| self.hub.cfg.short(x);
         let mut list = Vec::new();
-        if exists {
-            list.push(row(&a.path, short(&a.path), size_ui(a.size), Some(&t!("the app itself")), true));
+        if !a.install_date.is_empty() {
+            list.push(div().child(t!("Installed: {0}", &a.install_date).to_string()));
+        }
+        if exists && !a.unverified {
+            let size = if a.measured { size_ui(a.size) } else { a.estimated.map(|n| format!("≈ {}", size_ui(n))).unwrap_or_else(|| "…".into()) };
+            list.push(row(&a.path, short(&a.path), size, Some(&t!("the app itself")), true));
         }
         
         let mut group: Vec<(Text, Vec<&(PathBuf, u64)>)> = Vec::new();
@@ -202,6 +220,13 @@ impl AppWindow {
         for (k, content) in &group {
             list.push(div().pt(px(3.)).font_weight(FontWeight::MEDIUM).child(k.to_string()));
             list.extend(content.iter().map(|(x, u)| row(x, short(x), size_ui(*u), a.reasons.get(x), true)));
+        }
+        if !a.registry.is_empty() {
+            list.push(div().pt(px(3.)).font_weight(FontWeight::MEDIUM).child(t!("Registry").to_string()));
+            list.extend(a.registry.iter().map(|key| {
+                let path = PathBuf::from(key);
+                row(&path, key.clone(), String::new(), Some(&t!("uninstall entry")), false)
+            }));
         }
         if !a.review.is_empty() {
             let size: u64 = a.review.iter().map(|d| d.1).sum();
@@ -223,17 +248,17 @@ impl AppWindow {
         }));
         let detach = a.path.clone();
         
-        let can = !busy && a.measured && if exists { a.key.is_none() } else { a.can_settled() };
-        let many = if exists { 1 } else { 0 } + a.data.len() + a.content_root().filter(|i| i.method != Method::Not).count() + if a.leftover { a.review.len() } else { 0 };
+        let can = !busy && !a.unverified && a.measured && if exists { a.key.is_none() || a.owner_locked } else { a.can_settled() };
+        let many = if exists { 1 } else { 0 } + a.data.len() + a.registry.len() + a.content_root().filter(|i| i.method != Method::Not).count() + if a.leftover { a.review.len() } else { 0 };
         let total = t!("Total {0} · {1} items", size_ui(a.moving_total()), many);
         div().flex().flex_col().gap(px(2.)).ml_3().mr_3().mb_2().pl_3().py_1().border_l_1().border_color(p.line).note().text_color(p.dim)
             .children(list)
             .children(a.warning().map(|s| div().text_color(p.yellow).child(s.to_string())))
-            .child(
+            .when(!a.unverified, |d| d.child(
                 div().flex().items_center().gap_2().pt_1()
                     .child(div().flex_1().min_w_0().child(if exists { if a.review.is_empty() { t!("Everything above moves to the stash, except what is kept.") } else { t!("Needs review is not selected for you. Check it, then move it yourself.") } } else { t!("The app is gone. Its data was found by the name {0}.", &a.id) }.to_string()))
                     .children(for_finder(a).map(|x| components::button(p, ("view-app", n), t!("Show in Finder"), true).on_click(move |_, _, cx| cx.reveal_path(&x))))
-                    .child(div().flex_none().text_color(p.dim).child(total.to_string()))
+                    .when(a.measured, |d| d.child(div().flex_none().text_color(p.dim).child(total.to_string())))
                     .child(if moved {
                         let label = if !exists { aliases(Job::Detach) } else if self.cleaning { t!("Cleaning…") } else { t!("Uninstalling…") };
                         self.button_running(p, ("menyalin", n), label).note().into_any_element()
@@ -251,7 +276,7 @@ impl AppWindow {
                             )
                             .into_any_element()
                     }),
-            )
+            ))
     }
 
     
@@ -264,10 +289,10 @@ impl AppWindow {
     pub(in crate::ui) fn tidy_app(&mut self, hit: Vec<PathBuf>, cx: &mut Context<Self>) {
         let (direct, leftover, count, command, running) = {
             let k = self.hub.view();
-            let apps: Vec<&AppEntry> = k.app.iter().flatten().filter(|a| hit.contains(&a.path)).collect();
+            let apps: Vec<&AppEntry> = k.app.iter().flatten().filter(|a| !a.unverified && a.measured && hit.contains(&a.path)).collect();
             let root = || apps.iter().flat_map(|a| a.content_root()).filter(|i| i.method != Method::Not);
             let direct: Vec<PathBuf> = apps.iter().filter(|a| !a.leftover).map(|a| a.path.clone()).collect();
-            let leftover: Vec<PathBuf> = apps.iter().filter(|a| a.leftover && (!a.data.is_empty() || !a.review.is_empty())).map(|a| a.path.clone()).collect();
+            let leftover: Vec<PathBuf> = apps.iter().filter(|a| a.leftover && a.can_settled()).map(|a| a.path.clone()).collect();
             let running = apps.iter()
                 .find(|a| !a.leftover && crate::running::process_running(&[crate::apps::pattern_process(&a.path)]).is_some())
                 .map(|a| (a.name.clone(), a.id.clone(), a.path.clone(), brew_cask(a.note.as_ref())));
@@ -276,6 +301,13 @@ impl AppWindow {
         if let Some((name, id, path, brew)) = running {
             let root = command.map(|x| (count, x));
             self.open_dialog(Dialog::AppRunning(name, id, path, brew, root), cx);
+            return;
+        }
+        if let Some((name, path)) = {
+            let k = self.hub.view();
+            k.app.iter().flatten().find(|a| (direct.contains(&a.path) || leftover.contains(&a.path)) && (a.owner_locked || crate::sys::uninstall_needs_privilege(&a.path))).map(|a| (a.name.clone(), a.path.clone()))
+        } {
+            self.open_dialog(Dialog::NeedsPrivilege(name, path), cx);
             return;
         }
         if !direct.is_empty() {
@@ -308,7 +340,7 @@ impl AppWindow {
         let k = self.hub.view();
         let apps: Vec<&AppEntry> = k.app.iter().flatten().filter(|a| a.leftover && paths.contains(&a.path)).collect();
         let total: u64 = apps.iter().map(|a| a.moving_total()).sum();
-        let many: usize = apps.iter().map(|a| a.data.len() + a.review.len() + a.content_root().filter(|i| i.method != Method::Not).count()).sum();
+        let many: usize = apps.iter().map(|a| a.data.len() + a.review.len() + a.registry.len() + a.content_root().filter(|i| i.method != Method::Not).count()).sum();
         let title = match apps.len() {
             1 => t!("Move {0} leftovers to Stash?", &apps[0].name),
             n => t!("Move leftovers of {0} apps to Stash?", n),
@@ -325,6 +357,7 @@ impl AppWindow {
             let short = |x: &PathBuf| self.hub.cfg.short(x);
             let mut rows = vec![div().pt_1().font_weight(FontWeight::MEDIUM).child(a.name.clone()).into_any_element()];
             rows.extend(a.data.iter().map(|(x, u)| row(short(x), size_ui(*u), None, false)));
+            rows.extend(a.registry.iter().map(|key| row(key.clone(), t!("uninstall entry").to_string(), None, false)));
             rows.extend(a.review.iter().map(|(x, u, s)| row(short(x), t!("Needs review · {0}", size_ui(*u)).to_string(), Some(s), true)));
             rows.extend(a.content_root().filter(|i| i.method != Method::Not).map(|i| {
                 let right = if i.size > 0 { t!("needs root · {0}", size_ui(i.size)).to_string() } else { t!("needs root").to_string() };
@@ -340,6 +373,88 @@ impl AppWindow {
             button: t!("Move to Stash"),
             cancel: Some(t!("Cancel")),
             danger: false,
+        }
+    }
+
+    pub(in crate::ui) fn dialog_needs_privilege(&self, _p: &Palette, name: &str, _path: &PathBuf) -> ContentDialog {
+        if cfg!(windows) {
+            ContentDialog {
+                title: t!("{0} needs administrator rights", name),
+                desc: t!("Windows needs administrator rights to remove this app. {0} will ask for permission and keep this window open.", crate::channel::NAME),
+                body: vec![],
+                button: t!("Continue as Administrator"),
+                cancel: Some(t!("Cancel")),
+                danger: false,
+            }
+        } else if cfg!(target_os = "macos") {
+            ContentDialog {
+                title: t!("{0} can only be moved in Finder", name),
+                desc: t!("This app is owned by another user. Move it to the Trash in Finder, then come back here to stash its data."),
+                body: vec![],
+                button: t!("Show in Finder"),
+                cancel: Some(t!("Later")),
+                danger: false,
+            }
+        } else {
+            ContentDialog {
+                title: t!("{0} needs administrator rights", name),
+                desc: t!("Togok does not run as root. Remove this app with your package manager, or move it in Files, then come back here to stash its data."),
+                body: vec![],
+                button: t!("Show in Files"),
+                cancel: Some(t!("Later")),
+                danger: false,
+            }
+        }
+    }
+
+    pub(in crate::ui) fn dialog_needs_privilege_stash(&self, _p: &Palette, restore: bool) -> ContentDialog {
+        ContentDialog {
+            title: if restore { t!("Restore needs administrator rights") } else { t!("Delete needs administrator rights") },
+            desc: if restore {
+                t!("Windows needs administrator rights to put these stashed files back. {0} will ask for permission and keep this window open.", crate::channel::NAME)
+            } else {
+                t!("Windows needs administrator rights to remove these stashed files. {0} will ask for permission and keep this window open.", crate::channel::NAME)
+            },
+            body: vec![],
+            button: t!("Continue as Administrator"),
+            cancel: Some(t!("Cancel")),
+            danger: !restore,
+        }
+    }
+
+    pub(in crate::ui) fn approve_privilege(&mut self, body: serde_json::Value, cx: &mut Context<Self>) {
+        if cfg!(windows) {
+            let home = self.hub.cfg.home.clone();
+            let paths = body.get("paths").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.as_str().map(PathBuf::from)).collect();
+            (self.root_requested, self.detached, self.cleaning) = (false, paths, false);
+            let task = cx.background_executor().spawn(async move {
+                let job = crate::sys::elevate_job_path(&home);
+                if let Some(dir) = job.parent() {
+                    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+                }
+                std::fs::write(&job, serde_json::to_vec(&body).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+                crate::sys::run_elevated_job()
+            });
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                let _ = this.update(cx, |s, cx| {
+                    match result {
+                        Ok(()) => {
+                            s.hub.load_app(true);
+                            s.hub.reload();
+                        }
+                        Err(e) => {
+                            s.notification = Some(Text::from(e).into());
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+        if let Some(path) = body.get("paths").and_then(|v| v.as_array()).and_then(|v| v.first()).and_then(|v| v.as_str()) {
+            cx.reveal_path(std::path::Path::new(path));
         }
     }
 
@@ -367,7 +482,7 @@ impl AppWindow {
     
     pub(in crate::ui) fn leftover_suggested(&self) -> HashSet<PathBuf> {
         let k = self.hub.view();
-        let shown = k.app.iter().flatten().filter(|a| a.leftover && a.can_settled() && self.filter_app.app(a));
+        let shown = k.app.iter().flatten().filter(|a| a.leftover && a.measured && a.can_settled() && self.filter_app.app(a));
         shown.filter(|a| a.warning().next().is_none() && !a.needs_review()).map(|a| a.path.clone()).collect()
     }
 
@@ -375,7 +490,7 @@ impl AppWindow {
     pub(in crate::ui) fn bar_app(&self, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
         let safe = self.leftover_suggested();
         let k = self.hub.view();
-        let all: Vec<&AppEntry> = k.app.iter().flatten().filter(|a| self.view_leftover && a.leftover && a.can_settled() && self.filter_app.app(a)).collect();
+        let all: Vec<&AppEntry> = k.app.iter().flatten().filter(|a| self.view_leftover && a.leftover && a.measured && a.can_settled() && self.filter_app.app(a)).collect();
         if all.is_empty() {
             return None;
         }

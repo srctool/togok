@@ -67,9 +67,9 @@ impl AppWindow {
         let used = if total > 0 { 1. - empty as f32 / total as f32 } else { 0. };
         let brand = div().flex_none().flex().items_center().gap_2().px_2().pb_3().child(components::logo(24.)).child(
             div().child(div().text_size(px(14.)).line_height(px(16.)).font_weight(FontWeight::BOLD).child(crate::channel::NAME))
-                .child(div().text_size(px(10.)).line_height(px(13.)).text_color(p.dim).child(if crate::channel::PRODUCTION { t!("Keep your Mac light") } else { t!("Local build") }.to_string())),
+                .child(div().text_size(px(10.)).line_height(px(13.)).text_color(p.dim).child(if crate::channel::PRODUCTION { t!("Keep your {0} light", crate::sys::os_name()) } else { t!("Local build") }.to_string())),
         );
-        div().flex_none().w(px(158.)).h_full().flex().flex_col().gap(px(2.)).pt(px(38.)).pb_4().px_2().bg(p.side).border_r_1().border_color(p.line)
+        div().flex_none().w(px(158.)).h_full().flex().flex_col().gap(px(2.)).pt(px(if cfg!(target_os = "macos") { 38. } else { 12. })).pb_4().px_2().bg(p.side).border_r_1().border_color(p.line)
             .child(brand)
             .child(menu)
             .child(div().flex_1())
@@ -138,6 +138,64 @@ impl AppWindow {
         div().flex_none().h(px(HEIGHT_FOOTER)).overflow_hidden().flex().items_center().gap_3().px_6().border_t_1().border_color(p.line)
             .child(bar.unwrap_or_else(|| div().flex_1()))
     }
+}
+
+pub(super) fn caption_bar(window: &Window, p: &Palette) -> Option<Div> {
+    if window.is_fullscreen() || !(cfg!(windows) || matches!(window.window_decorations(), Decorations::Client { .. })) {
+        return None;
+    }
+    let controls = window.window_controls();
+    let maximized = window.is_maximized();
+    let mut bar = div().flex_none().h(px(32.)).w_full().flex().items_center().bg(p.background).child(
+        {
+            let drag = div().id("window-drag").flex_1().h_full().window_control_area(WindowControlArea::Drag);
+            #[cfg(windows)]
+            { drag }
+            #[cfg(not(windows))]
+            {
+                drag.on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+                    .on_click(|event, window, _| {
+                        if event.click_count() == 2 {
+                            window.zoom_window();
+                        }
+                    })
+            }
+        },
+    );
+    if controls.minimize {
+        bar = bar.child(caption_button(p, "window-minimize", "window-minimize", t!("Minimize"), WindowControlArea::Min, false, |window| window.minimize_window()));
+    }
+    if controls.maximize {
+        let (id, icon, label) = if maximized { ("window-restore", "window-restore", t!("Restore")) } else { ("window-maximize", "window-maximize", t!("Maximize")) };
+        bar = bar.child(caption_button(p, id, icon, label, WindowControlArea::Max, false, toggle_zoom));
+    }
+    bar = bar.child(caption_button(p, "window-close", "window-close", t!("Close"), WindowControlArea::Close, true, |window| window.remove_window()));
+    Some(bar)
+}
+
+fn toggle_zoom(window: &mut Window) {
+    #[cfg(windows)]
+    if window.is_maximized() {
+        crate::sys::restore_window();
+        window.refresh();
+        return;
+    }
+    window.zoom_window();
+}
+
+fn caption_button(p: &Palette, id: &'static str, icon: &'static str, label: Text, area: WindowControlArea, close: bool, action: fn(&mut Window)) -> Stateful<Div> {
+    let hover = if close { p.red } else { p.highlight };
+    components::hint(
+        div().id(id).debug_selector(move || id.into()).flex_none().w(px(46.)).h(px(32.)).flex().items_center().justify_center()
+            .cursor_pointer().tab_index(0).window_control_area(area)
+            .hover(move |s| s.bg(hover))
+            .on_click(move |_, window, cx| {
+                action(window);
+                cx.stop_propagation();
+            })
+            .child(svg().path(icon).size(px(12.)).text_color(p.text)),
+        label,
+    )
 }
 
 #[cfg(test)]

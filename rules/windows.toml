@@ -127,12 +127,107 @@ level = "safe"
 reason = "Firefox web cache, downloaded again as you browse"
 processes = ["firefox.exe"]
 
+[[location]]
+path = "~/AppData/Local/Google/Chrome/User Data/*/Code Cache"
+level = "safe"
+reason = "Chrome compiled code cache, rebuilt as you browse"
+processes = ["chrome.exe"]
+
+[[location]]
+path = "~/AppData/Local/Google/Chrome/User Data/*/GPUCache"
+level = "safe"
+reason = "Chrome GPU cache, rebuilt as you browse"
+processes = ["chrome.exe"]
+
+[[location]]
+path = "~/AppData/Local/Microsoft/Edge/User Data/*/Code Cache"
+level = "safe"
+reason = "Edge compiled code cache, rebuilt as you browse"
+processes = ["msedge.exe"]
+
+[[location]]
+path = "~/AppData/Local/Microsoft/Edge/User Data/*/GPUCache"
+level = "safe"
+reason = "Edge GPU cache, rebuilt as you browse"
+processes = ["msedge.exe"]
+
+[[location]]
+path = "~/AppData/Local/BraveSoftware/Brave-Browser/User Data/*/Code Cache"
+level = "safe"
+reason = "Brave compiled code cache, rebuilt as you browse"
+processes = ["brave.exe"]
+
+[[location]]
+path = "~/AppData/Local/BraveSoftware/Brave-Browser/User Data/*/GPUCache"
+level = "safe"
+reason = "Brave GPU cache, rebuilt as you browse"
+processes = ["brave.exe"]
+
+[[location]]
+path = "~/AppData/Local/NVIDIA/DXCache"
+category = "system"
+level = "safe"
+reason = "NVIDIA shader cache, rebuilt when apps need it"
+
+[[location]]
+path = "~/AppData/Local/AMD/DxCache"
+category = "system"
+level = "safe"
+reason = "AMD shader cache, rebuilt when apps need it"
+
+[[location]]
+path = "~/AppData/Local/Intel/ShaderCache"
+category = "system"
+level = "safe"
+reason = "Intel shader cache, rebuilt when apps need it"
+
+[[location]]
+path = "~/AppData/Local/D3DSCache"
+category = "system"
+level = "safe"
+reason = "DirectX shader cache, rebuilt when apps need it"
+
+[[location]]
+path = "~/AppData/Roaming/discord/Cache"
+category = "system"
+level = "review"
+reason = "Discord cache, downloaded again when the app needs it"
+processes = ["Discord.exe"]
+
+[[location]]
+path = "~/AppData/Roaming/discord/Code Cache"
+category = "system"
+level = "review"
+reason = "Discord compiled code cache, rebuilt when the app needs it"
+processes = ["Discord.exe"]
+
+[[location]]
+path = "~/AppData/Roaming/Spotify/Data"
+category = "system"
+level = "review"
+reason = "Spotify cache, downloaded again when you play music"
+processes = ["Spotify.exe"]
+
+[[location]]
+path = "~/AppData/Roaming/Slack/Cache"
+category = "system"
+level = "review"
+reason = "Slack cache, downloaded again when the app needs it"
+processes = ["slack.exe"]
+
+[[location]]
+path = "~/AppData/Local/Microsoft/Teams/Cache"
+category = "system"
+level = "review"
+reason = "Teams cache, downloaded again when the app needs it"
+processes = ["ms-teams.exe", "Teams.exe"]
+
 [[note]]
 path = "~/AppData/Roaming/Cursor/User/globalStorage/state.vscdb"
 reason = "Cursor database with your chat history. Delete old chats inside Cursor, not this file"
 
 [leftover]
-apps = ["~/AppData/Roaming", "~/AppData/Local"]
+apps = ["~/AppData/Roaming", "~/AppData/Local", "~/AppData/LocalLow"]
 commands = ["~/.local/share", "~/.config"]
 not_apps = [
     "Microsoft", "Packages", "Temp", "Programs", "Comms", "ConnectedDevicesPlatform",

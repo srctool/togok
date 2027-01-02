@@ -3,6 +3,7 @@ use super::*;
 
 impl AppWindow {
     pub(in crate::ui) fn detail(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let bar = self.selection_bar(p, cx);
         let k = self.hub.view();
         let mut content: Vec<(&Id, &Item)> = k.items.iter().filter(|(id, i)| self.shown(**id, i)).collect();
         if content.is_empty() && self.screen == Screen::Big && self.filter_file.active() {
@@ -20,7 +21,11 @@ impl AppWindow {
         let order: Arc<[Id]> = content.iter().filter(|(_, i)| i.can()).map(|(id, _)| **id).collect();
         let except = self.hub.cfg.except.list();
         let project = self.project_open().is_some();
-        let mut d = div().flex().flex_col().when(project, |d| d.child(self.recap_project(p, &content)).child(self.reason_git(p, k.allowed_set_folder(), cx)).child(self.command_project(p, cx)));
+        let mut d = div().flex().flex_col();
+        if let Some(bar) = bar {
+            d = d.child(bar);
+        }
+        d = d.when(project, |d| d.child(self.recap_project(p, &content)).child(self.reason_git(p, k.allowed_set_folder(), cx)).child(self.command_project(p, cx)));
         let mut level = None;
         for (id, i) in content {
             if level != Some(part(i)) {

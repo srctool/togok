@@ -8,6 +8,16 @@ Versi di `Cargo.toml` saat ini **v0.1.0**. Nomor versi berikutnya masih usulan. 
 
 **Untuk rilis macOS** · Paket lokal sudah ditandatangani dengan Developer ID Application. Selesaikan notarization dan periksa hasil pengujian paket di kedua arsitektur. Lihat [hasil uji dan langkah verifikasi rilis](docs/rilis-macos.md).
 
+## Berikutnya · DNS, daftar Apps, dan uninstall Steam
+
+**Prioritas tinggi** · Pengguna bisa membersihkan cache DNS, menelusuri daftar Apps tanpa tersendat, dan meng-uninstall game Steam tanpa merusak klien atau game lain.
+
+- [ ] Tambahkan **Flush DNS** di Settings. Jelaskan bahwa tindakan ini hanya mengosongkan cache DNS lokal, minta konfirmasi, lalu tampilkan hasilnya. Jangan ubah server DNS, adaptor jaringan, atau file hosts. Jika sistem meminta izin administrator, tawarkan **Continue as Administrator** di jendela yang sama. Sediakan perintah yang sama di CLI. Uji dengan perintah tiruan; jangan jalankan flush pada mesin pengguna saat tes.
+- [ ] Tingkatkan optimasi daftar **Apps** agar gulir, filter, dan pembaruan ukuran tetap halus. Gambar hanya baris yang terlihat, kumpulkan pembaruan ukuran dan ikon supaya daftar tidak digambar ulang untuk setiap hasil pengukuran, dan pertahankan posisi gulir serta pilihan. Ukur daftar dengan ratusan aplikasi saat pengukuran masih berjalan.
+- [ ] Tangani uninstall aplikasi dan game Steam. Bedakan klien Steam dari game. Jika Steam menyediakan uninstaller resmi, tawarkan alat itu dan jelaskan bahwa Stash tidak bisa membatalkan hasilnya. Untuk pemindahan langsung, pindahkan hanya folder game dan data milik game itu. Jangan pindahkan `steamapps`, library Steam, game lain, userdata bersama, atau klien Steam ketika sasaran hanya satu game. Setelah selesai, pindai sisa yang masih cocok dengan identitas game yang sama.
+
+**Uji penerimaan** · Konfirmasi Flush DNS, batalkan, lalu jalankan lewat perintah tiruan. Gulir daftar Apps berisi ratusan baris saat ukuran masih dihitung, ubah filter, lalu buka satu aplikasi. Posisi dan pilihan tetap. Dengan data contoh Steam, uninstall satu game tanpa menyentuh library, game lain, atau klien. Gunakan HOME sementara. Jangan uninstall Steam atau game asli.
+
 ## v0.1.1 · Menemukan dan memulihkan file yang tepat
 
 **Prioritas tinggi** · Pengguna yang ingat nama proyek atau lokasi lama bisa menelusuri apa yang terjadi pada file tersebut.
@@ -16,7 +26,7 @@ Versi di `Cargo.toml` saat ini **v0.1.0**. Nomor versi berikutnya masih usulan. 
 - [x] Sembunyikan **Clear History…** selama filter aktif. Setelah filter direset, sebutkan jumlah catatan di dialog dan jelaskan bahwa Stash dan riwayat scan tetap tersimpan.
 - [x] Saat membaca History, pisahkan catatan dengan ID pendek yang sama jika waktu atau jenis tindakannya berbeda. Pertahankan urutan tindakan dan dukungan format lama.
 - [x] Hubungkan catatan Stash, Restore, dan Delete dengan sesi dan item yang sama. Saat ini [status lanjutan](src/history.rs) dicocokkan lewat path. Jika catatan lama ambigu, tampilkan bahwa statusnya belum bisa dipastikan.
-- [ ] Setelah pencocokan sesi teruji, tambahkan **Show in Stash** di rincian History. Buka grup dan sorot versi yang tepat tanpa mencentang, memulihkan, atau mengubah pilihan lain. Jika item sudah dipulihkan ke tempat lain, tampilkan tujuan akhirnya.
+- [x] Setelah pencocokan sesi teruji, tambahkan **Show in Stash** di rincian History. Buka grup dan sorot versi yang tepat tanpa mencentang, memulihkan, atau mengubah pilihan lain. Jika item sudah dipulihkan ke tempat lain, tampilkan tujuan akhirnya.
 
 **Uji penerimaan** · Pindahkan `~/Development/kopi/target` dua kali dalam sesi berbeda dengan isi berbeda. Pulihkan versi pertama ke folder lain. Cari lewat lokasi lama dan baru, lalu buka versi kedua dari History. Hanya versi kedua yang masih ada di Stash. Ulangi dengan catatan lama tanpa identitas sesi. Gunakan HOME sementara.
 

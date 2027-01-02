@@ -331,10 +331,48 @@ fn history_distinguishes_versions_of_one_path_by_session() {
     assert!(v1.item.as_deref().unwrap().starts_with(&s1) && v2.item.as_deref().unwrap().starts_with(&s2));
     assert_eq!(history::afterwards(&d, 0, v1), Some(Follow::Restored));
     assert_eq!(history::afterwards(&d, 1, v2), None, "versi kedua belum dipulihkan, masih di Stash");
+    assert_eq!(history::restored_to(&d, 0, v1).as_deref(), Some(target.as_path()));
+    assert_eq!(history::restored_to(&d, 1, v2), None);
     delete(&s2, None, &c).unwrap();
     let d = history::read(&c);
     assert_eq!(history::afterwards(&d, 1, &d[1].content[0]), Some(Follow::Deleted));
     assert_eq!(history::afterwards(&d, 0, &d[0].content[0]), Some(Follow::Restored));
+}
+
+#[test]
+fn history_reports_restore_destination_when_moved_elsewhere() {
+    use togok::quarantine::RestoreMode;
+    let r = Home::new();
+    let project = r.dev.join("kopi");
+    write(project.join("Cargo.toml"), "[package]\nname = \"kopi\"\n");
+    let target = project.join("target");
+    write(target.join("v1"), "first");
+    let p = hub(&r);
+    let s1 = relocate(&[item(&target, Dev)], &p.cfg).unwrap();
+    assert!(s1.skipped.is_empty(), "{:?}", s1.skipped);
+    write(target.join("v2"), "second");
+    let s2 = relocate(&[item(&target, Dev)], &p.cfg).unwrap();
+    assert!(s2.skipped.is_empty(), "{:?}", s2.skipped);
+    p.reload();
+    let first = p.view().quarantine.iter().find(|c| Some(&c.session) == s1.session.as_ref()).cloned().unwrap();
+    let rescue = r.home.join("Rescue");
+    fs::create_dir_all(&rescue).unwrap();
+    assert!(p.restore_reviewed(vec![first], RestoreMode::Folder(rescue.clone())));
+    wait(&p);
+    let d = history::read(&p.cfg);
+    let (v1, v2) = (&d[0].content[0], &d[1].content[0]);
+    assert_eq!(history::afterwards(&d, 0, v1), Some(Follow::Restored));
+    assert_eq!(history::restored_to(&d, 0, v1), Some(rescue.join("target")));
+    assert_eq!(history::afterwards(&d, 1, v2), None);
+    let listed = list(&p.cfg);
+    let items: Vec<_> = listed.iter().flat_map(|(session, content)| {
+        let name = session.file_name().unwrap().to_str().unwrap().to_string();
+        content.iter().map(move |x| (name.clone(), x.quarantine.clone(), x.origin.clone())).collect::<Vec<_>>()
+    }).collect();
+    let view: Vec<_> = items.iter().map(|(s, q, o)| (s.as_str(), q.as_path(), o.as_path())).collect();
+    assert_eq!(history::remaining(v2, view.iter().copied()), v2.item.as_deref());
+    assert_eq!(history::remaining(v1, view.iter().copied()), None);
+    assert!(s2.session.unwrap().exists());
 }
 
 #[test]

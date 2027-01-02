@@ -366,11 +366,12 @@ fn daemon_idea_not_build() {
 #[test]
 fn size_counting_hard_link_once_and_not_following_symlink() {
     let r = Home::new();
-    let a = write(r.home.join("x/a"), vec![1; MB]);
+    let bytes = 10 * MB;
+    let a = write(r.home.join("x/a"), vec![1; bytes]);
     fs::hard_link(&a, r.home.join("x/b")).unwrap();
-    symlink(write(r.home.join("luar/c"), vec![1; MB]).parent().unwrap(), r.home.join("x/tautan"));
+    symlink(write(r.home.join("luar/c"), vec![1; bytes]).parent().unwrap(), r.home.join("x/tautan"));
     let u = togok::util::measure(&r.home.join("x")).0;
-    assert!((MB as u64..MB as u64 + 65536).contains(&u), "{u}");
+    assert!((bytes as u64..bytes as u64 + 65536).contains(&u), "{u}");
 }
 
 #[test]

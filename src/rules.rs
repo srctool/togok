@@ -47,6 +47,7 @@ pub enum Category {
     Junk,
     Leftover,
     Project,
+    System,
     Note,
     
     App,
@@ -56,7 +57,7 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 9] = [
+    pub const ALL: [Category; 10] = [
         Category::Dev,
         Category::Active,
         Category::Xcode,
@@ -65,11 +66,12 @@ impl Category {
         Category::Junk,
         Category::Leftover,
         Category::Project,
+        Category::System,
         Category::Note,
     ];
     
     pub fn code(self) -> &'static str {
-        ["dev", "active", "xcode", "android", "cache", "junk", "leftover", "project", "note", "app", "big"][self as usize]
+        ["dev", "active", "xcode", "android", "cache", "junk", "leftover", "project", "system", "note", "app", "big"][self as usize]
     }
     pub fn title(self) -> Text {
         let j = [
@@ -81,6 +83,7 @@ impl Category {
             "App logs and web caches",
             "Possible leftovers of old apps",
             "Inactive projects (whole folder)",
+            "System and app junk",
             "Large, but never removed by togok",
             "Apps",
             "Big files",
@@ -429,13 +432,16 @@ impl Rule {
             }
         }
         for l in &self.location {
-            if !matches!(l.category, Category::Cache | Category::Junk | Category::Xcode | Category::Android) {
-                return Err(t!("{0}: 'category' of a location must be cache, junk, xcode, or android: {1}", source, &l.path).to_string());
+            if !matches!(l.category, Category::Cache | Category::Junk | Category::Xcode | Category::Android | Category::System) {
+                return Err(t!("{0}: 'category' of a location must be cache, junk, xcode, android, or system: {1}", source, &l.path).to_string());
             }
         }
         for path in self.location.iter().map(|l| &l.path).chain(self.app.iter().flat_map(|a| &a.data)) {
-            let pattern = open(home, path).ok_or(t!("{0}: the path must start with ~/ : {1}", source, path).to_string())?;
+            let pattern = expand(home, path).ok_or(t!("{0}: the path must start with ~/ or a known system folder: {1}", source, path).to_string())?;
             glob::Pattern::new(path).map_err(|e| t!("{0}: invalid pattern in {1}: {2}", source, path, e.to_string()).to_string())?;
+            if crate::system::rule_path(home, &pattern) {
+                continue;
+            }
             if let Some(reason) = safety::forbidden(home, &pattern) {
                 return Err(t!("{0}: {1} cannot be used as a cleaning location ({2})", source, path, Text::key(reason, vec![])).to_string());
             }
@@ -463,6 +469,32 @@ pub fn open(home: &Path, s: &str) -> Option<PathBuf> {
     }
     let p = home.join(tail);
     (!exists_point_two(&p)).then_some(p)
+}
+
+pub fn expand(home: &Path, s: &str) -> Option<PathBuf> {
+    if let Some(p) = open(home, s) {
+        return Some(p);
+    }
+    crate::system::expand(home, s)
+}
+
+fn glob_pattern(home: &Path, pattern: &str) -> Option<String> {
+    if let Some(tail) = pattern.strip_prefix("~/").or_else(|| pattern.strip_prefix("~\\")) {
+        return Some(format!("{}/{tail}", glob::Pattern::escape(&home.to_string_lossy())));
+    }
+    let expanded = expand(home, pattern)?;
+    let text = sys::slash(&expanded);
+    let cut = text.find(['*', '?', '[']).unwrap_or(text.len());
+    Some(format!("{}{}", glob::Pattern::escape(&text[..cut]), &text[cut..]))
+}
+
+fn location_matches(home: &Path, pattern: &str, p: &Path, options: glob::MatchOptions) -> bool {
+    if let Some(tail) = pattern.strip_prefix("~/").or_else(|| pattern.strip_prefix("~\\")) {
+        let Ok(rel) = p.strip_prefix(home) else { return false };
+        return glob::Pattern::new(tail).is_ok_and(|g| g.matches_path_with(rel, options));
+    }
+    let Some(full) = expand(home, pattern) else { return false };
+    glob::Pattern::new(&sys::slash(&full)).is_ok_and(|g| g.matches_with(&sys::slash(p), options))
 }
 
 fn read<T: for<'a> Deserialize<'a>>(text: &str, source: &str) -> Result<T, String> {
@@ -524,6 +556,13 @@ impl Config {
         {
             let a: Rule = read(WINDOWS.1, WINDOWS.0)?;
             a.check(&home, WINDOWS.0)?;
+            rule.add(a);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            const LINUX: (&str, &str) = ("linux.toml", include_str!("../rules/linux.toml"));
+            let a: Rule = read(LINUX.1, LINUX.0)?;
+            a.check(&home, LINUX.0)?;
             rule.add(a);
         }
         let mut extra: Vec<_> = fs::read_dir(home.join(crate::channel::DATA_DIR).join("rules"))
@@ -624,8 +663,7 @@ impl Config {
 
     
     pub fn find_detail(&self, pattern: &str) -> (Vec<PathBuf>, Vec<PathBuf>) {
-        let Some(tail) = pattern.strip_prefix("~/") else { return Default::default() };
-        let full = format!("{}/{tail}", glob::Pattern::escape(&self.home.to_string_lossy()));
+        let Some(full) = glob_pattern(&self.home, pattern) else { return Default::default() };
         let (mut matches, mut collapsed) = (vec![], vec![]);
         for x in glob::glob(&full).into_iter().flatten() {
             match x {
@@ -643,12 +681,8 @@ impl Config {
 
     
     pub fn location_for(&self, p: &Path, category: Category) -> Option<&Location> {
-        let rel = p.strip_prefix(&self.home).ok()?;
         let options = glob::MatchOptions { require_literal_separator: true, ..Default::default() };
-        let matches = self.rule.location.iter().filter(|l| l.category == category).filter(|l| {
-            let tail = l.path.strip_prefix("~/").unwrap_or(&l.path);
-            glob::Pattern::new(tail).is_ok_and(|g| g.matches_path_with(rel, options))
-        });
+        let matches = self.rule.location.iter().filter(|l| l.category == category).filter(|l| location_matches(&self.home, &l.path, p, options));
         matches.min_by_key(|l| l.check == Some(Check::AppInstalled))
     }
 
