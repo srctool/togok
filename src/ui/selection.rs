@@ -79,6 +79,76 @@ impl AppWindow {
         self.notification = (!exists).then(|| t!("Nothing here is safe to select all at once. Review the items and select them yourself.").into());
         cx.notify();
     }
+
+    fn on_page(&self, id: Id, i: &Item) -> bool {
+        if self.screen == Screen::Main {
+            cluster(i).is_some_and(|g| self.filter_junk.shows(g))
+        } else {
+            self.shown(id, i)
+        }
+    }
+
+    fn page_ids(&self, safe_only: bool) -> Vec<Id> {
+        self.hub.view().items.iter()
+            .filter(|(id, i)| i.can() && (!safe_only || i.level == Level::Safe) && self.on_page(**id, i))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    pub(super) fn select_page(&mut self, cx: &mut Context<Self>) {
+        self.anchor.item = None;
+        let safe = self.page_ids(true);
+        if safe.is_empty() {
+            self.notification = Some(t!("Nothing here is safe to select all at once. Review the items and select them yourself.").into());
+        } else {
+            self.chosen.extend(safe);
+            self.notification = None;
+            self.selection_changed(cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn deselect_page(&mut self, cx: &mut Context<Self>) {
+        self.anchor.item = None;
+        for id in self.page_ids(false) {
+            self.chosen.remove(&id);
+        }
+        self.selection_changed(cx);
+    }
+
+    pub(super) fn selection_bar(&self, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
+        if !(self.screen == Screen::Main || self.shown_item()) {
+            return None;
+        }
+        let safe = self.page_ids(true);
+        let selected = self.page_ids(false).into_iter().filter(|id| self.chosen.contains(id)).count();
+        if safe.is_empty() && selected == 0 {
+            return None;
+        }
+        let all_safe = !safe.is_empty() && safe.iter().all(|id| self.chosen.contains(id));
+        let mark = if selected == 0 { "" } else if all_safe && selected == safe.len() { "✓" } else { "-" };
+        let busy = self.job() == Some(Job::Clean);
+        let highlight = p.highlight;
+        Some(
+            div().flex_none().flex().items_center().gap_2().px_3().pb_2()
+                .child(
+                    div().id("select-page-box").debug_selector(|| "select-page-box".into()).p_1()
+                        .when(!busy, |d| d.cursor_pointer().tab_index(0).hover(move |s| s.bg(highlight)).focus_ring(p, move |s| s.bg(highlight))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                if selected > 0 { s.deselect_page(cx); } else { s.select_page(cx); }
+                            })))
+                        .child(components::box_(p, mark)),
+                )
+                .when(!safe.is_empty(), |d| {
+                    d.child(components::button(p, "select-page", t!("Select all {0}", safe.len()), !busy && !all_safe)
+                        .debug_selector(|| "select-page".into())
+                        .when(!busy && !all_safe, |d| d.on_click(cx.listener(|s, _, _, cx| s.select_page(cx)))))
+                })
+                .child(components::button(p, "deselect-page", t!("Deselect all"), !busy && selected > 0)
+                    .debug_selector(|| "deselect-page".into())
+                    .when(!busy && selected > 0, |d| d.on_click(cx.listener(|s, _, _, cx| s.deselect_page(cx))))),
+        )
+    }
 }
 
 #[cfg(test)]

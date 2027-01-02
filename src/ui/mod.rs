@@ -1,5 +1,6 @@
 
 
+mod app_icons;
 mod components;
 mod context_menu;
 use context_menu::MenuPath;
@@ -82,6 +83,7 @@ struct AppWindow {
     select_quarantine: HashSet<PathBuf>,
     
     open: HashSet<(PathBuf, String)>,
+    stash_focus: Option<PathBuf>,
     
     collapsed: HashMap<ElementId, Instant>,
     
@@ -114,7 +116,7 @@ struct AppWindow {
     at_front: bool,
     waiting_permission: Option<Permission>,
     again_permission: Option<Permission>,
-    icon: HashMap<PathBuf, Arc<Image>>,
+    icon: app_icons::AppIcons,
     version: u64,
     
     at_big: HashSet<Id>,
@@ -128,6 +130,7 @@ struct AppWindow {
     #[cfg(test)]
     previewed: Option<PathBuf>,
     filter_app: filter::Filter,
+    filter_junk: JunkFilter,
     focus_ring_find: FocusHandle,
     
     selected: [u64; N],
@@ -166,7 +169,7 @@ impl AppWindow {
                 s.hub.check_open(true); 
             }
             if s.at_front && std::mem::take(&mut s.waiting_root) {
-                s.hub.load_app(false); 
+                s.hub.load_app(true);
                 cx.notify();
             }
         })
@@ -234,6 +237,7 @@ impl AppWindow {
             chosen: HashSet::new(),
             select_quarantine: HashSet::new(),
             open: HashSet::new(),
+            stash_focus: None,
             collapsed: HashMap::new(),
             dialog: None,
             dialog_fade: None,
@@ -250,7 +254,7 @@ impl AppWindow {
             at_front: true,
             waiting_permission: None,
             again_permission: None,
-            icon: HashMap::new(),
+            icon: Default::default(),
             version: 0,
             at_big: HashSet::new(),
             filter_file: Default::default(),
@@ -263,6 +267,7 @@ impl AppWindow {
             #[cfg(test)]
             previewed: None,
             filter_app: Default::default(),
+            filter_junk: Default::default(),
             focus_ring_find: cx.focus_handle().tab_index(0),
             selected: [0; N],
             count_selection: 0,
@@ -321,11 +326,6 @@ impl AppWindow {
         self.select_quarantine.retain(|p| k.quarantine.iter().any(|c| c.content.quarantine == *p));
         let apps = k.app.as_deref().unwrap_or_default();
         self.select_leftover.retain(|p| apps.iter().any(|a| a.leftover && a.path == *p && a.can_settled()));
-        for a in apps {
-            if let Some(b) = a.icon.as_ref().filter(|_| !self.icon.contains_key(&a.path)) {
-                self.icon.insert(a.path.clone(), Arc::new(Image::from_bytes(ImageFormat::Png, b.to_vec())));
-            }
-        }
         self.anchor.item = self.anchor.item.filter(|id| self.chosen.contains(id));
         self.anchor.leftover = self.anchor.leftover.take().filter(|x| self.select_leftover.contains(x));
         self.anchor.stash = self.anchor.stash.take().filter(|x| self.select_quarantine.contains(x));
@@ -391,9 +391,12 @@ impl AppWindow {
             None => self.scroll.to_up(),
         }
         (self.screen, self.highlighted, self.notification) = (l, None, None);
+        if l != Screen::Quarantine {
+            self.stash_focus = None;
+        }
         self.check_project(cx);
         if l == Screen::AppEntry && self.hub.view().app.is_none() {
-            self.hub.load_app(true);
+            self.hub.load_app(false);
         }
         if l == Screen::Root && !self.root_requested {
             self.root_requested = true;
@@ -520,10 +523,10 @@ impl Render for AppWindow {
                 }
             }));
         if let Some(editor) = &self.editor_project {
-            return editor.image(&p, base, &self.hub.cfg, cx);
+            return with_caption(window, &p, editor.image(&p, base, &self.hub.cfg, cx));
         }
         if self.welcome {
-            return self.image_welcome(&p, base, cx);
+            return with_caption(window, &p, self.image_welcome(&p, base, cx));
         }
         let scroll = |d: Div| self.scroll.wrap(&p, div().id(("content", self.screen.number())).px(px(12.)).pb_4().child(d)).size_full();
         let (content, bar) = match self.screen {
@@ -546,7 +549,7 @@ impl Render for AppWindow {
             Screen::Settings => (scroll(self.settings(&p, cx)), None),
             Screen::Operation(n) => (scroll(self.operation(&p, n, cx)), None),
         };
-        self.serve_menu(base, window, cx)
+        let view = self.serve_menu(base, window, cx)
             .on_key_down(cx.listener(Self::quick_look))
             .on_action(cx.listener(|s, _: &Step, w, cx| {
                 if s.focus_ring_find.is_focused(w) && s.dialog.is_none() {
@@ -573,7 +576,8 @@ impl Render for AppWindow {
                     .child(div().flex_1().min_h_0().overflow_hidden().child(motion::enter((if self.pending_contains() { "bayangan" } else { "layar" }, self.screen.number()), self.direction, content)))
                     .child(self.footer(&p, bar)),
             )
-            .children(self.image_dialog(&p, cx))
+            .children(self.image_dialog(&p, cx));
+        with_caption(window, &p, view)
     }
 }
 
@@ -582,10 +586,17 @@ struct Mistake(SharedString);
 impl Render for Mistake {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let p = palette(window);
-        div().size_full().flex().flex_col().gap_3().p_8().pt(px(48.)).bg(p.background).text_color(p.text).font_family(".SystemUIFont")
+        with_caption(window, &p, div().size_full().flex().flex_col().gap_3().p_8().pt(px(48.)).bg(p.background).text_color(p.text).font_family(".SystemUIFont")
             .child(div().title_page().child(t!("The togok config could not be read").to_string()))
             .child(div().text_sm().child(self.0.clone()))
-            .child(div().text_sm().text_color(p.dim).child(t!("Fix that file, then open the app again. Nothing was changed.").to_string()))
+            .child(div().text_sm().text_color(p.dim).child(t!("Fix that file, then open the app again. Nothing was changed.").to_string())))
+    }
+}
+
+fn with_caption(window: &Window, p: &Palette, body: Div) -> Div {
+    match frame::caption_bar(window, p) {
+        Some(bar) => div().size_full().flex().flex_col().child(bar).child(body.flex_1().min_h_0()),
+        None => body,
     }
 }
 
@@ -594,6 +605,7 @@ fn options(cx: &App, width: f32, height: f32) -> WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx))),
         window_min_size: Some(size(px(window_state::SMALLEST.0), px(window_state::SMALLEST.1))),
         titlebar: Some(TitlebarOptions { title: Some(crate::channel::NAME.into()), appears_transparent: true, traffic_light_position: None }),
+        app_id: Some(crate::channel::BUNDLE_ID.into()),
         ..Default::default()
     }
 }
@@ -625,8 +637,10 @@ fn common(cx: &mut App) {
 }
 
 pub fn spawn(cfg: Config) -> i32 {
+    crate::sys::hide_console();
     let hub = Hub::new(cfg);
     Application::new().with_assets(Icon).run(move |cx| {
+        crate::sys::show_app_icon();
         let p = hub.clone();
         cx.on_action(move |_: &Exit, cx| {
             if !dont_disconnect(&p) {
@@ -649,8 +663,10 @@ pub fn spawn(cfg: Config) -> i32 {
 }
 
 pub fn show_mistake(message: String) -> i32 {
+    crate::sys::hide_console();
     eprintln!("togok: {message}");
     Application::new().run(move |cx| {
+        crate::sys::show_app_icon();
         cx.on_action(|_: &Exit, cx| cx.quit());
         common(cx);
         let o = options(cx, 800., 480.);

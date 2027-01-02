@@ -218,18 +218,44 @@ The status in Settings reflects what the scan could read. You can continue with 
 
 ### Apps
 
-**Installed** lists every app with its data. Uninstall moves the app to the stash together with its caches, logs, crash
-reports, settings, and containers. **Clean data** only moves the caches and logs, so the app and its settings stay. Before
-you uninstall, the app's bundle ID is recorded and its related files are grouped by kind — caches, logs, preferences,
-Application Support, containers, and Launch Agents — each with its path, size, why it matches, and the total that
-would move. Anything that only matches by name outside the usual app-data folders, a shared Group Container, or data
-that may hold your documents is listed under **Needs review** and never selected for you; data another installed app
-also claims is held back. Then it checks again and shows what is still there and why. Apps owned by root have to
-go to the Trash in Finder first; **Stash data** then takes the rest.
+**Installed** shows the app list before looking up related files or measuring disk usage. Windows uses desktop
+uninstall registrations first, then checks direct children of the program folders for portable apps. macOS uses
+`.app` bundles and Linux reads XDG `.desktop` entries. Search includes version and publisher when available.
+An `≈` size is an installer estimate, not measured space. Icons load for visible rows; up to four workers measure
+apps in the background, prioritizing the expanded app and visible rows. **Removed** reuses the same scan.
+
+On Windows, a unique uninstall registration can be removed even when the folder is nested or on another drive.
+Missing or shared installation locations and vendor containers stay read-only. Use Windows Settings
+for these apps. Togok rechecks ownership before moving files or registry entries; a matching name alone is not
+enough to remove a registry key. Use **Refresh** to rebuild the list and icon cache after external changes.
+
+For diagnostics, set `TOGOK_APPS_TIMING=1` and run `cargo run --locked --release -- --apps` (omit `--release`
+for debug). Timings on stderr separate initial discovery from enrichment, Removed and sizing. Shortcut parsing
+is part of enrichment. The CLI prints the report after sizing; the GUI displays the list earlier.
+
+**Uninstall** moves the app to the stash together with its caches, logs, crash
+reports, settings, and containers. On Windows it also takes AppData and ProgramData folders named after the app, Start
+Menu, Desktop, taskbar, and Recent shortcuts that open the app, and the matching uninstall, App Paths, and startup
+registry entries, so Windows Search and Apps no longer list it. Those registry entries are saved in the stash and come
+back if you restore the app. **Clean data** only
+moves the caches and logs, so the app and its settings stay. Before you uninstall, the app's bundle ID is recorded and
+its related files are grouped by kind, such as caches, logs, preferences, Application Support, containers, Launch
+Agents, AppData, shortcuts, and registry, each with its path, size, why it matches, and the total that would move. Anything that
+only matches by name outside the usual app-data folders, a shared Group Container, or data that may hold your documents
+is listed under **Needs review** and never selected for you; data another installed app also claims is held back. Then
+it checks again and shows what is still there and why. Apps on another drive are copied into the stash, then
+removed from the original location. On Windows, apps in Program Files need administrator rights:
+Togok offers **Continue as Administrator**, asks for permission, and keeps the current window open while the
+uninstall finishes. After that move, the stashed copy is handed back to your user account so you can restore
+or delete it without staying elevated. If a stashed item still needs administrator rights, Restore and Delete
+ask the same way. If you cancel the Windows prompt, Togok stays open. On macOS, apps owned by root
+have to go to the Trash in Finder first. On Linux, remove a root-owned app with
+your package manager or Files. **Stash data** then takes the rest.
 
 **Show in Finder** opens the place of an app, or the largest folder that a removed app left behind.
 
-**Removed** lists apps that are gone but left data behind.
+**Removed** lists apps that are gone but left data behind. On Windows that includes leftover shortcuts, AppData, and
+uninstall registry entries from an earlier uninstall.
 
 - It compares the installed apps with the bundle IDs in `~/Library` and with the macOS install history.
 - A folder with a plain name, such as `LibreOffice`, is listed only when there is proof that an app made it.
@@ -313,6 +339,10 @@ even if you sent them to another folder. Open an entry to see the matching items
 items in that action. The size covers the whole entry. **Back** keeps your search and action filter.
 
 In the details, `~` means stashed, `+` means restored, and `-` means deleted.
+If a version is still in Stash, **Show in Stash** opens that group and highlights the exact item.
+The action does not select, restore, or change other selections. If the item was restored to another
+folder, the details show that final destination. Older records without a session stay **Unconfirmed**
+when more than one version of the same path was saved.
 Reset the filters to show **Clear History…**. Confirming removes all action records. Files in Stash and
 saved scans stay available.
 
@@ -341,7 +371,7 @@ The same scan works without the window. `togok.sh` is in the source folder; it t
 | Command | What it does |
 |---|---|
 | `--version` | show version, bundle ID and data folder |
-| `--ui` | open the app window |
+| `--ui` | open the app window; on Windows this does not open a terminal |
 | `--preview` | list and summary, changes nothing |
 | `--scan` | find candidates; `--json` for JSON |
 | `--clean` | choose candidates and stash them |

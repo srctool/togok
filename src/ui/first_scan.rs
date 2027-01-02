@@ -5,6 +5,7 @@ use super::*;
 pub(super) struct Summary {
     pub(super) count: usize,
     pub(super) size: u64,
+    pub(super) took: Option<std::time::Duration>,
     pub(super) collapsed: Vec<String>,
     pub(super) protected: Vec<(String, bool)>,
 }
@@ -21,7 +22,7 @@ impl Summary {
         let mut protected: Vec<_> = project.protected.iter()
             .map(|p| (cfg.short(p), active.contains(p))).collect();
         protected.sort();
-        Self { count: available.len(), size: available.iter().map(|i| i.size).sum(), collapsed, protected }
+        Self { count: available.len(), size: available.iter().map(|i| i.size).sum(), took: k.scan_took, collapsed, protected }
     }
 }
 
@@ -52,8 +53,14 @@ impl AppWindow {
             }));
         ContentDialog {
             title: t!("First scan complete"),
-            desc: if r.count == 0 { t!("No cleanup items are available in the folders scanned.") }
-                else { t!("{0} available for review · {1}. Nothing was moved or deleted.", item(r.count), size_ui(r.size)) },
+            desc: {
+                let summary = if r.count == 0 { t!("No cleanup items are available in the folders scanned.") }
+                    else { t!("{0} available for review · {1}. Nothing was moved or deleted.", item(r.count), size_ui(r.size)) };
+                match r.took {
+                    Some(took) => t!("{0} {1}.", summary, t!("Scan finished in {0}", duration_ui(took))),
+                    None => summary,
+                }
+            },
             body: vec![self.scroll_dialog.wrap(p, content).max_h(px(210.)).into_any_element()],
             button: t!("Done"),
             cancel: None,

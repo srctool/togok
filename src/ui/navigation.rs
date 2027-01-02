@@ -25,10 +25,44 @@ pub(super) const CLUSTER: [Cluster; N] = [
 ];
 
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum JunkFilter {
+    #[default]
+    All,
+    Dev,
+    System,
+    Apps,
+    Bloat,
+}
+
+impl JunkFilter {
+    pub(super) const ALL: [JunkFilter; 5] = [Self::All, Self::Dev, Self::System, Self::Apps, Self::Bloat];
+
+    pub(super) fn title(self) -> Text {
+        match self {
+            Self::All => t!("All"),
+            Self::Dev => t!("Dev junk"),
+            Self::System => t!("System and cache"),
+            Self::Apps => t!("Browser and apps"),
+            Self::Bloat => t!("Storage bloat"),
+        }
+    }
+
+    pub(super) fn shows(self, group: usize) -> bool {
+        match self {
+            Self::All => true,
+            Self::Dev => group == DEVELOPER || group == 4,
+            Self::System => group == 2,
+            Self::Apps => group == 1 || group == 3,
+            Self::Bloat => false,
+        }
+    }
+}
+
 pub(super) fn cluster(i: &Item) -> Option<usize> {
     match i.category {
         Category::Note | Category::App | Category::Big => None,
-        Category::Junk => Some(2),
+        Category::Junk | Category::System => Some(2),
         Category::Leftover => Some(3),
         Category::Project => Some(4),
         _ if i.kind.is_empty() => Some(1),

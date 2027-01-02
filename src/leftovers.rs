@@ -35,21 +35,24 @@ pub fn subfolder(root: &Path) -> Vec<PathBuf> {
 pub fn bundle_at(root: &Path) -> Vec<PathBuf> {
     let app = |p: &Path| p.extension().is_some_and(|x| x == "app");
     let content = |p: &Path| fs::read_dir(p).map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
-    let mut found: Vec<PathBuf> = content(root).into_iter().flat_map(|p| if app(&p) { vec![p] } else { content(&p).into_iter().filter(|x| app(x)).collect() }).collect();
+    #[cfg(not(windows))]
+    return content(root).into_iter().flat_map(|p| if app(&p) { vec![p] } else { content(&p).into_iter().filter(|x| app(x)).collect() }).collect();
     #[cfg(windows)]
     {
-        found.extend(content(root).into_iter().filter(|p| {
-            p.is_dir()
-                && p.file_name().is_none_or(|n| !n.to_string_lossy().starts_with('.'))
-                && p.extension().is_none_or(|x| x != "app")
-        }));
+        use std::os::windows::fs::MetadataExt;
+        content(root).into_iter().filter(|p| {
+            let name = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            p.symlink_metadata().is_ok_and(|m| m.is_dir() && m.file_attributes() & 0x400 == 0)
+                && (app(p) || !name.starts_with('.'))
+                && !matches!(name.as_str(), "windowsapps" | "common files" | "common" | "internet explorer" | "windows defender" | "microsoft" | "windows nt" | "windows mail" | "windows media player" | "windows photo viewer" | "windows sidebar" | "windowspowershell" | "uninstall information" | "modifiablewindowsapps" | "temp")
+        }).collect()
     }
-    found
 }
 
 
 pub fn info_bundle(p: &Path) -> Option<(String, Vec<String>)> {
-    if let Ok(v) = plist::Value::from_file(p.join("Contents/Info.plist"))
+    if (!cfg!(windows) || p.extension().is_some_and(|ext| ext == "app"))
+        && let Ok(v) = plist::Value::from_file(p.join("Contents/Info.plist"))
         && let Some(d) = v.as_dictionary()
     {
         let take = |k: &str| d.get(k).and_then(|x| x.as_string()).filter(|s| !s.is_empty()).map(String::from);
@@ -74,6 +77,12 @@ pub struct AppInstalled {
 }
 
 impl AppInstalled {
+    pub(crate) fn add_app(&mut self, app: &crate::apps::AppEntry) {
+        self.name.insert(norm(&app.name));
+        self.name.extend(app.aliases.iter().cloned());
+        if !app.unverified { self.add_id(&app.id); }
+    }
+
     pub fn new(folder: &[PathBuf]) -> Self {
         let mut s = Self::default();
         for a in folder.iter().flat_map(|f| bundle_at(f)) {

@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 const CURSOR: (f32, f32) = (900., 540.);
 pub(super) const SMALLEST: (f32, f32) = (800., 480.);
+const FALLBACK: (f32, f32) = (1536., 864.);
 
 const HANDLE: (f32, f32) = (120., 40.);
 
@@ -49,17 +50,22 @@ impl Placement {
     }
 
     
-    fn area(&self, screen: Size<Pixels>, screen_same: bool) -> Bounds<Pixels> {
-        let (l, t) = (f32::from(screen.width), f32::from(screen.height));
+    fn fallback(&self) -> bool {
+        (self.width - FALLBACK.0).abs() <= 8. && (self.height - FALLBACK.1).abs() <= 8.
+    }
+
+    fn area(&self, screen: Bounds<Pixels>, screen_same: bool) -> Bounds<Pixels> {
+        let (ox, oy) = (f32::from(screen.origin.x), f32::from(screen.origin.y));
+        let (l, t) = (f32::from(screen.size.width), f32::from(screen.size.height));
         let load = |content: f32, smallest: f32, space: f32| content.min(space).max(smallest);
         let (width, height) = (load(self.width, SMALLEST.0, l), load(self.height, SMALLEST.1, t));
-        let reachable = self.x + width >= HANDLE.0 && self.x <= l - HANDLE.0 && self.y >= 0. && self.y <= t - HANDLE.1;
+        let reachable = self.x + width >= ox + HANDLE.0 && self.x <= ox + l - HANDLE.0 && self.y >= oy && self.y <= oy + t - HANDLE.1;
         if screen_same && reachable {
             return Bounds::new(point(px(self.x), px(self.y)), size(px(width), px(height)));
         }
         let height = load(height, SMALLEST.1, t - 2. * EDGE);
-        let center = |leftover: f32| px((leftover / 2.).floor().max(0.)); 
-        Bounds::new(point(center(l - width), center(t - height)), size(px(width), px(height)))
+        let center = |leftover: f32, start: f32| px(start + (leftover / 2.).floor().max(0.));
+        Bounds::new(point(center(l - width, ox), center(t - height, oy)), size(px(width), px(height)))
     }
 }
 
@@ -73,11 +79,12 @@ pub(super) struct Note {
 pub(super) fn options_cursor(cfg: &Config, cx: &App) -> WindowOptions {
     let normal = options(cx, CURSOR.0, CURSOR.1);
     let Some(placement) = Placement::load(cfg) else { return normal };
+    if placement.fallback() { return normal; }
     let origin = cx.displays().into_iter().find(|d| name_screen(d).is_some_and(|n| n == placement.screen));
     let screen_same = origin.is_some();
     let Some(screen) = origin.or_else(|| cx.primary_display()) else { return normal };
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(placement.area(screen.bounds().size, screen_same))),
+        window_bounds: Some(WindowBounds::Windowed(placement.area(screen.bounds(), screen_same))),
         display_id: Some(screen.id()),
         ..normal
     }
@@ -110,10 +117,15 @@ impl AppWindow {
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, Placement, file, fs, px, size};
+    use super::{Bounds, Config, Placement, file, fs, point, px, size};
 
     fn at(x: f32, y: f32, width: f32, height: f32, screen: (f32, f32), same: bool) -> [f32; 4] {
-        let b = Placement { screen: "a".into(), x, y, width, height }.area(size(px(screen.0), px(screen.1)), same);
+        at_on(x, y, width, height, (0., 0.), screen, same)
+    }
+
+    fn at_on(x: f32, y: f32, width: f32, height: f32, origin: (f32, f32), screen: (f32, f32), same: bool) -> [f32; 4] {
+        let screen = Bounds::new(point(px(origin.0), px(origin.1)), size(px(screen.0), px(screen.1)));
+        let b = Placement { screen: "a".into(), x, y, width, height }.area(screen, same);
         [b.origin.x, b.origin.y, b.size.width, b.size.height].map(f32::from)
     }
 
@@ -137,6 +149,17 @@ mod tests {
         assert_eq!(at(100., 60., 1000., 700., screen, false), [220., 100., 1000., 700.]);
         assert_eq!(at(100., 60., 2400., 1300., screen, false), [0., 40., 1440., 820.]);
         assert_eq!(at(100., 60., 10., f32::NAN, screen, false)[2], 800.);
+        assert_eq!(at_on(-1748., 174., 900., 540., (-1920., 26.), (1920., 1080.), true), [-1748., 174., 900., 540.]);
+        assert_eq!(at_on(100., 60., 900., 540., (-1920., 26.), (1920., 1080.), true), [-1410., 296., 900., 540.]);
+    }
+
+    #[test]
+    fn fallback_size_is_treated_as_unset() {
+        let placed = |width, height| Placement { screen: "a".into(), x: 10., y: 20., width, height }.fallback();
+        assert!(placed(1532., 862.));
+        assert!(placed(1536., 864.));
+        assert!(!placed(900., 540.));
+        assert!(!placed(1100., 700.));
     }
 
     #[test]

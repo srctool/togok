@@ -46,6 +46,10 @@ fn less_visible(up: f32, via: f32) -> f32 {
 }
 
 impl Scroll {
+    pub(super) fn viewport(&self) -> Bounds<Pixels> {
+        self.handle.bounds()
+    }
+
     pub(super) fn to_row(&self, index: usize) {
         self.handle.scroll_to_item(index);
     }

@@ -92,7 +92,62 @@ pub fn relocate(items: &[Item], cfg: &Config) -> io::Result<Outcome> {
 
 
 pub fn detach(name: &str, items: &[Item], cfg: &Config) -> io::Result<Outcome> {
-    move_(items, cfg, Kind::Uninstall, &vec![format!("{name} (app)"); items.len()])
+    #[cfg(windows)]
+    let app = items.iter().find(|i| apps::bundle_valid(&i.path, cfg)).map(|i| i.path.clone());
+    #[cfg(windows)]
+    let verified = if let Some(path) = &app {
+        Some(apps::discover(cfg).installed.into_iter()
+            .find(|a| &a.path == path && !a.unverified && a.key.is_none() && a.name == name)
+            .ok_or_else(|| io::Error::other("The installation changed. Refresh the app list."))?)
+    } else { None };
+    let outcome = move_(items, cfg, Kind::Uninstall, &vec![format!("{name} (app)"); items.len()])?;
+    #[cfg(windows)]
+    let mut outcome = outcome;
+    #[cfg(windows)]
+    if let Some(entry) = verified
+        && outcome.move_.iter().any(|m| m.origin == entry.path)
+    {
+        stash_registry(cfg, &mut outcome, &[entry]);
+    }
+    Ok(outcome)
+}
+
+#[cfg(not(windows))]
+pub fn stash_registry(_: &Config, _: &mut Outcome, _: &[apps::AppEntry]) {}
+
+#[cfg(windows)]
+pub fn stash_registry(cfg: &Config, outcome: &mut Outcome, apps: &[apps::AppEntry]) {
+    let snapshot = crate::registry::snapshot();
+    let mut keys = Vec::new();
+    for app in apps.iter().filter(|a| !a.unverified && a.key.is_none() && matches!(a.path.try_exists(), Ok(false))) {
+        for key in snapshot.keys(&app.path) {
+            if app.registry.contains(&key.label()) && !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    if keys.is_empty() {
+        return;
+    }
+    if outcome.session.is_none() {
+        let root = cfg.quarantine();
+        let session = root.join(chrono::Local::now().format("%Y%m%d-%H%M%S-%6f").to_string());
+        if sys::create_private_dir(&root, true).is_err() || sys::create_private_dir(&session, false).is_err() {
+            outcome.skipped.extend(keys.iter().map(|k| (registry_item(k), t!("Windows could not save this registry entry"))));
+            return;
+        }
+        let _ = write_manifest(&session, &[]);
+        outcome.session = Some(session);
+    }
+    let Some(session) = outcome.session.clone() else { return };
+    for (label, reason) in crate::registry::stash(&session, &keys) {
+        outcome.skipped.push((Item::new(Category::App, PathBuf::from(label), crate::rules::Level::Review, reason.clone()), reason));
+    }
+}
+
+#[cfg(windows)]
+fn registry_item(key: &crate::registry::Entry) -> Item {
+    Item::new(Category::App, PathBuf::from(key.label()), crate::rules::Level::Review, t!("uninstall entry"))
 }
 
 
@@ -116,16 +171,12 @@ fn move_(items: &[Item], cfg: &Config, action: Kind, label: &[String]) -> io::Re
     let session = root.join(chrono::Local::now().format("%Y%m%d-%H%M%S-%6f").to_string());
     sys::create_private_dir(&root, true)?;
     sys::create_private_dir(&session, false)?;
-    let volume = sys::device(&session, &fs::metadata(&session)?);
     let (mut move_, mut skipped) = (Vec::new(), Vec::new());
     for (n, i) in items.iter().enumerate() {
         if bundle_previously && !skipped.is_empty() && move_.is_empty() {
             break;
         }
-        let mut reject = safety::reason_reject(i, cfg);
-        if reject.is_none() && !fs::symlink_metadata(&i.path).is_ok_and(|m| sys::device(&i.path, &m) == volume) {
-            reject = Some(t!("on another volume"));
-        }
+        let reject = safety::reason_reject(i, cfg);
         if let Some(s) = reject {
             skipped.push((i.clone(), s));
             continue;
@@ -148,20 +199,21 @@ fn move_(items: &[Item], cfg: &Config, action: Kind, label: &[String]) -> io::Re
             at_risk: i.at_risk,
         });
         write_manifest(&session, &move_)?; 
-        if let Err(e) = fs::rename(&i.path, &target) {
+        if let Err(e) = move_path(&i.path, &target) {
             move_.pop();
             write_manifest(&session, &move_)?;
             fs::remove_dir(&container)?;
             let at_container = at_inside(&i.path, &cfg.home.join("Library/Containers"));
             let reason = if e.kind() == io::ErrorKind::PermissionDenied && at_container {
-                t!("protected by macOS; delete it yourself in Finder")
+                sys::protected_app_data()
             } else if e.kind() == io::ErrorKind::PermissionDenied && apps::bundle_valid(&i.path, cfg) {
-                t!("blocked by macOS; allow {0} in System Settings > Privacy & Security > App Management, then try again", crate::channel::NAME)
+                sys::app_move_blocked()
             } else {
                 e.to_string().into()
             };
             skipped.push((i.clone(), reason));
         } else if let Some(c) = move_.last() {
+            sys::adopt_stash(&c.quarantine);
             history.record(c, cfg)?;
         }
     }
@@ -175,6 +227,51 @@ fn move_(items: &[Item], cfg: &Config, action: Kind, label: &[String]) -> io::Re
 
 fn ignore_not_exists(e: io::Error) -> io::Result<()> {
     if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) }
+}
+
+fn cross_volume(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::CrossesDevices || matches!(error.raw_os_error(), Some(17 | 18))
+}
+
+fn move_path(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(error) if cross_volume(&error) => {
+            copy_tree(from, to)?;
+            if let Err(error) = remove_tree(from) {
+                let _ = remove_tree(to);
+                return Err(error);
+            }
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(from)?;
+    if meta.file_type().is_symlink() {
+        return Err(io::Error::other("symlink"));
+    }
+    if meta.is_dir() {
+        fs::create_dir(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        fs::copy(from, to).map(|_| ())
+    }
+}
+
+fn remove_tree(path: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if meta.is_dir() && !meta.file_type().is_symlink() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
 }
 
 
@@ -230,6 +327,24 @@ fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
     sys::rename_exclusive(from, to)
 }
 
+fn restore_move(from: &Path, to: &Path) -> io::Result<()> {
+    match rename_exclusive(from, to) {
+        Ok(()) => Ok(()),
+        Err(error) if cross_volume(&error) => {
+            if to.exists() {
+                return Err(io::Error::new(io::ErrorKind::AlreadyExists, "destination exists"));
+            }
+            copy_tree(from, to)?;
+            if let Err(error) = remove_tree(from) {
+                let _ = remove_tree(to);
+                return Err(error);
+            }
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
 fn move_back(c: &Content, mode: &RestoreMode, cfg: &Config) -> io::Result<PathBuf> {
     let target = mode.destination(&c.origin);
     let invalid = || io::Error::new(io::ErrorKind::InvalidInput, t!("Invalid restore destination.").to_string());
@@ -249,7 +364,7 @@ fn move_back(c: &Content, mode: &RestoreMode, cfg: &Config) -> io::Result<PathBu
     }
     let mut candidate = target.clone();
     for n in 1..=10000 {
-        match rename_exclusive(&c.quarantine, &candidate) {
+        match restore_move(&c.quarantine, &candidate) {
             Ok(()) => return Ok(candidate),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists && *mode != RestoreMode::Skip => {
                 let mut file = target.file_stem().ok_or_else(invalid)?.to_owned();
@@ -308,14 +423,32 @@ pub(crate) fn restore_with(session: &Path, only: Option<&[PathBuf]>, cfg: &Confi
         leftover.push(c);
     }
     if leftover.is_empty() {
+        #[cfg(windows)]
+        if crate::registry::folder(session).is_dir()
+            && let Err(e) = crate::registry::restore(session)
+        {
+            via.push((crate::registry::folder(session), e.to_string().into()));
+            write_manifest(session, &leftover)?;
+            return recorded.map(|_| (recover, via));
+        }
         discard_session(session)?;
     } else {
+        #[cfg(windows)]
+        if recover.iter().any(|c| c.reason == t!("the app itself").to_string() || apps::bundle_valid(&c.origin, cfg))
+            && let Err(e) = crate::registry::restore(session)
+        {
+            via.push((crate::registry::folder(session), e.to_string().into()));
+        }
         write_manifest(session, &leftover)?;
     }
     recorded.map(|_| (recover, via))
 }
 
 fn discard_session(session: &Path) -> io::Result<()> {
+    let registry = crate::registry::folder(session);
+    if registry.is_dir() {
+        fs::remove_dir_all(&registry)?;
+    }
     for container in crate::leftovers::subfolder(session) {
         fs::remove_dir(container)?;
     }

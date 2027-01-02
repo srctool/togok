@@ -31,6 +31,8 @@ impl AppWindow {
         let outcome = k.outcome.as_ref().filter(|(j, _)| self.done && *j == Job::Clean).map(|(_, h)| h.clone());
         let row = self.row_cluster(p, &k, cx);
         let info: u64 = k.items.values().filter(|i| i.category == Category::Note).map(|i| i.size).sum();
+        let limited = k.items.values().any(|i| i.locked && !i.ignored);
+        let took = k.scan_took;
         drop(k);
         let ignore = self.hub.cfg.except.list().len();
         let light = p.text;
@@ -60,8 +62,29 @@ impl AppWindow {
                 OutcomeScan::Limited | OutcomeScan::Found => below.child(t!("Stash is reversible. Only deletion frees disk space.").to_string()),
             },
         };
+        let below = below.when_some(took.filter(|_| !busy && (already || status == OutcomeScan::Failed)), |d, took| {
+            let text = if status == OutcomeScan::Failed {
+                t!("Scan stopped after {0}", duration_ui(took))
+            } else {
+                t!("Scan finished in {0}", duration_ui(took))
+            };
+            d.child(div().id("scan-duration").debug_selector(|| "scan-duration".into()).child(text.to_string()))
+        });
 
-        div().flex_1().min_h_0().flex().items_center().gap_8().px_6().pb_5()
+        let os = crate::sys::os_name();
+        let access = if limited {
+            t!("Limited access")
+        } else if crate::sys::privileged() {
+            t!("Administrator")
+        } else {
+            t!("Standard user")
+        };
+        div().flex_1().min_h_0().flex().flex_col().px_6().pb_5()
+            .child(div().flex_none().flex().items_center().gap_2().pb_2().note().text_color(p.dim)
+                .child(t!("{0} · {1}", os, access).to_string()))
+            .child(self.filter_junk_row(p, cx))
+            .children(self.selection_bar(p, cx))
+            .child(div().flex_1().min_h_0().flex().items_center().gap_8()
             .child(div().id("result-main").flex_none().w(px(225.)).max_h_full().overflow_y_scroll().flex().flex_col().items_center().gap_4().child(self.ring(p, status)).child(below))
             .child(
                 self.scroll.wrap(p, div().id("list").flex().flex_col().gap_1()
@@ -81,8 +104,34 @@ impl AppWindow {
                     .when(ignore > 0, |d| {
                         let text = if ignore == 1 { t!("1 excluded") } else { t!("{0} excluded", ignore) };
                         d.child(link("abai", text).on_click(cx.listener(|s, _, _, cx| s.open(Screen::Settings, cx))))
+                    })
+                    .when(self.filter_junk == JunkFilter::Bloat, |d| {
+                        d.child(link("bloat", t!("Open storage bloat notes")).on_click(cx.listener(|s, _, _, cx| s.open(Screen::Info, cx))))
                     })).flex_1().min_w_0().max_h_full(),
-            )
+            ))
+    }
+
+    fn filter_junk_row(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let mut row = div().flex_none().flex().flex_wrap().gap_1().pb_2();
+        for (n, filter) in JunkFilter::ALL.into_iter().enumerate() {
+            let active = self.filter_junk == filter;
+            row = row.child(
+                div().id(("junk-filter", n)).px_2().py_1().rounded_md().text_size(px(12.))
+                    .cursor_pointer().tab_index(0)
+                    .when(active, |d| d.bg(p.highlight).font_weight(FontWeight::MEDIUM))
+                    .text_color(if active { p.text } else { p.dim })
+                    .hover({
+                        let highlight = p.highlight;
+                        move |s| s.bg(highlight)
+                    })
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.filter_junk = filter;
+                        cx.notify();
+                    }))
+                    .child(filter.title().to_string()),
+            );
+        }
+        row
     }
 
     pub(in crate::ui) fn bar_main(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
@@ -200,6 +249,9 @@ impl AppWindow {
         let composition = k.job.is_none() && !(self.done && matches!(&k.outcome, Some((Job::Clean, h)) if h.count > 0));
         let mut outcome = Vec::new();
         for (g, cluster) in CLUSTER.iter().enumerate() {
+            if !self.filter_junk.shows(g) {
+                continue;
+            }
             let at_cluster = || k.items.iter().filter(move |(_, i)| self::cluster(i) == Some(g));
             let content: Vec<(&Id, &Item)> = at_cluster().filter(|(_, i)| i.can()).collect();
             let used = at_cluster().filter(|(_, i)| i.used.is_some()).count();

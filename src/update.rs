@@ -9,7 +9,7 @@ use serde::Deserialize;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 pub(crate) const REPO: &str = "srctool/togok";
@@ -222,7 +222,7 @@ impl Source {
 
     fn take(&self, url: &str, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<(), Text> {
         let failed = || t!("the download did not finish");
-        let mut child = Command::new(curl_bin())
+        let mut child = crate::sys::command(curl_bin())
             .args(self.options_curl())
             .args(["-f", "--speed-limit", "500", "--speed-time", "30", "--max-filesize", &LARGEST.to_string(), "-o"])
             .arg(to)

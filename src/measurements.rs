@@ -58,7 +58,7 @@ impl Summary {
                 if let Some(project) = &i.project {
                     *out.projects.entry(project.clone()).or_default() += i.size;
                 }
-            } else if matches!(i.category, Category::Cache | Category::Junk | Category::Android | Category::Xcode) {
+            } else if matches!(i.category, Category::Cache | Category::Junk | Category::System | Category::Android | Category::Xcode) {
                 out.caches.insert(i.path.clone(), i.size);
             }
         }

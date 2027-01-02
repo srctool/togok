@@ -6,7 +6,7 @@ use crate::{language::Text, t};
 use std::fs;
 use crate::sys;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Method {
@@ -71,7 +71,7 @@ pub(crate) struct Review {
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<Output, Text> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::sys::command("git");
     for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"] {
         cmd.env_remove(name);
     }

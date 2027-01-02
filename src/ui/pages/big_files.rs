@@ -3,13 +3,21 @@ use super::*;
 
 impl AppWindow {
     pub(in crate::ui) fn big(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
-        let finding = matches!(self.hub.view().big, Searching::Running { .. });
+        let (finding, took) = {
+            let k = self.hub.view();
+            (matches!(k.big, Searching::Running { .. }), k.big_took)
+        };
         let exists = !self.at_big.is_empty();
         let limit = self.hub.cfg.settings.min_big_mb();
         let desc = if finding {
             self.progress(p, "searching", t!("Looking for files of {0} MB or more…", limit.to_string()))
         } else {
-            div().child(t!("Files of {0} MB or more in your home folder. Selecting a folder moves all its contents.", limit.to_string()).to_string())
+            let mut text = t!("Files of {0} MB or more in your home folder. Selecting a folder moves all its contents.", limit.to_string()).to_string();
+            if let Some(took) = took {
+                text.push_str(" · ");
+                text.push_str(&t!("Search finished in {0}", duration_ui(took)).to_string());
+            }
+            div().child(div().id("big-duration").debug_selector(|| "big-duration".into()).child(text))
         };
         div().flex().flex_col()
             .child(

@@ -46,8 +46,16 @@ pub struct Item {
 
 impl Item {
     pub fn new(category: Category, path: PathBuf, level: Level, reason: impl Into<Text>) -> Self {
-        let last = date_change(&path);
-        Self { category, folder: path.is_dir(), path, level, reason: reason.into(), size: 0, last, process: vec![], kind: String::new(), project: None, dependency: false, impact: Impact::default(), activity: 0, at_risk: false, ignored: false, used: None, locked: false }
+        Self { category, folder: false, path, level, reason: reason.into(), size: 0, last: String::new(), process: vec![], kind: String::new(), project: None, dependency: false, impact: Impact::default(), activity: 0, at_risk: false, ignored: false, used: None, locked: false }
+    }
+
+    pub fn stamp(&mut self) {
+        if self.last.is_empty() && self.category != Category::Project {
+            self.last = date_change(&self.path);
+        }
+        if !self.folder {
+            self.folder = self.path.is_dir();
+        }
     }
 
     
@@ -161,6 +169,10 @@ impl Activity {
         if let Some(ts) = latest { self.0.push((folder.to_path_buf(), ts)); }
     }
 
+    fn absorb(&mut self, other: Activity) {
+        self.0.extend(other.0);
+    }
+
     fn merge(self, items: &mut [Item]) {
         let mut time = HashMap::<PathBuf, i64>::new();
         for i in items.iter() {
@@ -185,40 +197,67 @@ impl Activity {
 }
 
 
-fn find_dev(cfg: &Config, mut activity: Option<&mut Activity>) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let (mut artifact, mut repo, project) = (Vec::new(), Vec::new(), cfg.project.current());
-    for root in project.root_scan() {
-        walk(root, |root, dirs, files| {
-            if project.protected.iter().any(|l| at_inside(root, l)) || cfg.except.loading(root) {
-                return vec![];
+fn search_inside(cfg: &Config, name: &str) -> bool {
+    cfg.rule.artifact.iter().any(|a| a.name == name && a.search)
+}
+
+fn collect_dev(
+    cfg: &Config,
+    project: &crate::projects::List,
+    root: &Path,
+    artifact: &mut Vec<PathBuf>,
+    repo: &mut Vec<PathBuf>,
+    activity: &mut Option<Activity>,
+    pending_search: &mut Vec<PathBuf>,
+) {
+    walk(root, |root, dirs, files| {
+        if project.protected.iter().any(|l| at_inside(root, l)) || cfg.except.loading(root) {
+            return vec![];
+        }
+        if let Some(a) = activity { a.record(root, &files); }
+        if dirs.iter().chain(files.iter()).any(|x| x == ".git") {
+            repo.push(root.to_path_buf());
+        }
+        let mut continue_ = Vec::new();
+        for d in dirs {
+            if d == ".git" {
+                continue;
             }
-            if let Some(a) = &mut activity { a.record(root, files); }
-            if dirs.iter().chain(files).any(|x| x == ".git") {
-                repo.push(root.to_path_buf());
-            }
-            let mut continue_ = Vec::new();
-            for d in dirs {
-                if d == ".git" {
+            if cfg.rule.name_artifact(&d) {
+                let p = root.join(&d);
+                if project.loading_root(&p) {
+                    continue_.push(d);
                     continue;
                 }
-                if cfg.rule.name_artifact(&d) {
-                    let p = root.join(&d);
-                    
-                    if project.loading_root(&p) {
-                        continue_.push(d);
-                        continue;
-                    }
-                    let search = cfg.rule.artifact.iter().any(|a| a.name == d && a.search);
-                    
-                    if !search || value_artifact(&p, cfg).is_some() {
-                        artifact.push(p);
-                        continue;
-                    }
+                artifact.push(p.clone());
+                if search_inside(cfg, &d) {
+                    pending_search.push(p);
                 }
-                continue_.push(d);
+                continue;
             }
-            continue_
-        });
+            continue_.push(d);
+        }
+        continue_
+    });
+}
+
+fn find_dev(cfg: &Config, activity: Option<&mut Activity>) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let (mut artifact, mut repo, project) = (Vec::new(), Vec::new(), cfg.project.current());
+    let mut pending_search = Vec::new();
+    let mut seen_search = HashSet::new();
+    let mut local = activity.as_ref().map(|_| Activity::default());
+    for root in project.root_scan() {
+        collect_dev(cfg, &project, root, &mut artifact, &mut repo, &mut local, &mut pending_search);
+    }
+    while !pending_search.is_empty() {
+        let batch: Vec<PathBuf> = pending_search.drain(..).filter(|p| seen_search.insert(p.clone())).collect();
+        let rejected: Vec<PathBuf> = parallel(batch, |p| value_artifact(&p, cfg).is_none().then_some(p)).into_iter().flatten().collect();
+        for root in rejected {
+            collect_dev(cfg, &project, &root, &mut artifact, &mut repo, &mut local, &mut pending_search);
+        }
+    }
+    if let (Some(dst), Some(src)) = (activity, local) {
+        dst.absorb(src);
     }
     (artifact, repo)
 }
@@ -422,7 +461,12 @@ fn scan_location(cfg: &Config, category: Category, owner: &AllOwner) -> Vec<Item
             collapsed.extend(not_allowed);
         }
         for p in matches {
-            if !fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) || forbidden(&cfg.home, &p).is_some() || !already.insert(p.clone()) {
+            let Ok(meta) = fs::symlink_metadata(&p) else { continue };
+            let allowed = meta.is_dir() || (category == Category::System && meta.is_file());
+            if meta.file_type().is_symlink() || !allowed || !already.insert(p.clone()) {
+                continue;
+            }
+            if forbidden(&cfg.home, &p).is_some() && !crate::system::location_valid(&p, cfg) {
                 continue;
             }
             if !l.process.is_empty() && not_readable(&p) {
@@ -460,7 +504,9 @@ fn scan_location(cfg: &Config, category: Category, owner: &AllOwner) -> Vec<Item
             }
             
             let process = if l.process.is_empty() { owned.map(|m| apps::pattern_process(&m.app)).into_iter().collect() } else { l.process.clone() };
-            items.push((Item::new(category, p, l.level, reason).with_process(&process).typed(&l.kind).impactful(impact), l.days));
+            let mut item = Item::new(category, p, l.level, reason).with_process(&process).typed(&l.kind).impactful(impact);
+            item.folder = meta.is_dir();
+            items.push((item, l.days));
         }
     }
     let measured = parallel(items, |(mut i, days)| {
@@ -543,6 +589,7 @@ pub fn scan_all(cfg: &Config, category: &[Category], min_mb: u64, message: &dyn 
         }
     }
     let owner: AllOwner = LazyCell::new(Box::new(|| apps::owner_data(cfg)));
+    let system_items = (request(Category::Note) || request(Category::System)).then(|| crate::system::scan(cfg));
     for k in Category::ALL {
         if !request(k) || matches!(k, Category::Dev | Category::Project) {
             continue;
@@ -551,12 +598,28 @@ pub fn scan_all(cfg: &Config, category: &[Category], min_mb: u64, message: &dyn 
         items.extend(match k {
             Category::Active => scan_active(cfg, &mut activity),
             Category::Leftover => scan_leftover(cfg, &leftovers::AppInstalled::new(&cfg.folder_app)),
-            Category::Note => scan_note(cfg),
+            Category::Note => {
+                let mut notes = scan_note(cfg);
+                if let Some(found) = &system_items {
+                    notes.extend(found.iter().filter(|i| i.category == Category::Note).cloned());
+                }
+                notes
+            }
+            Category::System => {
+                let mut system = scan_location(cfg, k, &owner);
+                if let Some(found) = &system_items {
+                    system.extend(found.iter().filter(|i| i.category == Category::System).cloned());
+                }
+                system
+            }
             _ => scan_location(cfg, k, &owner),
         });
     }
     activity.merge(&mut items);
-    items.retain(|i| i.ignored || i.locked || i.size >= min_mb * MB || i.category == Category::Leftover);
+    let mut seen = HashSet::new();
+    items.retain(|i| seen.insert(i.path.clone()));
+    items.retain(|i| i.ignored || i.locked || i.size >= min_mb * MB || matches!(i.category, Category::Leftover | Category::System));
+    items.iter_mut().for_each(Item::stamp);
     mark_used(&mut items, cfg);
     items.sort_by(|a, b| a.category.cmp(&b.category).then(b.size.cmp(&a.size)));
     items

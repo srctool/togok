@@ -59,8 +59,10 @@ impl AppWindow {
                 .child(components::button(p, id, t!("System Settings…"), active).debug_selector(move || id.into())
                     .when(active, |b| b.on_click(cx.listener(move |s, _, _, cx| s.open_permission(permission, cx)))))
         };
+        let access = if crate::sys::privileged() { t!("Administrator") } else { t!("Standard user") };
         div().flex().flex_col().gap_3().px_3()
-            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t!("macOS permissions").to_string()))
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t!("{0} permissions", crate::sys::os_name()).to_string()))
+            .child(div().note().text_color(p.dim).child(t!("{0} · {1}", crate::sys::os_name(), access).to_string()))
             .child(row(Permission::Disk, t!("Full Disk Access"), disk,
                 t!("Lets {0} scan protected app folders. Without it, blocked folders are skipped. Returning starts a scan.", crate::channel::NAME), limited))
             .child(row(Permission::Finder, t!("Automation → Finder"), finder,

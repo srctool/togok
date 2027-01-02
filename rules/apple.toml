@@ -50,3 +50,21 @@ path = "~/Library/Caches/CocoaPods"
 level = "safe"
 reason = "CocoaPods cache"
 impact = ["download"]
+
+[[location]]
+path = "~/Library/Developer/CoreSimulator/Caches"
+category = "system"
+level = "review"
+reason = "iOS Simulator cache, rebuilt when the simulator needs it"
+
+[[location]]
+path = "~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads"
+category = "system"
+level = "review"
+reason = "Mail downloads, only needed if you still want those attachments"
+
+[[location]]
+path = "~/Library/Logs/*"
+category = "system"
+level = "review"
+reason = "app or system log, only needed to look into a problem"

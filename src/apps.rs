@@ -4,7 +4,7 @@
 
 
 use crate::language::Text;
-use crate::leftovers::{Method, ContentRoot, LeftoverRoot, COMMON, bundle_at, info_bundle, norm, command_with_location, subfolder, target_plist};
+use crate::leftovers::{Method, ContentRoot, LeftoverRoot, COMMON, bundle_at, info_bundle, norm, subfolder, target_plist};
 use crate::rules::{Config, Category, Level};
 use crate::safety;
 use crate::scan::Item;
@@ -15,6 +15,15 @@ use std::fs;
 use crate::sys;
 use std::path::{Path, PathBuf};
 
+mod discovery;
+mod session;
+#[cfg(windows)]
+mod shortcuts;
+mod work;
+pub(crate) use discovery::{Discovery, discover, timing};
+use session::CanonicalPathCache;
+pub(crate) use session::{Inputs, inventory};
+pub(crate) use work::Priority;
 
 pub(crate) const NEW_DAYS: i64 = 14;
 pub(crate) const PREFERENCES: &str = "Library/Preferences";
@@ -24,9 +33,18 @@ const EXTRA: [&str; 2] = ["Library/Saved Application State", "Library/Applicatio
 
 pub(crate) const WITH_NAME: [&str; 3] = ["Library/Application Support", "Library/Caches", "Library/Logs"];
 
+const WITH_NAME_WIN: [&str; 3] = ["AppData/Roaming", "AppData/Local", "AppData/LocalLow"];
+
 #[derive(Clone, Debug, Default)]
 pub struct AppEntry {
     pub name: String,
+    pub version: String,
+    pub publisher: String,
+    pub install_date: String,
+    pub estimated: Option<u64>,
+    pub registered: Option<String>,
+    pub display_icon: Option<PathBuf>,
+    pub unverified: bool,
     pub path: PathBuf,
     pub id: String,
     
@@ -40,6 +58,8 @@ pub struct AppEntry {
     pub withheld: Vec<(PathBuf, Text)>,
     
     pub root: Vec<LeftoverRoot>,
+
+    pub registry: Vec<String>,
     
     pub key: Option<Text>,
     pub note: Option<Text>,
@@ -49,10 +69,16 @@ pub struct AppEntry {
     
     pub leftover: bool,
     
+    pub owner_locked: bool,
+
     pub icon: Option<std::sync::Arc<Vec<u8>>>,
 }
 
 impl AppEntry {
+    pub fn display_size(&self) -> Option<u64> {
+        if self.measured && !self.unverified { Some(self.total()) } else { self.estimated }
+    }
+
     pub fn total(&self) -> u64 {
         self.size + self.data.iter().map(|d| d.1).sum::<u64>() + self.size_root()
     }
@@ -72,12 +98,12 @@ impl AppEntry {
 
     
     pub fn can_settled(&self) -> bool {
-        !self.data.is_empty() || !self.review.is_empty() || self.needs_root()
+        !self.data.is_empty() || !self.review.is_empty() || self.needs_root() || !self.registry.is_empty()
     }
 
     
     pub fn clean(&self) -> bool {
-        self.data.is_empty() && self.review.is_empty() && self.withheld.is_empty() && self.root.is_empty()
+        self.data.is_empty() && self.review.is_empty() && self.withheld.is_empty() && self.root.is_empty() && self.registry.is_empty()
     }
 
     
@@ -101,18 +127,19 @@ impl AppEntry {
     }
 
     pub fn measure(&mut self) {
-        self.size = if self.leftover { 0 } else { measure(&self.path).0 };
+        if self.unverified { return; }
+        self.size = if self.leftover { 0 } else { measure_app(&self.path).0 };
         
         let (readable, locked) = std::mem::take(&mut self.data).into_iter().partition(|d| !d.0.is_dir() || fs::read_dir(&d.0).is_ok());
         self.data = readable;
-        self.withheld.extend(locked.into_iter().map(|d: (PathBuf, u64)| (d.0, t!("protected by macOS; remove it in Finder"))));
+        self.withheld.extend(locked.into_iter().map(|d: (PathBuf, u64)| (d.0, sys::locked_app_data())));
         let mut latest = 0;
         for d in &mut self.data {
-            let (u, m) = measure(&d.0);
+            let (u, m) = measure_app(&d.0);
             (d.1, latest) = (u, latest.max(m));
         }
         for d in &mut self.review {
-            let (u, m) = measure(&d.0);
+            let (u, m) = measure_app(&d.0);
             (d.1, latest) = (u, latest.max(m));
         }
         self.review.sort_by_key(|d| std::cmp::Reverse(d.1));
@@ -129,11 +156,13 @@ impl AppEntry {
 
     
     pub fn items(&self) -> Vec<Item> {
+        if self.unverified { return vec![]; }
         let exists = |p: &Path| fs::symlink_metadata(p).is_ok();
         let create = |p: &Path, size: u64, reason: Text| {
             let mut i = Item::new(Category::App, p.to_path_buf(), Level::Review, reason);
             i.size = size;
             i.process = vec![pattern_process(&self.path)];
+            i.stamp();
             i
         };
         let mut v = Vec::new();
@@ -150,6 +179,7 @@ impl AppEntry {
 
     
     pub fn cache_items(&self, cfg: &Config) -> Vec<Item> {
+        if self.unverified { return vec![]; }
         let root = [cfg.home.join("Library/Caches"), cfg.home.join("Library/Logs")];
         let exists = |p: &Path| fs::symlink_metadata(p).is_ok();
         self.data
@@ -159,6 +189,7 @@ impl AppEntry {
                 let mut i = Item::new(Category::App, p.clone(), Level::Review, t!("app cache"));
                 i.size = *u;
                 i.process = vec![pattern_process(&self.path)];
+                i.stamp();
                 i
             })
             .collect()
@@ -197,6 +228,16 @@ pub fn kind(p: &Path, cfg: &Config) -> Text {
         t!("Application Scripts")
     } else if at("Library/WebKit") || at("Library/HTTPStorages") {
         t!("Web data")
+    } else if cfg!(windows) && launcher_valid(p, cfg) {
+        t!("Shortcuts")
+    } else if cfg!(windows) && at("AppData/Roaming") {
+        t!("Roaming")
+    } else if cfg!(windows) && at("AppData/Local") {
+        t!("Local")
+    } else if cfg!(windows) && at("AppData/LocalLow") {
+        t!("LocalLow")
+    } else if program_data_valid(p, cfg) {
+        t!("Program data")
     } else if p.parent() == Some(&cfg.home) {
         
         Text::from(name(p).trim_start_matches('.'))
@@ -215,8 +256,9 @@ pub fn bundle_valid(p: &Path, cfg: &Config) -> bool {
     }
     cfg!(windows)
         && p.is_dir()
-        && (at(p.parent()) || at(p.parent().and_then(Path::parent)))
         && info_bundle(p).is_some_and(|i| !id_protected(&i.0))
+        && ((at(p.parent()) || at(p.parent().and_then(Path::parent)))
+            || crate::registry::owns_location(p))
 }
 
 
@@ -232,6 +274,9 @@ pub fn preferences_valid(p: &Path, cfg: &Config) -> bool {
 
 pub(crate) fn held(p: &Path, cfg: &Config) -> Option<Text> {
     cfg.except.reason(p).or_else(|| {
+        if launcher_valid(p, cfg) {
+            return None;
+        }
         let s = safety::forbidden(&cfg.home, p).filter(|_| !preferences_valid(p, cfg))?;
         Some(Text::key(s, vec![]))
     })
@@ -244,6 +289,9 @@ pub fn data_valid(p: &Path, cfg: &Config) -> bool {
     (crate::leftovers::location_valid(p, cfg) && (p.parent() != Some(&cfg.home) || p.is_dir()))
         || EXTRA.iter().any(|t| p.parent() == Some(&cfg.home.join(t)))
         || WITH_NAME.iter().any(|d| grandparent == Some(&cfg.home.join(d)))
+        || cfg!(windows) && WITH_NAME_WIN.iter().any(|d| grandparent == Some(&cfg.home.join(d)))
+        || program_data_valid(p, cfg)
+        || launcher_valid(p, cfg)
         || cfg.rule.app.iter().flat_map(|a| &a.data).any(|d| cfg.find(d).iter().any(|x| x == p))
 }
 
@@ -288,10 +336,10 @@ pub(crate) fn content(folder: &Path) -> Vec<PathBuf> {
 
 
 pub fn list(cfg: &Config) -> Vec<AppEntry> {
-    let mut outcome = matches(cfg, bundle(cfg));
-    outcome.sort_by_key(|a| a.name.to_lowercase());
-    outcome.iter_mut().for_each(|a| a.icon = icon(&a.path).map(Into::into));
-    complete(&mut outcome);
+    let mut outcome = inventory(cfg, false);
+    for a in &mut outcome {
+        a.icon = a.display_icon.as_deref().or((!a.unverified).then_some(&a.path)).and_then(icon).map(Into::into);
+    }
     outcome
 }
 
@@ -304,7 +352,7 @@ pub struct Owner {
 
 
 pub fn owner_data(cfg: &Config) -> Vec<Owner> {
-    let apps = matches(cfg, bundle(cfg));
+    let apps = inventory(cfg, false);
     let owned = |a: &AppEntry, data: PathBuf| Owner { data, name: a.name.clone(), app: a.path.clone() };
     let mut outcome: Vec<Owner> = apps.iter().flat_map(|a| a.data.iter().map(|d| owned(a, d.0.clone()))).collect();
     
@@ -326,10 +374,16 @@ pub fn cache_valid(p: &Path, cfg: &Config) -> bool {
 
 
 pub fn remaining(a: &AppEntry, cfg: &Config) -> AppEntry {
-    let mut all = bundle(cfg);
-    all.retain(|x| x.path != a.path);
-    all.push(AppEntry { data: vec![], withheld: vec![], review: vec![], reasons: BTreeMap::new(), ..a.clone() });
-    matches(cfg, all).pop().unwrap_or_default()
+    let mut scan = discover(cfg);
+    if let Some(current) = scan.installed.iter().find(|x| x.path == a.path) {
+        return current.clone();
+    }
+    let mut entry = AppEntry { data: vec![], withheld: vec![], review: vec![], reasons: BTreeMap::new(), registry: vec![], leftover: true, ..a.clone() };
+    #[cfg(windows)]
+    { entry.registry = scan.registry.keys(&a.path).iter().map(crate::registry::Entry::label).collect(); }
+    scan.installed.push(entry);
+    let inputs = Inputs::read(cfg, &scan);
+    matches(cfg, scan.installed, &inputs).pop().unwrap_or_default()
 }
 
 
@@ -339,11 +393,12 @@ pub(crate) fn holds_documents(p: &Path) -> bool {
     p.is_dir() && ["Documents", "Data/Documents", "Desktop", "Downloads"].iter().any(|d| p.join(d).is_dir())
 }
 
-fn bundle(cfg: &Config) -> Vec<AppEntry> {
+fn bundle(cfg: &Config, candidate: impl Fn(&Path) -> bool) -> Vec<AppEntry> {
     let mut apps = Vec::new();
     
     let program = std::env::current_exe().map(|p| real(&p)).unwrap_or_default();
     for p in cfg.folder_app.iter().filter(|f| !f.starts_with("/System")).flat_map(|f| bundle_at(f)) {
+        if !candidate(&p) { continue; }
         let Ok(meta) = fs::symlink_metadata(&p) else { continue };
         let Some((id, mut name_other)) = info_bundle(&p) else { continue };
         
@@ -353,21 +408,23 @@ fn bundle(cfg: &Config) -> Vec<AppEntry> {
         }
         let title = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         name_other.push(title.clone());
+        let owner_locked = cfg.except.reason(&p).is_none() && !sys::owned_by_me(&p, &meta);
         let key = if cfg.except.reason(&p).is_some() {
             Some(t!("Ignored, on your Exclude list. Remove it from the list in Settings to uninstall this app."))
         } else {
-            (!sys::owned_by_me(&p, &meta)).then(|| t!("Only {0} can remove this one. Move it to the Trash there, then come back here to stash its data.", sys::file_manager_name()))
+            owner_locked.then(|| t!("Only {0} can remove this one. Move it to the Trash there, then come back here to stash its data.", sys::file_manager_name()))
         };
         let aliases = name_other.iter().map(|n| norm(n)).filter(|n| n.len() >= 3).collect();
-        apps.push(AppEntry { name: title, path: p, id: id.to_lowercase(), aliases, key, ..Default::default() });
+        apps.push(AppEntry { name: title, path: p, id: id.to_lowercase(), aliases, key, owner_locked, ..Default::default() });
     }
     apps
 }
 
 
 
-pub(crate) fn named(cfg: &Config) -> Vec<(PathBuf, String)> {
+fn named(cfg: &Config, files: &BTreeMap<PathBuf, Vec<PathBuf>>) -> Vec<(PathBuf, String)> {
     let mut outcome = Vec::new();
+    let content = |dir: &Path| files.get(dir).cloned().unwrap_or_else(|| self::content(dir));
     for d in WITH_NAME {
         for p in content(&cfg.home.join(d)) {
             let n = name(&p);
@@ -383,7 +440,47 @@ pub(crate) fn named(cfg: &Config) -> Vec<(PathBuf, String)> {
             }
         }
     }
+    #[cfg(windows)]
+    for d in WITH_NAME_WIN {
+        for p in content(&cfg.home.join(d)) {
+            let n = name(&p);
+            if shared_windows_name(&n) || cfg.rule.leftover.not_leftover.iter().any(|x| x.eq_ignore_ascii_case(&n)) || safety::point_forbidden(&n) {
+                continue;
+            }
+            outcome.push((p, norm(&n)));
+        }
+    }
+    #[cfg(windows)]
+    if cfg.mac_pristine
+        && let Some(root) = std::env::var_os("ProgramData")
+    {
+        for p in content(Path::new(&root)) {
+            let n = name(&p);
+            if shared_windows_name(&n) || cfg.rule.leftover.not_leftover.iter().any(|x| x.eq_ignore_ascii_case(&n)) || safety::point_forbidden(&n) {
+                continue;
+            }
+            outcome.push((p, norm(&n)));
+        }
+    }
     outcome
+}
+
+fn shared_windows_name(n: &str) -> bool {
+    matches!(n.to_ascii_lowercase().as_str(), "microsoft" | "packages" | "temp" | "programs" | "package cache" | "ssh" | "chocolatey" | "nvidia" | "nvidia corporation" | "adobe" | "jetbrains" | "steam" | "steamapps")
+}
+
+pub fn program_data_valid(p: &Path, cfg: &Config) -> bool {
+    #[cfg(not(windows))]
+    {
+        let _ = (p, cfg);
+        false
+    }
+    #[cfg(windows)]
+    {
+        cfg.mac_pristine
+            && std::env::var_os("ProgramData").is_some_and(|root| p.parent() == Some(Path::new(&root)))
+            && !shared_windows_name(&name(p))
+    }
 }
 
 
@@ -397,7 +494,21 @@ fn process_crash(n: &str) -> Option<String> {
 }
 
 
-fn matches(cfg: &Config, mut apps: Vec<AppEntry>) -> Vec<AppEntry> {
+fn matches(cfg: &Config, mut apps: Vec<AppEntry>, inputs: &Inputs) -> Vec<AppEntry> {
+    let mut paths = CanonicalPathCache::default();
+    let mut aliases = rustc_hash::FxHashMap::<String, Vec<usize>>::default();
+    let mut roots = rustc_hash::FxHashSet::default();
+    let mut parents = rustc_hash::FxHashSet::default();
+    let folded = |p: &Path| p.to_string_lossy().replace('\\', "/").to_lowercase();
+    for (i, app) in apps.iter().enumerate().filter(|(_, a)| !a.unverified) {
+        let root = paths.get(&app.path);
+        roots.insert(folded(root));
+        parents.extend(root.ancestors().skip(1).map(folded));
+        for label in &app.aliases {
+            let owners = aliases.entry(label.clone()).or_default();
+            if owners.last() != Some(&i) { owners.push(i); }
+        }
+    }
 
     
     let mut claims: BTreeMap<PathBuf, Vec<(usize, Text, bool)>> = BTreeMap::new();
@@ -408,12 +519,13 @@ fn matches(cfg: &Config, mut apps: Vec<AppEntry>) -> Vec<AppEntry> {
         }
     };
     
-    for folder in folder_id(cfg) {
+    for (folder, files) in &inputs.files {
         let cluster = folder.ends_with("Group Containers");
-        for p in content(&folder) {
-            let full = name(&p);
+        for p in files {
+            let full = name(p);
             let n = if cluster { without_prefix_cluster(&full) } else { &full };
-            for (x, a) in apps.iter().enumerate() {
+            if !n.contains('.') { continue; }
+            for (x, a) in apps.iter().enumerate().filter(|(_, a)| !a.unverified && a.id.contains('.')) {
                 if matches_id(n, &a.id) {
                     claim(p.clone(), x, t!("named after the bundle ID"), true);
                 } else if matches_vendor(n, a) {
@@ -422,8 +534,10 @@ fn matches(cfg: &Config, mut apps: Vec<AppEntry>) -> Vec<AppEntry> {
             }
         }
     }
-    for (p, n) in named(cfg) {
-        apps.iter().enumerate().filter(|(_, a)| a.aliases.contains(&n)).for_each(|(x, _)| claim(p.clone(), x, t!("named after the app"), false));
+    for (p, n) in &inputs.named {
+        if let Some(owners) = aliases.get(n) {
+            for &x in owners { claim(p.clone(), x, t!("named after the app"), false); }
+        }
     }
     
     for vendor in WITH_NAME.iter().flat_map(|d| subfolder(&cfg.home.join(d))) {
@@ -446,21 +560,27 @@ fn matches(cfg: &Config, mut apps: Vec<AppEntry>) -> Vec<AppEntry> {
             }
         }
     }
+    #[cfg(windows)]
+    inputs.shortcuts.claim(&apps, &mut paths, &mut claim);
     for (x, a) in apps.iter().enumerate() {
         for d in cfg.rule.app.iter().filter(|d| d.id.eq_ignore_ascii_case(&a.id)).flat_map(|d| &d.data) {
             cfg.find(d).into_iter().for_each(|p| claim(p, x, t!("listed in config.toml"), true));
         }
     }
     
-    let command = command_with_location(cfg);
+    let command = &inputs.commands;
     let mut dot: Vec<PathBuf> = subfolder(&cfg.home).into_iter().filter(|p| name(p).starts_with('.')).collect();
     dot.extend(cfg.rule.leftover.command.iter().flat_map(|a| subfolder(&cfg.at(a))));
     let mut withheld: Vec<(usize, PathBuf, Text)> = Vec::new();
     for p in dot {
         let n = norm(&name(&p));
-        for (x, _) in apps.iter().enumerate().filter(|(_, a)| a.aliases.contains(&n)) {
+        for &x in aliases.get(&n).into_iter().flatten() {
             
-            let other = command.iter().any(|(k, pristine)| *k == n && !at_inside(pristine, &real(&apps[x].path)));
+            let other = command.iter().any(|(k, file)| {
+                if *k != n { return false; }
+                let command = paths.get(file).to_owned();
+                !at_inside(&command, paths.get(&apps[x].path))
+            });
             if other {
                 withheld.push((x, p.clone(), t!("also used by the {0} command", name(&p).trim_start_matches('.'))));
             } else {
@@ -469,9 +589,16 @@ fn matches(cfg: &Config, mut apps: Vec<AppEntry>) -> Vec<AppEntry> {
         }
     }
 
+    claims.retain(|path, owners| {
+        owners.retain(|(i, _, _)| !apps[*i].unverified);
+        let path = paths.get(path);
+        #[cfg(windows)]
+        if inputs.registry.reserved.contains(&crate::registry::fold(path)) { return false; }
+        !owners.is_empty() && !parents.contains(&folded(path)) && !path.ancestors().any(|p| roots.contains(&folded(p)))
+    });
     let title: Vec<String> = apps.iter().map(|a| a.name.clone()).collect();
     let prohibition = |p: &Path| held(p, cfg);
-    let join: Vec<&PathBuf> = claims.iter().filter(|(p, v)| v.len() == 1 && prohibition(p).is_none()).map(|x| x.0).collect();
+    let join: rustc_hash::FxHashSet<_> = claims.iter().filter(|(p, v)| v.len() == 1 && prohibition(p).is_none()).map(|x| folded(x.0)).collect();
     for (p, owner) in &claims {
         for (x, reason, strong) in owner {
             let shared: Vec<&str> = owner.iter().filter(|(y, _, _)| y != x).map(|(y, _, _)| title[*y].as_str()).collect();
@@ -479,11 +606,13 @@ fn matches(cfg: &Config, mut apps: Vec<AppEntry>) -> Vec<AppEntry> {
                 withheld.push((*x, p.clone(), t!("also used by {0}", shared.join(", "))));
             } else if let Some(s) = prohibition(p) {
                 withheld.push((*x, p.clone(), s));
-            } else if !join.iter().any(|q| *q != p && at_inside(p, q)) {
+            } else if !p.ancestors().skip(1).any(|q| join.contains(&folded(q))) {
                 
                 let reason = if holds_documents(p) { t!("may hold your documents") } else { reason.clone() };
                 
-                let canonical = WITH_NAME.iter().any(|d| p.starts_with(cfg.home.join(d)));
+                let canonical = WITH_NAME.iter().any(|d| p.starts_with(cfg.home.join(d)))
+                    || cfg!(windows) && WITH_NAME_WIN.iter().any(|d| p.starts_with(cfg.home.join(d)))
+                    || program_data_valid(p, cfg);
                 if !holds_documents(p) && (*strong || canonical) {
                     apps[*x].data.push((p.clone(), 0));
                     apps[*x].reasons.insert(p.clone(), reason);
@@ -498,7 +627,6 @@ fn matches(cfg: &Config, mut apps: Vec<AppEntry>) -> Vec<AppEntry> {
     }
     apps
 }
-
 
 fn complete(apps: &mut [AppEntry]) {
     if apps.is_empty() {
@@ -534,7 +662,68 @@ pub(crate) fn folder_id(cfg: &Config) -> Vec<PathBuf> {
 }
 
 
-fn icon(bundle: &Path) -> Option<Vec<u8>> {
+pub fn launcher_valid(p: &Path, cfg: &Config) -> bool {
+    #[cfg(not(windows))]
+    {
+        let _ = (p, cfg);
+        false
+    }
+    #[cfg(windows)]
+    {
+        let Ok(meta) = fs::symlink_metadata(p) else { return false };
+        if meta.file_type().is_symlink() {
+            return false;
+        }
+        if meta.is_file() {
+            return p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk"))
+                && launcher_roots(cfg).iter().any(|root| at_inside(&real(p), &real(root)) && real(p) != real(root));
+        }
+        meta.is_dir() && start_menu_roots(cfg).iter().any(|root| {
+            let root = real(root);
+            let path = real(p);
+            at_inside(&path, &root) && path != root && path.parent() != Some(root.as_path())
+        })
+    }
+}
+
+
+#[cfg(windows)]
+fn launcher_roots(cfg: &Config) -> Vec<PathBuf> {
+    let mut roots = vec![
+        cfg.home.join("Desktop"),
+        cfg.home.join("AppData/Roaming/Microsoft/Windows/Start Menu"),
+        cfg.home.join("AppData/Roaming/Microsoft/Internet Explorer/Quick Launch"),
+        cfg.home.join("AppData/Roaming/Microsoft/Windows/Recent"),
+    ];
+    if cfg.mac_pristine {
+        if let Some(public) = std::env::var_os("PUBLIC") {
+            roots.push(PathBuf::from(public).join("Desktop"));
+        }
+        if let Some(data) = std::env::var_os("ProgramData") {
+            roots.push(PathBuf::from(data).join("Microsoft/Windows/Start Menu"));
+        }
+    }
+    roots
+}
+
+
+#[cfg(windows)]
+fn start_menu_roots(cfg: &Config) -> Vec<PathBuf> {
+    launcher_roots(cfg).into_iter().filter(|p| name(p).eq_ignore_ascii_case("Start Menu")).collect()
+}
+
+
+pub(crate) fn icon(bundle: &Path) -> Option<Vec<u8>> {
+    #[cfg(target_os = "linux")]
+    if bundle.extension().is_some_and(|x| x.eq_ignore_ascii_case("png")) {
+        let meta = fs::symlink_metadata(bundle).ok()?;
+        if !meta.is_file() || meta.len() > 4 * 1024 * 1024 { return None; }
+        return fs::read(bundle).ok();
+    }
+    #[cfg(windows)]
+    if !bundle.join("Contents/Info.plist").is_file() {
+        return sys::app_icon(bundle);
+    }
     use std::io::{Read, Seek, SeekFrom};
     
     const ORDER: [&[u8; 4]; 10] = [b"ic12", b"icp6", b"ic07", b"ic13", b"ic08", b"ic14", b"ic09", b"ic10", b"ic11", b"icp5"];
